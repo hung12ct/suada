@@ -231,6 +231,62 @@ async fn answer_returns_the_text_or_the_typed_error() {
 }
 
 #[tokio::test]
+async fn an_input_that_cannot_start_a_run_is_refused_and_not_stored() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("unused")]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm.clone(), sessions.clone()).build();
+    for input in [
+        Message::assistant("I said this"),
+        Message::tool_result("nobody_asked", "42"),
+    ] {
+        let err = agent.answer("s", input).await.unwrap_err();
+        assert!(matches!(err, AgentError::InvalidInput { .. }), "{err}");
+    }
+    assert_eq!(sessions.history("s").await.unwrap(), []);
+    assert_eq!(llm.turns_taken(), 0);
+}
+
+#[tokio::test]
+async fn a_tool_result_input_answers_a_pending_call() {
+    // The host ran the call itself and delivers its result.
+    let sessions = Arc::new(InMemorySessions::new());
+    let pending = vec![
+        Message::user("deploy?"),
+        Message::assistant_tool_calls("", vec![ToolCall::new("d1", "deploy", "{}")]),
+    ];
+    sessions.save_history("s", &pending).await.unwrap();
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("Deployed.")]));
+    let agent = Agent::builder(llm, sessions.clone()).build();
+    let answer = agent.answer("s", Message::tool_result("d1", "ok")).await;
+    assert_eq!(answer.unwrap(), "Deployed.");
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored[2].tool_call_id.as_deref(), Some("d1"));
+    assert_eq!(stored[2].content, "ok");
+    // Answered now: the same result again is refused.
+    let again = agent.answer("s", Message::tool_result("d1", "ok")).await;
+    assert!(matches!(again, Err(AgentError::InvalidInput { .. })));
+}
+
+#[tokio::test]
+async fn answer_leaves_out_text_streamed_before_a_tool_call() {
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::deltas([
+            Delta::Text("Let me compute.".into()),
+            Delta::ToolCall(ToolCall::new("c1", "calc", "{}")),
+        ]),
+        Turn::deltas([Delta::Text("It is ".into()), Delta::Text("42.".into())]),
+    ]));
+    let calc = TestTool::new("calc", |_| Box::pin(async { Ok(ToolOutput::text("42")) }));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry(calc))
+        .build();
+    assert_eq!(
+        agent.answer("s", Message::user("6*7?")).await.unwrap(),
+        "It is 42."
+    );
+}
+
+#[tokio::test]
 async fn error_event_carries_the_typed_error_and_usage_survives_a_failure() {
     let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {
         Box::pin(futures_util::stream::iter([

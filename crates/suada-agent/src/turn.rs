@@ -92,6 +92,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             .history(self.key)
             .await
             .map_err(AgentError::LoadHistory)?;
+        check_input(&history, &input)?;
         if is_fresh(&history) {
             let session_key = self.key.to_owned();
             self.sink
@@ -101,7 +102,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.compact(&mut history).await;
         history.push(input);
         patch_dangling_tool_calls(&mut history);
-        // Seeded from the stored calls, so a loop across user turns counts.
+        // Seeded from the stored calls since the last user message, so a
+        // streak a run without a new user message continues still counts.
         self.detector = LoopDetector::from_history(self.inner.loop_policy, &history);
         self.save(&history).await?;
         Ok(history)
@@ -495,6 +497,39 @@ fn is_fresh(history: &[Message]) -> bool {
         [only] => only.role == Role::System,
         _ => false,
     }
+}
+
+/// Whether `input` may start a run on `history`; see
+/// [`AgentError::InvalidInput`].
+fn check_input(history: &[Message], input: &Message) -> Result<(), AgentError> {
+    let reason = match input.role {
+        Role::Assistant => "an assistant message cannot start a run",
+        Role::Tool if !answers_pending_call(history, input) => {
+            "a tool result must answer a pending call of the last assistant message"
+        }
+        _ => return Ok(()),
+    };
+    Err(AgentError::InvalidInput { reason })
+}
+
+/// Whether tool message `result` answers a call of the last assistant
+/// message that has no result yet.
+fn answers_pending_call(history: &[Message], result: &Message) -> bool {
+    let Some(id) = result.tool_call_id.as_deref() else {
+        return false;
+    };
+    let Some(at) = history.iter().rposition(|m| m.role != Role::Tool) else {
+        return false;
+    };
+    let Some(turn) = history.get(at).filter(|m| m.role == Role::Assistant) else {
+        return false;
+    };
+    let answered = history
+        .get(at + 1..)
+        .unwrap_or_default()
+        .iter()
+        .any(|m| m.tool_call_id.as_deref() == Some(id));
+    !answered && turn.tool_calls.iter().any(|c| c.id == id)
 }
 
 #[cfg(test)]

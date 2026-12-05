@@ -13,6 +13,16 @@ use suada_core::{LlmError, SessionError};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum AgentError {
+    /// The input cannot start a run, and nothing was stored: an assistant
+    /// message (the model cannot be asked to follow its own turn), or a
+    /// tool result that answers no pending call of the session's last
+    /// assistant message. A tool result that does answer one is accepted:
+    /// it delivers the result of a call the host ran itself.
+    #[error("agent: invalid input: {reason}")]
+    InvalidInput {
+        /// What is wrong with it.
+        reason: &'static str,
+    },
     /// The session's history could not be read.
     #[error("agent: load history")]
     LoadHistory(#[source] SessionError),
