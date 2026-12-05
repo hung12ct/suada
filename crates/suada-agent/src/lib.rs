@@ -19,7 +19,8 @@
 //!
 //! A model that keeps calling one tool to no effect is warned in the tool
 //! result after three such calls and stopped after five
-//! ([`AgentError::LoopDetected`]); the count carries across user turns.
+//! ([`AgentError::LoopDetected`]), thresholds set with [`LoopPolicy`]; the
+//! count starts over at each user message.
 //! An answer can be reviewed in self-critique rounds before it is stored
 //! ([`AgentBuilder::reflect`]).
 //!
