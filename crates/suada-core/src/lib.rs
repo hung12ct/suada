@@ -9,6 +9,7 @@
 pub mod event;
 mod llm;
 mod message;
+mod repair;
 mod session;
 mod usage;
 mod wire;
@@ -20,7 +21,8 @@ pub use llm::{
 pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
 };
-pub use session::{AsyncTask, Session, TaskStatus};
+pub use repair::{INTERRUPTED_TOOL_RESULT, patch_dangling_tool_calls};
+pub use session::{AsyncTask, Session, SessionError, SessionManager, TaskStatus};
 pub use usage::TokenUsage;
 
 #[cfg(test)]
@@ -33,6 +35,8 @@ mod tests {
         check::<crate::Session>();
         check::<crate::event::Event>();
         check::<crate::LlmError>();
+        check::<crate::SessionError>();
+        check::<std::sync::Arc<dyn crate::SessionManager>>();
         check::<crate::GenerateRequest<'static>>();
         check::<std::sync::Arc<dyn crate::LlmProvider>>();
     }

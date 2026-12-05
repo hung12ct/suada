@@ -1,11 +1,50 @@
-//! Persisted session records.
+//! Persisted session records and the storage contract the loop uses.
 
 use std::collections::BTreeMap;
+use std::error::Error as StdError;
 
 use serde::{Deserialize, Serialize};
 
+use crate::llm::BoxFuture;
 use crate::message::Message;
 use crate::wire;
+
+/// Where an agent stores its conversations.
+///
+/// The loop reads a session's history once when a run starts and saves the
+/// whole history after every step, so a run that is cut off (a crash, or a
+/// dropped stream) leaves the last completed step stored. The trait is
+/// object-safe: the loop holds an `Arc<dyn SessionManager>`.
+pub trait SessionManager: Send + Sync {
+    /// The stored history of the session `key`. A session never saved has
+    /// an empty history, or just the system prompt for backends that seed
+    /// one.
+    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>>;
+
+    /// Replaces the stored history of `key` with `messages`. Atomic: after
+    /// a failure, or when the future is dropped, either the old history or
+    /// the new one is stored, never a mix.
+    fn save_history<'a>(
+        &'a self,
+        key: &'a str,
+        messages: &'a [Message],
+    ) -> BoxFuture<'a, Result<(), SessionError>>;
+}
+
+/// A [`SessionManager`] call failed. `backend` names the store and prefixes
+/// the message.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SessionError {
+    /// The backend could not read or write.
+    #[error("{backend}: session storage failed")]
+    Storage {
+        /// Backend name (`memory`, `file`, `mysql`, …).
+        backend: &'static str,
+        /// Underlying error.
+        source: Box<dyn StdError + Send + Sync>,
+    },
+}
 
 /// A session and its full message history, as storage backends persist it.
 ///

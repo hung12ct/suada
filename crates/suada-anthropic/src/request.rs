@@ -11,17 +11,14 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_core::{
-    ContentPart, GenerateRequest, ImagePart, ImageSource, LlmError, Message, Role, ToolCall,
+    ContentPart, GenerateRequest, INTERRUPTED_TOOL_RESULT, ImagePart, ImageSource, LlmError,
+    Message, Role, ToolCall,
 };
 
 use crate::PROVIDER;
 use crate::config::{Effort, Settings, ThinkingDisplay};
 use crate::schema::structured_schema;
 use crate::state;
-
-/// Content of the tool result synthesized for a call that never got one.
-/// The Messages API rejects a `tool_use` without a matching `tool_result`.
-const DANGLING_RESULT: &str = "[System] Tool call cancelled due to system interruption.";
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Body<'a> {
@@ -383,7 +380,8 @@ impl<'a> Converter<'a> {
     }
 
     /// Answers every call of the last assistant turn that got no result
-    /// before the conversation moved on.
+    /// before the conversation moved on: the Messages API rejects a
+    /// `tool_use` without a matching `tool_result`.
     fn flush_dangling(&mut self) {
         if self.pending.is_empty() {
             return;
@@ -394,7 +392,7 @@ impl<'a> Converter<'a> {
             .map(|call| Block::ToolResult {
                 tool_use_id: &call.id,
                 is_error: true,
-                content: ResultText(DANGLING_RESULT),
+                content: ResultText(INTERRUPTED_TOOL_RESULT),
                 cache_control: None,
             })
             .collect();

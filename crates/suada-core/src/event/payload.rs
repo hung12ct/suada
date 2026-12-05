@@ -2,7 +2,7 @@
 //! reference's `encoding/json` output.
 
 use std::error::Error as StdError;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -76,9 +76,9 @@ pub struct UsageEvent {
 
 /// A terminal failure of the current turn.
 ///
-/// Only `message` crosses the wire. `error` keeps the typed error for
-/// in-process consumers (downcast it to classify); it is `None` on an
-/// event decoded from JSON.
+/// Only `message` crosses the wire, so it carries the whole error chain.
+/// `error` keeps the typed error for in-process consumers (downcast it to
+/// classify); it is `None` on an event decoded from JSON.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ErrorEvent {
     /// Display text of the error.
@@ -89,10 +89,19 @@ pub struct ErrorEvent {
 }
 
 impl ErrorEvent {
-    /// An event carrying `error` and its display text.
+    /// An event carrying `error`. The message is the error's display text
+    /// followed by each source's, joined by `": "`, the way Go's wrapped
+    /// errors read: a consumer across the wire cannot walk the chain.
     pub fn new(error: impl StdError + Send + Sync + 'static) -> Self {
+        let mut message = error.to_string();
+        let mut source = error.source();
+        while let Some(cause) = source {
+            // Writing to a `String` cannot fail.
+            let _ = write!(message, ": {cause}");
+            source = cause.source();
+        }
         Self {
-            message: error.to_string(),
+            message,
             error: Some(Arc::new(error)),
         }
     }

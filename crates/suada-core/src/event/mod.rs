@@ -328,6 +328,15 @@ mod tests {
     }
 
     #[test]
+    fn error_event_message_carries_the_chain() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("agent: save history")]
+        struct Outer(#[source] std::io::Error);
+        let ev = ErrorEvent::new(Outer(std::io::Error::other("disk full")));
+        assert_eq!(ev.message, "agent: save history: disk full");
+    }
+
+    #[test]
     fn degraded_error_lists_tools() {
         let ev = DegradedEvent {
             units: vec![
