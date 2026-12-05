@@ -31,6 +31,8 @@ suada-core = { path = "crates/suada-core", version = "0.0.0" }
 suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
 suada-llm = { path = "crates/suada-llm", version = "0.0.0" }
 suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
+suada-history = { path = "crates/suada-history", version = "0.0.0" }
+suada-agent = { path = "crates/suada-agent", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

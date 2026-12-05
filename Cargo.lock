@@ -1321,10 +1321,33 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "suada"
 version = "0.0.0"
 dependencies = [
+ "suada-agent",
  "suada-anthropic",
  "suada-core",
+ "suada-history",
  "suada-llm",
  "suada-tools",
+]
+
+[[package]]
+name = "suada-agent"
+version = "0.0.0"
+dependencies = [
+ "divan",
+ "fastrand",
+ "futures-core",
+ "futures-executor",
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "suada-core",
+ "suada-history",
+ "suada-llm",
+ "suada-tools",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1352,8 +1375,10 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "suada-agent",
  "suada-anthropic",
  "suada-core",
+ "suada-history",
  "suada-llm",
  "suada-tools",
  "thiserror",
@@ -1372,6 +1397,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "suada-history"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "suada-core",
 ]
 
 [[package]]
