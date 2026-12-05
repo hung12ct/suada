@@ -9,7 +9,8 @@ use suada_core::event::ErrorEvent;
 use suada_core::{LlmProvider, Message, SessionManager};
 use suada_tools::Registry;
 
-use crate::context::Policy;
+use crate::compaction::Compactor;
+use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy};
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
 use crate::reflect::Reflection;
@@ -86,6 +87,7 @@ impl Agent {
             history_window: None,
             token_budget: None,
             auto_cache_system: true,
+            compactor: None,
             emit_thoughts: true,
         }
     }
@@ -187,6 +189,7 @@ pub struct AgentBuilder {
     history_window: Option<NonZeroUsize>,
     token_budget: Option<NonZeroU64>,
     auto_cache_system: bool,
+    compactor: Option<Compactor>,
     emit_thoughts: bool,
 }
 
@@ -197,6 +200,7 @@ pub(crate) struct ContextConfig {
     /// Requests ask for a prompt-cache breakpoint after their system
     /// prompt.
     pub(crate) auto_cache_system: bool,
+    pub(crate) compactor: Option<Compactor>,
 }
 
 /// How a run executes tool calls.
@@ -362,6 +366,15 @@ impl AgentBuilder {
         self
     }
 
+    /// Folds the turns the history window drops into a running summary;
+    /// see [`Compactor`]. Without a
+    /// [`history_window`](Self::history_window), a window of 100 messages
+    /// applies.
+    pub fn compactor(mut self, compactor: Compactor) -> Self {
+        self.compactor = Some(compactor);
+        self
+    }
+
     /// Whether each request asks for a prompt-cache breakpoint after its
     /// system prompt ([`Message::cache_hint`] on its first message, when
     /// that is a system message). Default on: on providers with a prompt
@@ -396,10 +409,14 @@ impl AgentBuilder {
                 reflection: self.reflection,
                 context: ContextConfig {
                     policy: Policy {
-                        window: self.history_window,
+                        // A compactor alone still bounds the request.
+                        window: self
+                            .history_window
+                            .or_else(|| self.compactor.as_ref().map(|_| DEFAULT_COMPACTION_WINDOW)),
                         token_budget: self.token_budget,
                     },
                     auto_cache_system: self.auto_cache_system,
+                    compactor: self.compactor,
                 },
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
@@ -421,6 +438,7 @@ impl fmt::Debug for AgentBuilder {
             .field("history_window", &self.history_window)
             .field("token_budget", &self.token_budget)
             .field("auto_cache_system", &self.auto_cache_system)
+            .field("compactor", &self.compactor)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

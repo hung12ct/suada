@@ -1,6 +1,7 @@
 //! Behavior the Go fixtures cannot show: cancellation by drop, progress
 //! from other tasks, the blocking API, concurrent sessions, and where
-//! speculative tool calls and model-call retry deliberately depart from Go.
+//! speculative tool calls and model-call retry deliberately depart from Go,
+//! and the compactor end to end.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used)]
@@ -705,4 +706,64 @@ async fn a_stream_that_fails_before_any_output_is_retried_with_fresh_speculation
         ]
     );
     assert_eq!(runs.load(Ordering::SeqCst), 1, "the call ran once");
+}
+
+/// An agent with a two-message window and `summarizer` as its compactor,
+/// after two exchanges: the third run outgrows the window.
+async fn compacting(summarizer: ScriptedProvider) -> (Agent, Arc<InMemorySessions>) {
+    let llm = Arc::new(ScriptedProvider::new([]).with_default(Turn::text("ok")));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, Arc::clone(&sessions) as Arc<dyn SessionManager>)
+        .history_window(NonZeroUsize::new(2).unwrap())
+        .compactor(suada_agent::Compactor::new(Arc::new(summarizer)))
+        .build();
+    for input in ["u0", "u1"] {
+        agent.answer("s", Message::user(input)).await.unwrap();
+    }
+    (agent, sessions)
+}
+
+#[tokio::test]
+async fn a_compaction_stores_its_record_with_the_input() {
+    let summarizer = ScriptedProvider::new([Turn::text("the summary")]);
+    let (agent, sessions) = compacting(summarizer).await;
+    let events: Vec<Event> = agent.run("s", Message::user("u2")).collect().await;
+    assert_eq!(kinds(&events), ["compacted", "content", "done"]);
+    let stored = sessions.history("s").await.unwrap();
+    let record = &stored[2];
+    assert_eq!(record.content, "the summary");
+    assert_eq!(record.compaction.as_ref().map(|c| c.summarized), Some(2));
+    // The newest half window is kept, cut back to a user message.
+    assert_eq!(
+        stored[3].content, "u1",
+        "the record precedes the kept turns"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_compaction_is_reported_and_stores_nothing() {
+    let down = || LlmError::Transport {
+        provider: "test",
+        source: "down".into(),
+    };
+    let (agent, sessions) = compacting(ScriptedProvider::new([Turn::fail(down)])).await;
+    let events: Vec<Event> = agent.run("s", Message::user("u2")).collect().await;
+    // The window still bounds the request, and says so.
+    assert_eq!(
+        kinds(&events),
+        ["compacted", "context_trace", "content", "done"]
+    );
+    let EventKind::Compacted(compacted) = &events[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(compacted.index, 0);
+    assert!(
+        compacted
+            .error
+            .as_deref()
+            .unwrap()
+            .starts_with("agent: compactor: ")
+    );
+    let stored = sessions.history("s").await.unwrap();
+    assert!(stored.iter().all(|m| m.compaction.is_none()));
 }

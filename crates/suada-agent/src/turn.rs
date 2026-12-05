@@ -20,17 +20,18 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use suada_core::event::{
-    ActionRequiredEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, EventKind,
-    LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent,
-    ToolCallReadyEvent, ToolDegradation, UsageEvent,
+    ActionRequiredEvent, CompactedEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent,
+    EventKind, LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, SessionCreatedEvent,
+    ThoughtEvent, ToolCallReadyEvent, ToolDegradation, UsageEvent,
 };
 use suada_core::{
-    Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall, ToolChoice,
-    patch_dangling_tool_calls,
+    Compaction, Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall,
+    ToolChoice, patch_dangling_tool_calls,
 };
 
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
+use crate::compaction;
 use crate::context::{Report, Request};
 use crate::error::AgentError;
 use crate::sink::Sink;
@@ -82,8 +83,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.sink.emit(DegradedEvent { units }.into()).await;
     }
 
-    /// Loads the session, repairs an interrupted tool turn, appends
-    /// `input` and saves.
+    /// Loads the session, compacts it if it outgrew the window, repairs an
+    /// interrupted tool turn, appends `input` and saves.
     async fn start(&mut self, input: Message) -> Result<Vec<Message>, AgentError> {
         let mut history = self
             .inner
@@ -97,12 +98,55 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .emit(SessionCreatedEvent { session_key }.into())
                 .await;
         }
+        self.compact(&mut history).await;
         history.push(input);
         patch_dangling_tool_calls(&mut history);
         // Seeded from the stored calls, so a loop across user turns counts.
         self.detector = LoopDetector::from_history(&history);
         self.save(&history).await?;
         Ok(history)
+    }
+
+    /// Folds the turns the window drops into the running summary, when a
+    /// compactor is set and the conversation outgrew the window since the
+    /// last summary: inserts the new compaction record, saved with the
+    /// run's input. A failed summary is reported and changes nothing; the
+    /// window still bounds the request, and the next run tries again.
+    async fn compact(&mut self, history: &mut Vec<Message>) {
+        let config = &self.inner.context;
+        let (Some(compactor), Some(window)) = (&config.compactor, config.policy.window) else {
+            return;
+        };
+        let Some(plan) = compaction::plan(history, window) else {
+            return;
+        };
+        let (span, omitted) = compaction::bound_span(history.get(plan.span).unwrap_or_default());
+        let previous = plan
+            .previous
+            .and_then(|r| history.get(r))
+            .map(|m| m.content.as_str());
+        let (summary, usage) = compactor.summarize(previous, span).await;
+        let summarized = span.len();
+        let mut event = CompactedEvent {
+            index: plan.at,
+            summarized,
+            omitted,
+            usage,
+            ..CompactedEvent::default()
+        };
+        match summary {
+            Ok(summary) => {
+                event.summary_runes = summary.chars().count();
+                let mut record = Message::system(summary);
+                record.compaction = Some(Compaction::new(summarized));
+                history.insert(plan.at, record);
+            }
+            Err(error) => {
+                event.index = 0;
+                event.error = Some(error.message());
+            }
+        }
+        self.sink.emit(event.into()).await;
     }
 
     /// Alternates model and tool calls until an answer or a cap. Once the

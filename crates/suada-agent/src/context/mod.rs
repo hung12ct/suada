@@ -21,7 +21,12 @@ use suada_core::Message;
 use suada_core::event::{ContextPolicy, ContextRef, ContextTraceEvent};
 
 pub(crate) use layout::Layout;
+pub(crate) use layout::snap_to_user;
 pub(crate) use request::{Report, Request};
+
+/// The window a compactor applies when none is configured, so configuring
+/// a compactor alone is never a silent no-op.
+pub(crate) const DEFAULT_COMPACTION_WINDOW: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99);
 
 /// What the derivation reads from the agent's configuration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

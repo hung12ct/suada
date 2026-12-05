@@ -26,9 +26,9 @@
 //! Requests are derived from the stored history, which they never change:
 //! long tool and assistant messages are trimmed, a history window
 //! ([`AgentBuilder::history_window`]) and a token budget
-//! ([`AgentBuilder::max_token_budget`]) bound their size, and the cache
-//! breakpoint after the system prompt is set for each request. Each
-//! rewrite is reported on a `ContextTraceEvent`.
+//! ([`AgentBuilder::max_token_budget`]) bound their size, and a
+//! [`Compactor`] folds the turns the window drops into a running summary.
+//! Each rewrite is reported on a `ContextTraceEvent`.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
@@ -36,6 +36,7 @@
 
 mod agent;
 mod anti_loop;
+mod compaction;
 mod context;
 mod error;
 mod hint;
@@ -46,6 +47,7 @@ mod text;
 mod turn;
 
 pub use agent::{Agent, AgentBuilder};
+pub use compaction::Compactor;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
 pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
@@ -62,6 +64,7 @@ mod tests {
         check::<crate::AgentError>();
         check::<crate::RetryPolicy>();
         check::<crate::Reflection>();
+        check::<crate::Compactor>();
         check::<crate::ScoreError>();
         check::<crate::Candidate<'_>>();
         check::<Box<dyn crate::Scorer>>();
