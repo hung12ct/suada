@@ -9,8 +9,10 @@ use std::time::Duration;
 /// consumer, since a retry would repeat it, nor for an error that fails the
 /// same way every time (credentials, a malformed request, a content-policy
 /// stop, a truncation). A server's `Retry-After` is honored up to
-/// [`max_delay`](Self::with_max_delay). Waiting needs a tokio runtime with
-/// the time driver.
+/// [`max_delay`](Self::with_max_delay). The backoff is jittered down by up
+/// to a quarter (see [`with_jitter`](Self::with_jitter)), so clients that
+/// failed together do not retry in lockstep. Waiting needs a tokio runtime
+/// with the time driver.
 ///
 /// ```
 /// use std::time::Duration;
@@ -25,6 +27,7 @@ pub struct RetryPolicy {
     max_retries: u32,
     base_delay: Duration,
     max_delay: Duration,
+    jitter: bool,
 }
 
 impl RetryPolicy {
@@ -35,7 +38,16 @@ impl RetryPolicy {
             max_retries,
             base_delay: Duration::from_millis(500),
             max_delay: Duration::from_secs(30),
+            jitter: true,
         }
+    }
+
+    /// Whether the backoff is jittered (default on). Off gives exact,
+    /// reproducible waits, as the Go reference uses.
+    #[must_use]
+    pub const fn with_jitter(mut self, jitter: bool) -> Self {
+        self.jitter = jitter;
+        self
     }
 
     /// The wait before the first retry.
@@ -60,8 +72,20 @@ impl RetryPolicy {
     /// The wait before retry `attempt` (0 for the first): the backoff, or
     /// the server's requested wait if longer, capped at the maximum.
     pub(crate) fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
+        let unit = if self.jitter { fastrand::f64() } else { 0.0 };
+        self.jittered(attempt, retry_after, unit)
+    }
+
+    /// [`delay`](Self::delay) with the jitter drawn as `unit` in `[0, 1)`:
+    /// the backoff shrinks by up to a quarter. A server's `Retry-After` is
+    /// never shortened.
+    fn jittered(&self, attempt: u32, retry_after: Option<Duration>, unit: f64) -> Duration {
         let factor = 1_u32.checked_shl(attempt).unwrap_or(u32::MAX);
-        let backoff = self.base_delay.saturating_mul(factor);
+        let backoff = self
+            .base_delay
+            .saturating_mul(factor)
+            .min(self.max_delay)
+            .mul_f64(1.0 - unit.clamp(0.0, 1.0) * 0.25);
         backoff
             .max(retry_after.unwrap_or_default())
             .min(self.max_delay)
@@ -82,9 +106,23 @@ mod tests {
     #[test]
     fn backoff_doubles_up_to_the_cap() {
         let p = RetryPolicy::new(5).with_max_delay(Duration::from_secs(3));
-        let delays: Vec<_> = (0..5).map(|a| p.delay(a, None).as_millis()).collect();
+        let delays: Vec<_> = (0..5)
+            .map(|a| p.jittered(a, None, 0.0).as_millis())
+            .collect();
         assert_eq!(delays, [500, 1000, 2000, 3000, 3000]);
-        assert_eq!(p.delay(40, None), Duration::from_secs(3));
+        assert_eq!(p.jittered(40, None, 0.0), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn jitter_shrinks_the_backoff_by_up_to_a_quarter_unless_off() {
+        let p = RetryPolicy::new(5);
+        assert_eq!(p.jittered(1, None, 0.999_999).as_millis(), 750);
+        assert!((0..100).all(|_| {
+            let d = p.delay(2, None);
+            d > Duration::from_millis(1500) && d <= Duration::from_secs(2)
+        }));
+        let exact = p.with_jitter(false);
+        assert!((0..20).all(|_| exact.delay(2, None) == Duration::from_secs(2)));
     }
 
     #[test]
@@ -95,7 +133,7 @@ mod tests {
             Duration::from_secs(2)
         );
         assert_eq!(
-            p.delay(0, Some(Duration::from_millis(10))),
+            p.jittered(0, Some(Duration::from_millis(10)), 0.0),
             Duration::from_millis(500)
         );
         assert_eq!(

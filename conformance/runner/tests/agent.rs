@@ -817,7 +817,9 @@ fn build_agent(
     builder = context_knobs(builder, &case.context, summarizer);
     if let Some(retry) = &case.resilience.retry {
         let policy = RetryPolicy::new(retry.max_retries)
-            .with_base_delay(Duration::from_millis(retry.base_delay_ms));
+            .with_base_delay(Duration::from_millis(retry.base_delay_ms))
+            // Go waits exactly; the retry thought prints the wait.
+            .with_jitter(false);
         builder = builder.retry(policy);
     }
     if case.resilience.custom_error_hint {
