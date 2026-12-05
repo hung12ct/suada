@@ -331,6 +331,13 @@ impl AgentBuilder {
 
     /// Retries a model call that failed with a transient error; see
     /// [`RetryPolicy`]. Off by default: a failed call ends the run.
+    ///
+    /// HTTP providers retry too, but only before their response starts
+    /// (the Anthropic provider: two retries). This layer also covers a
+    /// response that fails partway, before anything reached the consumer.
+    /// The two multiply for a failure before the response: with both at
+    /// their defaults, an overloaded API is tried (1 + 2) x (1 + 3) = 12
+    /// times. Keep one of them small, or turn the provider's off.
     pub const fn retry(mut self, policy: RetryPolicy) -> Self {
         self.retry = Some(policy);
         self
