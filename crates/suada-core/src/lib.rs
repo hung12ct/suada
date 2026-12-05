@@ -42,9 +42,12 @@ mod tests {
     }
 
     /// Every streamed chunk moves an `Event`; growth must be a decision.
-    /// Largest kinds today: `Compacted` (88 B) and `ToolCall` (80 B).
+    /// Largest kinds today: `Compacted` (88 B), `ToolCall` (80 B), and
+    /// `Usage` since the cache split. 120 -> 136 B was accepted for the
+    /// split: 16 more bytes copied per event, against an allocation per
+    /// model call (and a boxed public field) to keep it out.
     #[test]
     fn event_size_is_budgeted() {
-        assert!(size_of::<crate::event::Event>() <= 120);
+        assert!(size_of::<crate::event::Event>() <= 136);
     }
 }

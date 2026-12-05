@@ -369,7 +369,7 @@ fn classify(err: Option<&LlmError>) -> Expect {
 /// input already billed.
 fn expected_usage(case: &Value) -> TokenUsage {
     match case["name"].as_str().unwrap() {
-        "usage_with_cache" => TokenUsage::new(5 + 200 + 3000, 7),
+        "usage_with_cache" => TokenUsage::new(5 + 200 + 3000, 7).with_cache(3000, 200),
         "max_tokens_in_tool_use" => TokenUsage::new(10, 1024),
         "stream_error_event" => TokenUsage::new(10, 1),
         _ => {

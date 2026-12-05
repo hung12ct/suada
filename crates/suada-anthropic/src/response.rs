@@ -122,10 +122,10 @@ impl WireUsage {
     /// `input_tokens` counts only the uncached tail, so reporting it alone
     /// (as the Go reference does) under-counts a cached prompt.
     fn to_usage(self) -> TokenUsage {
-        let prompt = self.input_tokens.unwrap_or(0)
-            + self.cache_creation_input_tokens.unwrap_or(0)
-            + self.cache_read_input_tokens.unwrap_or(0);
-        TokenUsage::new(prompt, self.output_tokens.unwrap_or(0))
+        let read = self.cache_read_input_tokens.unwrap_or(0);
+        let write = self.cache_creation_input_tokens.unwrap_or(0);
+        let prompt = self.input_tokens.unwrap_or(0) + write + read;
+        TokenUsage::new(prompt, self.output_tokens.unwrap_or(0)).with_cache(read, write)
     }
 }
 
