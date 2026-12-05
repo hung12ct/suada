@@ -119,16 +119,50 @@ enum Block<'a> {
 }
 
 impl Block<'_> {
+    /// The block's breakpoint slot; `None` for thinking blocks, which the
+    /// API does not let a request mark.
+    const fn cache_control(&mut self) -> Option<&mut Option<CacheControl>> {
+        match self {
+            Self::Text { cache_control, .. }
+            | Self::Image { cache_control, .. }
+            | Self::ToolUse { cache_control, .. }
+            | Self::ToolResult { cache_control, .. }
+            | Self::OrphanResult { cache_control, .. }
+            | Self::Note { cache_control, .. } => Some(cache_control),
+            Self::Thinking { .. } | Self::RedactedThinking { .. } => None,
+        }
+    }
+
+    /// Whether the block carries a breakpoint.
+    const fn is_marked(&self) -> bool {
+        matches!(
+            self,
+            Self::Text {
+                cache_control: Some(_),
+                ..
+            } | Self::Image {
+                cache_control: Some(_),
+                ..
+            } | Self::ToolUse {
+                cache_control: Some(_),
+                ..
+            } | Self::ToolResult {
+                cache_control: Some(_),
+                ..
+            } | Self::OrphanResult {
+                cache_control: Some(_),
+                ..
+            } | Self::Note {
+                cache_control: Some(_),
+                ..
+            }
+        )
+    }
+
     /// Marks a cache breakpoint; `false` for thinking blocks, which the
     /// API does not let a request mark.
     fn set_cache_control(&mut self) -> bool {
-        let (Self::Text { cache_control, .. }
-        | Self::Image { cache_control, .. }
-        | Self::ToolUse { cache_control, .. }
-        | Self::ToolResult { cache_control, .. }
-        | Self::OrphanResult { cache_control, .. }
-        | Self::Note { cache_control, .. }) = self
-        else {
+        let Some(cache_control) = self.cache_control() else {
             return false;
         };
         *cache_control = Some(CacheControl::Ephemeral);
@@ -301,6 +335,7 @@ pub(crate) fn build<'a>(
         convert.message(msg)?;
     }
     convert.flush_dangling();
+    cap_breakpoints(&mut convert.system, &mut convert.messages);
 
     let thinking = settings.thinking(req.thinking_budget);
     let mut body = Body {
@@ -339,6 +374,36 @@ pub(crate) fn build<'a>(
         body.top_p = settings.top_p;
     }
     Ok(body)
+}
+
+/// Breakpoints the API accepts in one request.
+const MAX_BREAKPOINTS: usize = 4;
+
+/// Clears breakpoints past [`MAX_BREAKPOINTS`], which the API rejects with
+/// a 400. The system prompt's are kept first (the prefix every request
+/// shares), then the newest in the conversation: a cache read looks back
+/// from a breakpoint, so the newest ones cover the most.
+fn cap_breakpoints<'a>(system: &mut [Block<'a>], messages: &mut [WireMessage<'a>]) {
+    let in_system = system.iter().filter(|b| b.is_marked()).count();
+    let in_messages: usize = messages
+        .iter()
+        .map(|m| m.content.iter().filter(|b| b.is_marked()).count())
+        .sum();
+    let mut excess = (in_system + in_messages).saturating_sub(MAX_BREAKPOINTS);
+    let blocks = messages
+        .iter_mut()
+        .flat_map(|m| m.content.iter_mut())
+        .chain(system.iter_mut().rev());
+    for block in blocks {
+        if excess == 0 {
+            return;
+        }
+        if let Some(slot) = block.cache_control()
+            && slot.take().is_some()
+        {
+            excess -= 1;
+        }
+    }
 }
 
 fn structured_format(schema: &RawValue) -> Result<Option<Format>, LlmError> {
@@ -764,6 +829,42 @@ mod tests {
         assert_eq!(results[1], note("mid"));
         assert_eq!(results[2], note("landing"));
         assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn breakpoints_past_four_drop_the_oldest_in_the_conversation() {
+        let settings = Settings {
+            model: "claude-test".into(),
+            max_tokens: 1024,
+            effort: None,
+            temperature: None,
+            top_p: None,
+            display: None,
+            budget_thinking: false,
+        };
+        let hinted = |mut m: Message| {
+            m.cache_hint = true;
+            m
+        };
+        let msgs = [
+            hinted(Message::system("s")),
+            hinted(Message::user("u1")),
+            hinted(Message::assistant("a1")),
+            hinted(Message::user("u2")),
+            hinted(Message::assistant("a2")),
+            hinted(Message::user("u3")),
+        ];
+        let body =
+            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let marked = |v: &serde_json::Value| v.get("cache_control").is_some();
+        assert!(marked(&body["system"][0]));
+        let in_messages: Vec<bool> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| marked(&m["content"][0]))
+            .collect();
+        assert_eq!(in_messages, [false, false, true, true, true]);
     }
 
     #[test]
