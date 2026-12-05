@@ -1,0 +1,46 @@
+//! Text the loop writes for the model or the consumer. Kept word for word
+//! with the Go reference, whose wording is tuned for model behavior.
+
+use std::fmt::Display;
+
+/// How many iterations before the cap the soft landing starts.
+pub(crate) const SOFT_LANDING_MARGIN: u32 = 2;
+
+/// Marks the soft-landing system message, so it is added at most once.
+const SOFT_LANDING_SENTINEL: &str = "[soft-landing]";
+
+/// Appended, as a system message, to the requests of the last
+/// [`SOFT_LANDING_MARGIN`] iterations. Never stored.
+pub(crate) const SOFT_LANDING_HINT: &str = "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now.";
+
+/// Thought announcing the soft landing.
+pub(crate) const SOFT_LANDING_NOTICE: &str =
+    "System: Nudging Agent for a soft landing before MaxIters limit is reached.";
+
+/// Thought announcing a confirmation gate.
+pub(crate) const CONFIRMATION_NOTICE: &str = "CRITICAL: Tool requires human confirmation.";
+
+/// Whether `content` is the soft-landing hint (or one like it).
+pub(crate) fn is_soft_landing(content: &str) -> bool {
+    content.contains(SOFT_LANDING_SENTINEL)
+}
+
+/// The result for a call to a tool that is not registered.
+pub(crate) fn tool_not_found(tool: &str) -> String {
+    format!("agent: tool {tool:?} not found in registry")
+}
+
+/// The result for a call that needs approval when nothing can grant it.
+pub(crate) fn confirmation_unconfigured(tool: &str) -> String {
+    format!(
+        "agent: tool {tool:?} requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover."
+    )
+}
+
+/// The result for a failed call: the error plus a recovery hint, which
+/// measurably improves first-retry success over the bare error.
+pub(crate) fn tool_error_hint(tool: &str, error: impl Display) -> String {
+    format!(
+        "[TOOL_ERROR] The tool `{tool}` failed:\n{error}\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user."
+    )
+}

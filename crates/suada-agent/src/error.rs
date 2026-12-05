@@ -1,0 +1,30 @@
+//! [`AgentError`]: why a run ended without an answer.
+
+use suada_core::{LlmError, SessionError};
+
+/// A run ended without a final answer.
+///
+/// [`Agent::answer`](crate::Agent::answer) returns it; a
+/// [`RunStream`](crate::RunStream) ends with an
+/// [`ErrorEvent`](suada_core::event::ErrorEvent) carrying it, which
+/// in-process consumers can downcast to this type.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AgentError {
+    /// The session's history could not be read.
+    #[error("agent: load history")]
+    LoadHistory(#[source] SessionError),
+    /// The session's history could not be saved. The run stops rather than
+    /// carry on with work that would not be on record.
+    #[error("agent: save history")]
+    SaveHistory(#[source] SessionError),
+    /// The model call failed.
+    #[error("agent: LLM generation failed")]
+    Llm(#[source] LlmError),
+    /// The iteration cap was reached while the model still wanted tools.
+    #[error("agent: reached maximum iterations without final answer")]
+    MaxIterations {
+        /// The configured cap.
+        limit: u32,
+    },
+}

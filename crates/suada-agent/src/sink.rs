@@ -1,0 +1,321 @@
+//! Where a run's events go: a [`RunStream`] for streaming consumers, or a
+//! text buffer for [`Agent::answer`](crate::Agent::answer).
+//!
+//! The stream is pull-driven and spawns nothing. Polling it polls the run
+//! itself; each event the run emits is parked in a queue and the run
+//! yields, so the consumer receives it before the run continues. That gives
+//! backpressure for free and makes dropping the stream cancel the run: the
+//! run is a future the stream owns.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+
+use futures_core::Stream;
+use suada_core::BoxFuture;
+use suada_core::event::{Event, EventKind, ToolProgressEvent};
+use suada_tools::ProgressSink;
+
+/// Progress events queued beyond this many are dropped: progress is lossy,
+/// and a tool reporting faster than the consumer reads must not grow memory.
+const PROGRESS_BACKLOG: usize = 64;
+
+/// Receives what a run emits. Implemented by the stream and the answer
+/// buffer; the loop is generic over it, so neither pays for the other.
+pub(crate) trait Sink: Send {
+    /// Delivers one event. Resolves once the consumer may have seen it.
+    fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send;
+
+    /// A progress sink for one dispatch of `tool`, or `None` when nobody
+    /// listens.
+    fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>>;
+}
+
+/// The events of one run, in order. Ends after
+/// [`DoneEvent`](suada_core::event::DoneEvent) or
+/// [`ErrorEvent`](suada_core::event::ErrorEvent).
+///
+/// Dropping it cancels the run at its current step. Everything up to the
+/// last completed step is already saved, and the next run on the session
+/// answers an interrupted tool call with an error result.
+#[must_use = "a run does nothing until its stream is polled"]
+pub struct RunStream {
+    run: Option<BoxFuture<'static, ()>>,
+    queue: Arc<Queue>,
+    finished: bool,
+}
+
+impl RunStream {
+    /// Wraps a run whose events go into `queue`.
+    pub(crate) fn new(run: BoxFuture<'static, ()>, queue: Arc<Queue>) -> Self {
+        Self {
+            run: Some(run),
+            queue,
+            finished: false,
+        }
+    }
+}
+
+impl Stream for RunStream {
+    type Item = Event;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
+        let this = self.get_mut();
+        loop {
+            if this.finished {
+                return Poll::Ready(None);
+            }
+            if let Some(ev) = this.queue.pop_or_register(cx.waker()) {
+                return Poll::Ready(Some(ev));
+            }
+            let Some(run) = this.run.as_mut() else {
+                this.finished = true;
+                continue;
+            };
+            if run.as_mut().poll(cx).is_ready() {
+                // Drop the finished run now: it holds the history and the
+                // provider until then.
+                this.run = None;
+                continue;
+            }
+            // Pending either on real I/O (queue empty, waker registered) or
+            // because the run just emitted and yielded.
+            return this
+                .queue
+                .pop()
+                .map_or(Poll::Pending, |ev| Poll::Ready(Some(ev)));
+        }
+    }
+}
+
+impl fmt::Debug for RunStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Hand-written: the run is an opaque future.
+        f.debug_struct("RunStream")
+            .field("running", &self.run.is_some())
+            .field("finished", &self.finished)
+            .field("queued", &self.queue.lock().events.len())
+            .finish()
+    }
+}
+
+/// Events waiting for the consumer, plus the waker to call when one arrives
+/// from outside the run's own poll (a tool reporting progress from another
+/// task).
+#[derive(Default)]
+pub(crate) struct Queue {
+    state: Mutex<QueueState>,
+}
+
+#[derive(Default)]
+struct QueueState {
+    events: VecDeque<Event>,
+    waker: Option<Waker>,
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, QueueState> {
+        // Each critical section is one queue operation; a panic cannot leave
+        // it half-done.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the next event, or remembers `waker` for an outside push.
+    fn pop_or_register(&self, waker: &Waker) -> Option<Event> {
+        let mut state = self.lock();
+        let ev = state.events.pop_front();
+        if ev.is_none() && !state.waker.as_ref().is_some_and(|w| w.will_wake(waker)) {
+            state.waker = Some(waker.clone());
+        }
+        ev
+    }
+
+    fn pop(&self) -> Option<Event> {
+        self.lock().events.pop_front()
+    }
+
+    /// Queues an event from the run's own poll: the stream picks it up when
+    /// the run yields, so nobody needs waking.
+    fn push(&self, ev: Event) {
+        self.lock().events.push_back(ev);
+    }
+
+    /// Queues an event from outside the run's poll and wakes the consumer.
+    /// Drops it if the backlog is full.
+    fn push_lossy(&self, ev: Event) {
+        let waker = {
+            let mut state = self.lock();
+            if state.events.len() >= PROGRESS_BACKLOG {
+                return;
+            }
+            state.events.push_back(ev);
+            state.waker.clone()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// Feeds a [`RunStream`].
+pub(crate) struct StreamSink {
+    queue: Arc<Queue>,
+    emit_thoughts: bool,
+}
+
+impl StreamSink {
+    pub(crate) const fn new(queue: Arc<Queue>, emit_thoughts: bool) -> Self {
+        Self {
+            queue,
+            emit_thoughts,
+        }
+    }
+}
+
+impl Sink for StreamSink {
+    async fn emit(&mut self, kind: EventKind) {
+        if !self.emit_thoughts && matches!(kind, EventKind::Thought(_)) {
+            return;
+        }
+        self.queue.push(Event::new(kind));
+        YieldOnce(false).await;
+    }
+
+    fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>> {
+        Some(Arc::new(ProgressRelay {
+            queue: Arc::clone(&self.queue),
+            tool: tool.to_owned(),
+        }))
+    }
+}
+
+/// Returns `Pending` once without scheduling a wake-up.
+///
+/// Sound only under [`RunStream::poll_next`], which checks the queue after
+/// every `Pending` from the run and returns the event this yield made room
+/// for; the consumer's next poll resumes the run.
+struct YieldOnce(bool);
+
+impl Future for YieldOnce {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            Poll::Ready(())
+        } else {
+            self.0 = true;
+            Poll::Pending
+        }
+    }
+}
+
+/// Turns a tool's progress lines into [`ToolProgressEvent`]s.
+struct ProgressRelay {
+    queue: Arc<Queue>,
+    tool: String,
+}
+
+impl ProgressSink for ProgressRelay {
+    fn report(&self, call_id: &str, message: &str) {
+        self.queue.push_lossy(Event::new(ToolProgressEvent {
+            name: self.tool.clone(),
+            tool_call_id: call_id.to_owned(),
+            message: message.to_owned(),
+        }));
+    }
+}
+
+/// Collects the answer text for [`Agent::answer`](crate::Agent::answer).
+#[derive(Default)]
+pub(crate) struct AnswerSink {
+    pub(crate) text: String,
+}
+
+impl Sink for AnswerSink {
+    fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send {
+        if let EventKind::Content(c) = kind {
+            if self.text.is_empty() {
+                self.text = c.text;
+            } else {
+                self.text.push_str(&c.text);
+            }
+        }
+        std::future::ready(())
+    }
+
+    fn progress(&self, _: &str) -> Option<Arc<dyn ProgressSink>> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::Wake;
+
+    use futures_util::StreamExt as _;
+    use suada_core::event::ContentEvent;
+
+    use super::*;
+
+    fn content(text: &str) -> EventKind {
+        ContentEvent { text: text.into() }.into()
+    }
+
+    #[test]
+    fn events_arrive_one_per_poll_in_order() {
+        let queue = Arc::new(Queue::default());
+        let mut sink = StreamSink::new(Arc::clone(&queue), true);
+        let run = async move {
+            sink.emit(content("a")).await;
+            sink.emit(content("b")).await;
+        };
+        let stream = RunStream::new(Box::pin(run), queue);
+        let texts: Vec<String> = futures_executor::block_on(stream.collect::<Vec<_>>())
+            .into_iter()
+            .map(|ev| match ev.kind {
+                EventKind::Content(c) => c.text,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(texts, ["a", "b"]);
+    }
+
+    #[test]
+    fn thoughts_are_filtered_when_disabled() {
+        let queue = Arc::new(Queue::default());
+        let mut sink = StreamSink::new(Arc::clone(&queue), false);
+        let run = async move {
+            sink.emit(suada_core::event::ThoughtEvent::default().into())
+                .await;
+            sink.emit(content("a")).await;
+        };
+        let events =
+            futures_executor::block_on(RunStream::new(Box::pin(run), queue).collect::<Vec<_>>());
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn outside_push_wakes_the_consumer_and_respects_the_backlog() {
+        struct Flag(std::sync::atomic::AtomicBool);
+        impl Wake for Flag {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let flag = Arc::new(Flag(false.into()));
+        let waker = Waker::from(Arc::clone(&flag));
+        let queue = Queue::default();
+        assert!(queue.pop_or_register(&waker).is_none());
+        let relay = ProgressRelay {
+            queue: Arc::new(queue),
+            tool: "t".into(),
+        };
+        for _ in 0..PROGRESS_BACKLOG + 5 {
+            relay.report("c1", "50%");
+        }
+        assert!(flag.0.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(relay.queue.lock().events.len(), PROGRESS_BACKLOG);
+    }
+}

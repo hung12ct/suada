@@ -1,0 +1,1704 @@
+{
+  "name": "loop",
+  "kind": "agent.loop",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "final_answer",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hello!",
+          "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 3,
+            "total_tokens": 15
+          }
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello!"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 12,
+                  "completion_tokens": 3,
+                  "total_tokens": 15
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fresh_session_without_system",
+      "max_iters": 15,
+      "seed": null,
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hello"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "user",
+                "content": "hello"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "user",
+              "content": "hello"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tool_round_trip",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Looking it up.",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 5,
+            "total_tokens": 25
+          }
+        },
+        {
+          "content": "It is 42.",
+          "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 4,
+            "total_tokens": 34
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "42"
+        }
+      ],
+      "inputs": [
+        "what is x?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Looking it up."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 5,
+                  "total_tokens": 25
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "It is 42."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 30,
+                  "completion_tokens": 4,
+                  "total_tokens": 34
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "what is x?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "what is x?"
+              },
+              {
+                "role": "assistant",
+                "content": "Looking it up.",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "42",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "what is x?"
+            },
+            {
+              "role": "assistant",
+              "content": "Looking it up.",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "42",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "assistant",
+              "content": "It is 42."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sequential_calls_in_one_turn",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "lookup",
+              "args": "{\"q\":\"b\"}"
+            }
+          ]
+        },
+        {
+          "content": "a and b"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "found"
+        }
+      ],
+      "inputs": [
+        "look up a then b"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "a and b"
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a then b"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a then b"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-1"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a then b"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"b\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "look up a then b"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-2"
+            },
+            {
+              "role": "assistant",
+              "content": "a and b"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multi_turn_session",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "first"
+        },
+        {
+          "content": "second"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "one",
+        "two"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "first"
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "one"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "one"
+            },
+            {
+              "role": "assistant",
+              "content": "first"
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "content",
+              "payload": {
+                "text": "second"
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "one"
+              },
+              {
+                "role": "assistant",
+                "content": "first"
+              },
+              {
+                "role": "user",
+                "content": "two"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "one"
+            },
+            {
+              "role": "assistant",
+              "content": "first"
+            },
+            {
+              "role": "user",
+              "content": "two"
+            },
+            {
+              "role": "assistant",
+              "content": "second"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tool_error_hint",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "write",
+              "args": "{\"path\":\"/x\"}"
+            }
+          ]
+        },
+        {
+          "content": "The disk is full."
+        }
+      ],
+      "tools": [
+        {
+          "name": "write",
+          "error": "disk full"
+        }
+      ],
+      "inputs": [
+        "save it"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-1",
+                "name": "write",
+                "args": "{\"path\":\"/x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "The disk is full."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "save it"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "save it"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[TOOL_ERROR] The tool `write` failed:\ndisk full\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+                "tool_call_id": "call_1",
+                "is_error": true,
+                "correlation_id": "corr-1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "save it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[TOOL_ERROR] The tool `write` failed:\ndisk full\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+              "tool_call_id": "call_1",
+              "is_error": true,
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "assistant",
+              "content": "The disk is full."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "missing",
+              "args": "{}"
+            }
+          ]
+        },
+        {
+          "content": "That tool does not exist."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "use it"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool \"missing\" not found in registry"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "That tool does not exist."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "use it"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "use it"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "missing",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: tool \"missing\" not found in registry",
+                "tool_call_id": "call_1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "use it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "missing",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: tool \"missing\" not found in registry",
+              "tool_call_id": "call_1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "That tool does not exist."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inline_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "draw",
+              "args": "{\"prompt\":\"cat\"}"
+            }
+          ]
+        },
+        {
+          "content": "Here it is."
+        }
+      ],
+      "tools": [
+        {
+          "name": "draw",
+          "result": "![cat](https://img/cat.png)",
+          "inline": true
+        }
+      ],
+      "inputs": [
+        "draw a cat"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-1",
+                "name": "draw",
+                "args": "{\"prompt\":\"cat\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "\n\n![cat](https://img/cat.png)\n\n"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Here it is."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "draw a cat"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "draw a cat"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "draw",
+                    "arguments": "{\"prompt\":\"cat\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "![cat](https://img/cat.png)",
+                "tool_call_id": "call_1",
+                "is_inline_result": true,
+                "correlation_id": "corr-1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "draw a cat"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "draw",
+                  "arguments": "{\"prompt\":\"cat\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "![cat](https://img/cat.png)",
+              "tool_call_id": "call_1",
+              "is_inline_result": true,
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "assistant",
+              "content": "Here it is."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "confirmation_without_handler",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "delete_all",
+              "args": "{}"
+            }
+          ]
+        },
+        {
+          "content": "I could not run it."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete_all",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "wipe everything"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "call_1",
+                "tool": "delete_all",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "I could not run it."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "wipe everything"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "wipe everything"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "delete_all",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: tool \"delete_all\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+                "tool_call_id": "call_1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "wipe everything"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "delete_all",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: tool \"delete_all\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+              "tool_call_id": "call_1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "I could not run it."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "max_iters",
+      "max_iters": 3,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"1\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "lookup",
+              "args": "{\"q\":\"2\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "call_3",
+              "name": "lookup",
+              "args": "{\"q\":\"3\"}"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "nothing yet"
+        }
+      ],
+      "inputs": [
+        "keep going"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-1",
+                "name": "lookup",
+                "args": "{\"q\":\"1\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "System: Nudging Agent for a soft landing before MaxIters limit is reached."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-2",
+                "name": "lookup",
+                "args": "{\"q\":\"2\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-3",
+                "name": "lookup",
+                "args": "{\"q\":\"3\"}"
+              }
+            },
+            {
+              "type": "max_iters_reached",
+              "payload": {
+                "limit": 3
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "max_iters",
+                "limit": 3,
+                "used": 3
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: reached maximum iterations without final answer"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "keep going"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "keep going"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"1\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "nothing yet",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-1"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "keep going"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"1\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "nothing yet",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"2\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "nothing yet",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-2"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "keep going"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"1\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "nothing yet",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"2\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "nothing yet",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-2"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_3",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"3\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "nothing yet",
+              "tool_call_id": "call_3",
+              "correlation_id": "corr-3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "llm_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "error": "boom"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: boom"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "save_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": null,
+      "tools": null,
+      "save_error": "disk unavailable",
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: save history: disk unavailable"
+              }
+            }
+          ],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "interrupted_tool_turn",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "look up a and b"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_a",
+              "name": "lookup",
+              "arguments": "{\"q\":\"a\"}"
+            },
+            {
+              "id": "call_b",
+              "name": "lookup",
+              "arguments": "{\"q\":\"b\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "found a",
+          "tool_call_id": "call_a"
+        }
+      ],
+      "script": [
+        {
+          "content": "b was interrupted."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "what happened?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "content",
+              "payload": {
+                "text": "b was interrupted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a and b"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_a",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  },
+                  {
+                    "id": "call_b",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"b\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found a",
+                "tool_call_id": "call_a"
+              },
+              {
+                "role": "tool",
+                "content": "[System] Tool call cancelled due to system interruption.",
+                "tool_call_id": "call_b",
+                "is_error": true
+              },
+              {
+                "role": "user",
+                "content": "what happened?"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "look up a and b"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_a",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                },
+                {
+                  "id": "call_b",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found a",
+              "tool_call_id": "call_a"
+            },
+            {
+              "role": "tool",
+              "content": "[System] Tool call cancelled due to system interruption.",
+              "tool_call_id": "call_b",
+              "is_error": true
+            },
+            {
+              "role": "user",
+              "content": "what happened?"
+            },
+            {
+              "role": "assistant",
+              "content": "b was interrupted."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

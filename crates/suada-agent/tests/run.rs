@@ -1,0 +1,315 @@
+//! Behavior the Go fixtures cannot show: cancellation by drop, progress
+//! from other tasks, the blocking API, and concurrent sessions.
+
+// clippy's test exemption covers `#[test]` fns, not shared helpers here.
+#![expect(clippy::unwrap_used)]
+
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use futures_util::{FutureExt as _, StreamExt as _};
+use serde_json::value::RawValue;
+use suada_agent::{Agent, AgentError};
+use suada_core::event::{Event, EventKind};
+use suada_core::{
+    BoxFuture, Delta, INTERRUPTED_TOOL_RESULT, LlmError, Message, Role, SessionError,
+    SessionManager, TokenUsage, ToolCall,
+};
+use suada_history::InMemorySessions;
+use suada_llm::fake::{ScriptedProvider, Turn};
+use suada_tools::{Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema};
+
+/// A tool whose body is a closure over its context, for tests that need to
+/// see or hold the call.
+struct TestTool<F> {
+    descriptor: ToolDescriptor,
+    body: F,
+}
+
+impl<F> TestTool<F>
+where
+    F: Fn(ToolCx) -> BoxFuture<'static, Result<ToolOutput, ToolError>> + Send + Sync,
+{
+    fn new(name: &str, body: F) -> Self {
+        Self {
+            descriptor: ToolDescriptor::new(name, "test tool", ToolSchema::object()),
+            body,
+        }
+    }
+}
+
+impl<F> Tool for TestTool<F>
+where
+    F: Fn(ToolCx) -> BoxFuture<'static, Result<ToolOutput, ToolError>> + Send + Sync,
+{
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    fn call<'a>(
+        &'a self,
+        _: &'a RawValue,
+        cx: &'a ToolCx,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        (self.body)(cx.clone())
+    }
+}
+
+fn registry(tool: impl Tool + 'static) -> Registry {
+    let mut builder = Registry::builder();
+    builder.register(tool).unwrap();
+    builder.build().unwrap()
+}
+
+fn call(name: &str) -> Turn {
+    Turn::tool_calls([ToolCall::new("call_1", name, "{}")])
+}
+
+fn kinds(events: &[Event]) -> Vec<&str> {
+    events.iter().map(Event::wire_type).collect()
+}
+
+/// Sets its flag when dropped: proves a tool's future was cancelled.
+struct DropFlag(Arc<AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn dropping_the_stream_cancels_the_tool_and_the_next_run_repairs_the_turn() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&dropped);
+    let hang = TestTool::new("hang", move |_| {
+        let guard = DropFlag(Arc::clone(&flag));
+        Box::pin(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+            Ok(ToolOutput::default())
+        })
+    });
+    let llm = Arc::new(ScriptedProvider::new([
+        call("hang"),
+        Turn::text("recovered"),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry(hang))
+        .build();
+
+    let mut run = agent.run("s", Message::user("go"));
+    loop {
+        let ev = run.next().await.unwrap();
+        if matches!(ev.kind, EventKind::ToolCall(_)) {
+            break;
+        }
+    }
+    // The announcement precedes the call; one more poll starts the tool.
+    assert!(
+        run.next().now_or_never().is_none(),
+        "the tool never finishes"
+    );
+    assert!(!dropped.load(Ordering::SeqCst));
+    drop(run);
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "tool future outlived the stream"
+    );
+
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(
+        stored.last().unwrap().tool_calls.len(),
+        1,
+        "request saved before the tool ran"
+    );
+
+    let answer = agent.answer("s", Message::user("again?")).await.unwrap();
+    assert_eq!(answer, "recovered");
+    let stored = sessions.history("s").await.unwrap();
+    let repaired = stored.iter().find(|m| m.role == Role::Tool).unwrap();
+    assert_eq!(repaired.content, INTERRUPTED_TOOL_RESULT);
+    assert!(repaired.is_error);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn progress_from_another_task_reaches_the_stream() {
+    let progress = TestTool::new("slow", |cx| {
+        Box::pin(async move {
+            let reporter = tokio::spawn(async move {
+                cx.report_progress("halfway");
+            });
+            reporter.await.unwrap();
+            Ok(ToolOutput::text("finished"))
+        })
+    });
+    let llm = Arc::new(ScriptedProvider::new([call("slow"), Turn::text("ok")]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry(progress))
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("go")).collect().await;
+    let correlation = events.iter().find_map(|e| match &e.kind {
+        EventKind::ToolCall(c) => Some(c.id.clone()),
+        _ => None,
+    });
+    let progress = events.iter().find_map(|e| match &e.kind {
+        EventKind::ToolProgress(p) => Some(p.clone()),
+        _ => None,
+    });
+    let progress = progress.expect("progress event");
+    assert_eq!(progress.message, "halfway");
+    assert_eq!(progress.name, "slow");
+    assert_eq!(Some(progress.tool_call_id), correlation);
+    assert_eq!(kinds(&events).last(), Some(&"done"));
+}
+
+#[tokio::test]
+async fn answer_returns_the_text_or_the_typed_error() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::deltas([
+        Delta::Text("Hel".into()),
+        Delta::Text("lo".into()),
+    ])]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    assert_eq!(
+        agent.answer("s", Message::user("hi")).await.unwrap(),
+        "Hello"
+    );
+
+    let looping = Arc::new(ScriptedProvider::new([]).with_default(call("missing")));
+    let agent = Agent::builder(looping, Arc::new(InMemorySessions::new()))
+        .max_iters(NonZeroU32::new(2).unwrap())
+        .build();
+    let err = agent.answer("s", Message::user("hi")).await.unwrap_err();
+    assert!(
+        matches!(err, AgentError::MaxIterations { limit: 2 }),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn error_event_carries_the_typed_error_and_usage_survives_a_failure() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {
+        Box::pin(futures_util::stream::iter([
+            Ok(Delta::Usage(TokenUsage::new(40, 7))),
+            Err(LlmError::Transport {
+                provider: "fake",
+                source: "reset".into(),
+            }),
+        ]))
+    })]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    assert_eq!(kinds(&events), ["session_created", "usage", "error"]);
+    let EventKind::Error(err) = &events[2].kind else {
+        panic!("not an error event");
+    };
+    assert_eq!(
+        err.message,
+        "agent: LLM generation failed: fake: request did not complete: reset"
+    );
+    let typed = err.error.as_deref().unwrap().downcast_ref::<AgentError>();
+    assert!(matches!(typed, Some(AgentError::Llm(_))));
+}
+
+#[tokio::test]
+async fn thoughts_are_omitted_when_disabled() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::deltas([
+        Delta::Thought("thinking".into()),
+        Delta::Text("ok".into()),
+    ])]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .emit_thoughts(false)
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    assert_eq!(kinds(&events), ["session_created", "content", "done"]);
+}
+
+#[tokio::test]
+async fn a_cap_of_one_still_announces_the_soft_landing() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("ok")]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .max_iters(NonZeroU32::MIN)
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    assert_eq!(
+        kinds(&events),
+        ["session_created", "thought", "content", "done"]
+    );
+}
+
+/// Succeeds for the first `ok` saves, then fails.
+struct FailAfter {
+    inner: InMemorySessions,
+    ok: usize,
+    saves: AtomicUsize,
+}
+
+impl SessionManager for FailAfter {
+    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
+        self.inner.history(key)
+    }
+
+    fn save_history<'a>(
+        &'a self,
+        key: &'a str,
+        messages: &'a [Message],
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        if self.saves.fetch_add(1, Ordering::SeqCst) < self.ok {
+            return self.inner.save_history(key, messages);
+        }
+        Box::pin(std::future::ready(Err(SessionError::Storage {
+            backend: "test",
+            source: "gone".into(),
+        })))
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_saved_ends_in_an_error_not_done() {
+    let sessions = Arc::new(FailAfter {
+        inner: InMemorySessions::new(),
+        ok: 1,
+        saves: AtomicUsize::new(0),
+    });
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("lost")]));
+    let agent = Agent::builder(llm, sessions).build();
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    assert_eq!(kinds(&events), ["session_created", "content", "error"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_agent_serves_concurrent_sessions() {
+    let echo = TestTool::new("echo", |cx| {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            Ok(ToolOutput::text(cx.call_id.to_string()))
+        })
+    });
+    let llm = Arc::new(ScriptedProvider::new([]).with_default(Turn::func(|req| {
+        // Answer once the turn has a tool result, else call the tool.
+        let answered = req.messages.last().is_some_and(|m| m.role == Role::Tool);
+        let delta = if answered {
+            Delta::Text("done".into())
+        } else {
+            Delta::ToolCall(ToolCall::new("c", "echo", "{}"))
+        };
+        Box::pin(futures_util::stream::iter([Ok(delta)]))
+    })));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry(echo))
+        .build();
+    let runs = (0..32).map(|i| {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.answer(&format!("s{i}"), Message::user("go")).await })
+    });
+    for run in runs {
+        assert_eq!(run.await.unwrap().unwrap(), "done");
+    }
+    for i in 0..32 {
+        let history = sessions.history(&format!("s{i}")).await.unwrap();
+        assert_eq!(history.len(), 4, "s{i}");
+    }
+}

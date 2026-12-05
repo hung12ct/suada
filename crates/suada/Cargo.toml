@@ -15,7 +15,9 @@ anthropic = ["dep:suada-anthropic"]
 fake = ["suada-llm/fake", "suada-tools/fake"]
 
 [dependencies]
+suada-agent.workspace = true
 suada-core.workspace = true
+suada-history.workspace = true
 suada-llm.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }

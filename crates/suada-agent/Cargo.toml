@@ -1,0 +1,36 @@
+[package]
+name = "suada-agent"
+description = "The suada agent loop: ReAct turns over an LLM provider, tools and session storage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+suada-core.workspace = true
+suada-tools.workspace = true
+fastrand.workspace = true
+futures-core.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+suada-history.workspace = true
+divan.workspace = true
+suada-llm = { workspace = true, features = ["fake"] }
+suada-tools = { workspace = true, features = ["fake"] }
+futures-executor.workspace = true
+schemars.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
+
+[[bench]]
+name = "run"
+harness = false
+
+[lints]
+workspace = true
