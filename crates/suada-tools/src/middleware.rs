@@ -32,11 +32,12 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::value::RawValue;
 use suada_core::BoxFuture;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
 
 use crate::error::ToolError;
@@ -121,10 +122,11 @@ impl Tool for TimeoutTool {
 /// dropped. Each [`wrap`](Middleware::wrap) gets its own limiter, so layering
 /// a registry limits each tool separately.
 ///
-/// Concurrent calls each reserve the next free slot under a short lock and
-/// then sleep outside it, so a parallel burst is spaced too. (The Go
-/// reference lets a burst through at once; logged in its backlog.) A call
-/// cancelled while waiting still consumes its slot.
+/// Waiting calls queue in arrival order, so a parallel burst is spaced too
+/// (the Go reference lets a burst through at once; logged in its backlog).
+/// A call takes its slot only when it starts: one cancelled while waiting
+/// (a timeout, a stopped run) leaves the slot to the next. A rate below
+/// one call a year is treated as one a year.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimit {
     interval: Option<Duration>,
@@ -134,8 +136,9 @@ impl RateLimit {
     /// At most `rps` calls per second. A non-positive or non-finite rate
     /// means no limit.
     pub fn per_second(rps: f64) -> Self {
-        let interval = (rps > 0.0 && rps.is_finite())
-            .then(|| Duration::try_from_secs_f64(1.0 / rps).unwrap_or(Duration::MAX));
+        let interval = (rps > 0.0 && rps.is_finite()).then(|| {
+            Duration::try_from_secs_f64(1.0 / rps).map_or(MAX_INTERVAL, |i| i.min(MAX_INTERVAL))
+        });
         Self { interval }
     }
 }
@@ -147,33 +150,37 @@ impl Middleware for RateLimit {
             Some(interval) => Arc::new(RateLimitTool {
                 next,
                 interval,
-                next_slot: Mutex::new(None),
+                next_slot: AsyncMutex::new(None),
             }),
         }
     }
 }
 
+/// The longest spacing [`RateLimit`] keeps: "effectively never", short
+/// enough that `Instant` arithmetic cannot overflow.
+const MAX_INTERVAL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
 struct RateLimitTool {
     next: Arc<dyn Tool>,
     interval: Duration,
-    next_slot: Mutex<Option<Instant>>,
+    /// When the next call may start. Held while a call waits for it
+    /// (the queue is the mutex's, which is fair), so a waiter dropped
+    /// mid-sleep never claimed the slot.
+    next_slot: AsyncMutex<Option<Instant>>,
 }
 
 impl RateLimitTool {
-    /// Claims the earliest free slot and returns when it starts.
-    fn reserve(&self) -> Instant {
+    /// Waits for the next free slot and claims it.
+    async fn acquire(&self) {
+        let mut slot = self.next_slot.lock().await;
+        if let Some(start) = *slot {
+            tokio::time::sleep_until(start).await;
+        }
+        // Claimed only once the wait is over; the interval is capped, so
+        // the addition cannot overflow (were it to, the next call would
+        // simply not wait).
         let now = Instant::now();
-        // The guarded value is a timestamp: a poisoned lock still holds a
-        // usable one.
-        let mut slot = self
-            .next_slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let start = slot.map_or(now, |s| s.max(now));
-        // An interval past `Instant`'s range means "effectively never again";
-        // keeping `start` avoids an overflow panic at the cost of one extra call.
-        *slot = Some(start.checked_add(self.interval).unwrap_or(start));
-        start
+        *slot = now.checked_add(self.interval);
     }
 }
 
@@ -183,9 +190,8 @@ impl Tool for RateLimitTool {
     }
 
     fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
-        let start = self.reserve();
         Box::pin(async move {
-            tokio::time::sleep_until(start).await;
+            self.acquire().await;
             self.next.call(args, cx).await
         })
     }
@@ -473,6 +479,8 @@ impl std::fmt::Display for Truncated<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -561,6 +569,34 @@ mod tests {
         for r in <[_; 5]>::from(results) {
             r.unwrap();
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_cancelled_while_waiting_leaves_its_slot() {
+        let tool = chain(Echo::new(Duration::ZERO), &[&RateLimit::per_second(1.0)]);
+        let args = raw("{}");
+        let cx = ToolCx::default();
+        let start = Instant::now();
+        tool.call(&args, &cx).await.unwrap();
+        // Two callers give up while waiting for the next slot.
+        for _ in 0..2 {
+            let waited = tokio::time::timeout(Duration::from_millis(100), tool.call(&args, &cx));
+            assert!(waited.await.is_err());
+        }
+        // The next call gets the slot one interval after the first call,
+        // not three.
+        tool.call(&args, &cx).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tiny_rate_waits_a_year_without_overflowing() {
+        let tool = chain(Echo::new(Duration::ZERO), &[&RateLimit::per_second(1e-300)]);
+        let args = raw("{}");
+        let cx = ToolCx::default();
+        tool.call(&args, &cx).await.unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(3600), tool.call(&args, &cx));
+        assert!(second.await.is_err());
     }
 
     #[test]
