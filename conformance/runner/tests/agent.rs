@@ -1,9 +1,12 @@
-//! Phase 4a–4d gate: the agent loop streams the same events, sends the
+//! Phase 4a–4e gate: the agent loop streams the same events, sends the
 //! same requests and stores the same history as the Go reference's
 //! `AgentLoop`, including concurrent tool waves, call caps, speculative
 //! tool execution, model-call retry, tool chaining through `<output_of:>`
 //! references, partial-success (degraded) results, a custom tool-error
-//! formatter, the loop detector, and self-critique rounds with a scorer.
+//! formatter, the loop detector, self-critique rounds with a scorer, and
+//! request derivation: trimming, the token budget, the history window,
+//! compaction (the summarizer's requests compared too), dynamic context
+//! and the system cache breakpoint.
 //!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
@@ -31,13 +34,14 @@
 //!   own comment intends (see `loop_kill`). The fixture's kill cases have
 //!   one call per wave, so the tripping call is the one Go aborted.
 //! - A failed self-critique round's thought quotes the model-call error as
-//!   a chain ending in Go's error, like the retry thought.
+//!   a chain ending in Go's error, like the retry thought. So does a failed
+//!   compaction's `compacted` event.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::HashMap;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,7 +49,9 @@ use futures_util::{StreamExt as _, stream};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use suada_agent::{Agent, Candidate, Reflection, RetryPolicy, ScoreError, ToolErrorContext};
+use suada_agent::{
+    Agent, Candidate, Compactor, Reflection, RetryPolicy, ScoreError, ToolErrorContext,
+};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
     BoxFuture, BoxStream, Delta, GenerateRequest, LlmError, LlmProvider, Message, SessionError,
@@ -98,6 +104,28 @@ struct Case {
     unordered_waves: bool,
     #[serde(flatten)]
     resilience: Resilience,
+    #[serde(flatten)]
+    context: ContextKnobs,
+}
+
+/// The Phase 4e knobs of a case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ContextKnobs {
+    max_token_budget: u64,
+    history_window: usize,
+    compactor: Option<CompactorSpec>,
+    dynamic_context: String,
+    auto_cache_system: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompactorSpec {
+    script: Vec<TurnSpec>,
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    max_summary_runes: usize,
 }
 
 /// The Phase 4c and 4d knobs of a case.
@@ -171,6 +199,8 @@ struct Run {
     history: Vec<Value>,
     #[serde(default)]
     peak_in_flight: usize,
+    #[serde(default)]
+    compactor_requests: Vec<Vec<Value>>,
 }
 
 impl TurnSpec {
@@ -419,6 +449,15 @@ impl Correlation {
         let key = match ev["type"].as_str() {
             Some("tool_call") => "id",
             Some("tool_progress") => "tool_call_id",
+            Some("context_trace") => {
+                let changes = ev["payload"]["changes"].as_array_mut();
+                for change in changes.into_iter().flatten() {
+                    if let Some(id) = change.get_mut("correlation_id") {
+                        self.label(id);
+                    }
+                }
+                return;
+            }
             _ => return,
         };
         self.label(&mut ev["payload"][key]);
@@ -550,6 +589,17 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
         let at = format!("{label}: event {i}");
         if w["type"] == "error" {
             assert_error_message(&text(w), &text(g), &at);
+        } else if w["type"] == "compacted" && w["payload"]["error"].is_string() {
+            let (mut w, mut g) = (w.clone(), g.clone());
+            let error = |v: &mut Value| {
+                v["payload"]["error"]
+                    .take()
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            assert_error_message(&error(&mut w), &error(&mut g), &at);
+            assert_eq!(g, w, "{at}");
         } else if w["type"] == "thought"
             && (assert_retry_thought(&text(w), &text(g), &at)
                 || assert_reflect_thought(&text(w), &text(g), &at))
@@ -661,7 +711,20 @@ async fn replay(case: &Case) {
         }),
         None => Arc::new(store),
     };
-    let agent = build_agent(case, &state, llm.clone(), Arc::clone(&sessions));
+    let summarizer = case.context.compactor.as_ref().map(|spec| {
+        let script = spec.script.iter().map(|t| t.to_turn(&state));
+        Arc::new(Recording {
+            inner: ScriptedProvider::new(script),
+            sent: Mutex::new(Vec::new()),
+        })
+    });
+    let agent = build_agent(
+        case,
+        &state,
+        llm.clone(),
+        summarizer.clone(),
+        Arc::clone(&sessions),
+    );
 
     assert_eq!(case.inputs.len(), case.runs.len(), "{}", case.name);
     let mut ids = Correlation::default();
@@ -706,6 +769,21 @@ async fn replay(case: &Case) {
             ids.history(&mut got);
             assert_eq!(got, normalized(want_req.clone()), "{label}: request {i}");
         }
+        let compactor_sent = summarizer
+            .as_ref()
+            .map(|s| std::mem::take(&mut *s.sent.lock().unwrap()))
+            .unwrap_or_default();
+        let compactor_sent: Vec<Vec<Value>> =
+            compactor_sent.iter().map(|req| values(req)).collect();
+        let want_compactor_sent: Vec<Vec<Value>> = want
+            .compactor_requests
+            .iter()
+            .map(|req| normalized(req.clone()))
+            .collect();
+        assert_eq!(
+            compactor_sent, want_compactor_sent,
+            "{label}: compactor requests"
+        );
         assert_eq!(
             history,
             normalized(want.history.clone()),
@@ -718,6 +796,7 @@ fn build_agent(
     case: &Case,
     state: &Arc<CaseState>,
     llm: Arc<Recording>,
+    summarizer: Option<Arc<Recording>>,
     sessions: Arc<dyn SessionManager>,
 ) -> Agent {
     let mut tools = Registry::builder();
@@ -729,8 +808,8 @@ fn build_agent(
         .max_iters(NonZeroU32::new(case.max_iters).unwrap())
         .speculative_tools(case.speculative_tools)
         .tool_chaining_hint(case.resilience.chaining_hint)
-        // Off in Go unless a case turns it on.
-        .auto_cache_system(false);
+        .auto_cache_system(case.context.auto_cache_system);
+    builder = context_knobs(builder, &case.context, summarizer);
     if let Some(retry) = &case.resilience.retry {
         let policy = RetryPolicy::new(retry.max_retries)
             .with_base_delay(Duration::from_millis(retry.base_delay_ms));
@@ -772,6 +851,37 @@ fn build_agent(
         builder = builder.max_tool_calls_per_run(cap);
     }
     builder.build()
+}
+
+/// Applies a case's Phase 4e knobs.
+fn context_knobs(
+    mut builder: suada_agent::AgentBuilder,
+    knobs: &ContextKnobs,
+    summarizer: Option<Arc<Recording>>,
+) -> suada_agent::AgentBuilder {
+    if let Some(budget) = NonZeroU64::new(knobs.max_token_budget) {
+        builder = builder.max_token_budget(budget);
+    }
+    if let Some(window) = NonZeroUsize::new(knobs.history_window) {
+        builder = builder.history_window(window);
+    }
+    if let (Some(spec), Some(llm)) = (&knobs.compactor, summarizer) {
+        let mut compactor = Compactor::new(llm);
+        if !spec.prompt.is_empty() {
+            compactor = compactor.with_prompt(spec.prompt.clone());
+        }
+        if let Some(max) = NonZeroUsize::new(spec.max_summary_runes) {
+            compactor = compactor.with_max_summary_chars(max);
+        }
+        builder = builder.compactor(compactor);
+    }
+    if !knobs.dynamic_context.is_empty() {
+        // The harness's `dynamicContext`.
+        let text = knobs.dynamic_context.clone();
+        builder = builder
+            .dynamic_context(move |session: &str| Some(format!("{text} (session {session})")));
+    }
+    builder
 }
 
 fn load_cases(kind: &str) -> Vec<Case> {
@@ -823,6 +933,15 @@ async fn agent_anti_loop_matches_go() {
 async fn agent_reflect_matches_go() {
     let cases = load_cases("agent.reflect");
     assert!(cases.len() >= 7, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_context_matches_go() {
+    let cases = load_cases("agent.context");
+    assert!(cases.len() >= 26, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }

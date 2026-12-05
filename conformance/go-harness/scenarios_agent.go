@@ -55,6 +55,31 @@ type agentCase struct {
 	Reflect       int                `json:"reflect,omitempty"`
 	ReflectPrompt string             `json:"reflect_prompt,omitempty"`
 	Scores        map[string]float64 `json:"scores,omitempty"`
+
+	// Context-management knobs (Phase 4e). AutoCacheSystem turns on the
+	// system cache breakpoint, which every other case disables;
+	// DynamicContext, when set, installs dynamicContext with this text.
+	MaxTokenBudget  int            `json:"max_token_budget,omitempty"`
+	HistoryWindow   int            `json:"history_window,omitempty"`
+	Compactor       *compactorSpec `json:"compactor,omitempty"`
+	DynamicContext  string         `json:"dynamic_context,omitempty"`
+	AutoCacheSystem bool           `json:"auto_cache_system,omitempty"`
+}
+
+// compactorSpec is an agent.Compactor whose summarizer plays Script.
+type compactorSpec struct {
+	Script          []turnSpec `json:"script"`
+	Prompt          string     `json:"prompt,omitempty"`
+	MaxSummaryRunes int        `json:"max_summary_runes,omitempty"`
+}
+
+// dynamicContext is the DynamicContextFunc DynamicContext installs: the
+// text and the session key, so a fixture shows the key reached it. The
+// Rust runner installs the same one.
+func dynamicContext(text string) agent.DynamicContextFunc {
+	return func(_ context.Context, sessionKey string) string {
+		return text + " (session " + sessionKey + ")"
+	}
 }
 
 // tableScorer ranks an answer by a fixed table, the scorer Scores
@@ -137,6 +162,9 @@ type agentRun struct {
 	History  []history.Message   `json:"history"`
 	// PeakInFlight is the most delayed tool calls that ran at once.
 	PeakInFlight int `json:"peak_in_flight,omitempty"`
+	// CompactorRequests is every message list the compactor's summarizer
+	// was sent.
+	CompactorRequests [][]history.Message `json:"compactor_requests,omitempty"`
 }
 
 // toTurn plays t the way a streaming provider does: text first, then one
@@ -336,8 +364,9 @@ func (p *recordingProvider) take() [][]history.Message {
 const agentSessionKey = "s-1"
 
 // runAgentCase plays every input of c against a fresh loop and records it.
-// Tool-chaining hints and the automatic system cache breakpoint are off;
-// everything else is at its default unless the case sets it.
+// Tool-chaining hints and the automatic system cache breakpoint are off
+// unless the case turns them on; everything else is at its default unless
+// the case sets it.
 func runAgentCase(c agentCase) (agentCase, error) {
 	st := newCaseState()
 	scripted := &llmfake.ScriptedProvider{}
@@ -363,7 +392,7 @@ func runAgentCase(c agentCase) (agentCase, error) {
 
 	loop := agent.NewAgentLoop(sessions, reg, llm)
 	loop.MaxIters = c.MaxIters
-	loop.AutoCacheSystem = false
+	loop.AutoCacheSystem = c.AutoCacheSystem
 	loop.MaxToolCallsPerTurn = c.MaxToolCallsPerTurn
 	if c.MaxParallelToolCalls != nil {
 		loop.MaxParallelToolCalls = *c.MaxParallelToolCalls
@@ -381,6 +410,21 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	loop.ReflectPrompt = c.ReflectPrompt
 	if c.Scores != nil {
 		loop.Scorer = tableScorer(c.Scores)
+	}
+
+	loop.MaxTokenBudget = c.MaxTokenBudget
+	loop.HistoryWindow = c.HistoryWindow
+	if c.DynamicContext != "" {
+		loop.DynamicContext = dynamicContext(c.DynamicContext)
+	}
+	var summarizer *recordingProvider
+	if cs := c.Compactor; cs != nil {
+		scripted := &llmfake.ScriptedProvider{}
+		for _, t := range cs.Script {
+			scripted.Turns = append(scripted.Turns, t.toTurn(st))
+		}
+		summarizer = &recordingProvider{inner: scripted}
+		loop.Compactor = &agent.Compactor{LLM: summarizer, Prompt: cs.Prompt, MaxSummaryRunes: cs.MaxSummaryRunes}
 	}
 
 	labels := map[string]string{}
@@ -409,6 +453,11 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		run.Requests = llm.take()
 		for _, req := range run.Requests {
 			normalizeHistory(req, labels)
+		}
+		if summarizer != nil {
+			if sent := summarizer.take(); len(sent) > 0 {
+				run.CompactorRequests = sent
+			}
 		}
 		normalizeHistory(msgs, labels)
 		run.History = msgs
@@ -483,6 +532,14 @@ func normalizeCorrelation(ev *agent.StreamEvent, labels map[string]string) {
 		ev.Payload = p
 	case agent.ToolProgressEvent:
 		p.ToolCallID = label(p.ToolCallID, labels)
+		ev.Payload = p
+	case agent.ContextTraceEvent:
+		p.Changes = slices.Clone(p.Changes)
+		for i := range p.Changes {
+			if id := p.Changes[i].CorrelationID; id != "" {
+				p.Changes[i].CorrelationID = label(id, labels)
+			}
+		}
 		ev.Payload = p
 	}
 }
