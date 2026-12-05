@@ -36,6 +36,12 @@ impl<E: Embedder + ?Sized> Embedder for Arc<E> {
     }
 }
 
+impl<E: Embedder + ?Sized> Embedder for Box<E> {
+    fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
+        (**self).embed(texts)
+    }
+}
+
 /// A model backend.
 ///
 /// One method returns the response as a stream of [`Delta`]s. Dropping the

@@ -41,6 +41,23 @@ mod tests {
         check::<std::sync::Arc<dyn crate::LlmProvider>>();
     }
 
+    /// Shared and boxed handles work wherever the trait is asked for.
+    #[test]
+    fn smart_pointers_forward_the_traits() {
+        use std::sync::Arc;
+
+        use crate::{Embedder, LlmProvider, SessionManager};
+        fn sessions<T: SessionManager>() {}
+        fn provider<T: LlmProvider>() {}
+        fn embedder<T: Embedder>() {}
+        sessions::<Arc<dyn SessionManager>>();
+        sessions::<Box<dyn SessionManager>>();
+        provider::<Arc<dyn LlmProvider>>();
+        provider::<Box<dyn LlmProvider>>();
+        embedder::<Arc<dyn Embedder>>();
+        embedder::<Box<dyn Embedder>>();
+    }
+
     /// Every streamed chunk moves an `Event`; growth must be a decision.
     /// Largest kinds today: `Compacted` (88 B), `ToolCall` (80 B), and
     /// `Usage` since the cache split. 120 -> 136 B was accepted for the

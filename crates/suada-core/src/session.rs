@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,34 @@ pub trait SessionManager: Send + Sync {
         key: &'a str,
         messages: &'a [Message],
     ) -> BoxFuture<'a, Result<(), SessionError>>;
+}
+
+impl<S: SessionManager + ?Sized> SessionManager for Arc<S> {
+    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
+        (**self).history(key)
+    }
+
+    fn save_history<'a>(
+        &'a self,
+        key: &'a str,
+        messages: &'a [Message],
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        (**self).save_history(key, messages)
+    }
+}
+
+impl<S: SessionManager + ?Sized> SessionManager for Box<S> {
+    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
+        (**self).history(key)
+    }
+
+    fn save_history<'a>(
+        &'a self,
+        key: &'a str,
+        messages: &'a [Message],
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        (**self).save_history(key, messages)
+    }
 }
 
 /// A [`SessionManager`] call failed. `backend` names the store and prefixes
