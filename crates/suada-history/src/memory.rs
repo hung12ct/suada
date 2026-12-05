@@ -12,7 +12,9 @@ use suada_core::{BoxFuture, Message, Role, SessionError, SessionManager};
 /// with it: a session never saved reads as just the prompt, and a stored
 /// history that opens with a system message reads with that message's text
 /// replaced, so changing the prompt reaches existing sessions on their next
-/// turn. Writes store exactly what they are given.
+/// turn. A history that opens with a compaction record (a system message
+/// holding the summary of what came before) keeps it, with the prompt read
+/// in front. Writes store exactly what they are given.
 ///
 /// ```
 /// # futures_executor::block_on(async {
@@ -61,6 +63,9 @@ impl InMemorySessions {
         let mut history = self.stored(key).map(|h| h.to_vec()).unwrap_or_default();
         if let Some(prompt) = &self.system_prompt {
             match history.first_mut() {
+                Some(first) if first.is_compaction() => {
+                    history.insert(0, Message::system(prompt.clone()));
+                }
                 Some(first) if first.role == Role::System => first.content.clone_from(prompt),
                 Some(_) => {}
                 None => history.push(Message::system(prompt.clone())),
@@ -98,6 +103,26 @@ impl fmt::Debug for InMemorySessions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_compaction_record_at_the_head_keeps_its_summary() {
+        futures_executor::block_on(async {
+            let store = InMemorySessions::new().with_system_prompt("You are terse.");
+            let mut record = Message::system("Summary: the user wants X.");
+            record.compaction = Some(suada_core::Compaction::new(12));
+            let stored = [record.clone(), Message::user("go on")];
+            store.save_history("s", &stored).await.unwrap();
+            let read = store.history("s").await.unwrap();
+            assert_eq!(
+                read,
+                [
+                    Message::system("You are terse."),
+                    record,
+                    Message::user("go on")
+                ]
+            );
+        });
+    }
+
     use futures_executor::block_on;
 
     use super::*;
