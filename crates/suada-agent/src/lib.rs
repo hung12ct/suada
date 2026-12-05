@@ -23,12 +23,20 @@
 //! An answer can be reviewed in self-critique rounds before it is stored
 //! ([`AgentBuilder::reflect`]).
 //!
+//! Requests are derived from the stored history, which they never change:
+//! long tool and assistant messages are trimmed, a history window
+//! ([`AgentBuilder::history_window`]) and a token budget
+//! ([`AgentBuilder::max_token_budget`]) bound their size, and the cache
+//! breakpoint after the system prompt is set for each request. Each
+//! rewrite is reported on a `ContextTraceEvent`.
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
 
 mod agent;
 mod anti_loop;
+mod context;
 mod error;
 mod hint;
 mod reflect;

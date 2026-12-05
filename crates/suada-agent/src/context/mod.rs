@@ -1,0 +1,128 @@
+//! What one request sends: stored history derived into the request's
+//! messages.
+//!
+//! [`derive`] is pure: the newest compaction record folds its summary into
+//! the system prompt and stands in for everything before it, the history
+//! window drops old turns, and the budget passes rewrite long payloads. It
+//! returns a [`Derivation`] (where the request's messages sit in stored
+//! history, plus the rewritten contents) without copying a message.
+//! [`Request`] then lays that out in place over the history for the length
+//! of one model call and undoes it on drop, so the stored history is never
+//! changed by a request and a request is always the derivation of the
+//! history it was built from, plus the hints the loop declares.
+
+mod layout;
+mod prune;
+mod request;
+
+use std::num::{NonZeroU64, NonZeroUsize};
+
+use suada_core::Message;
+use suada_core::event::{ContextPolicy, ContextRef, ContextTraceEvent};
+
+pub(crate) use layout::Layout;
+pub(crate) use request::{Report, Request};
+
+/// What the derivation reads from the agent's configuration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Policy {
+    /// The history window: about how many conversation messages a request
+    /// carries.
+    pub(crate) window: Option<NonZeroUsize>,
+    /// The estimated token ceiling of a request.
+    pub(crate) token_budget: Option<NonZeroU64>,
+}
+
+/// A message whose content the request replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rewrite {
+    /// Its index in stored history.
+    pub(crate) at: usize,
+    /// The content the request sends in its place.
+    pub(crate) content: String,
+}
+
+/// One derivation of stored history into a request.
+#[derive(Debug)]
+pub(crate) struct Derivation {
+    /// Where the request's messages sit in stored history.
+    pub(crate) layout: Layout,
+    /// Rewritten contents, by ascending stored index.
+    pub(crate) rewrites: Vec<Rewrite>,
+    /// Which budget path ran.
+    pub(crate) policy: ContextPolicy,
+    /// Every rewrite, grouped by the pass that made it.
+    pub(crate) changes: Vec<ContextRef>,
+    /// Thoughts announcing budget pressure.
+    pub(crate) notices: Vec<String>,
+}
+
+/// Derives the request for `stored` under `policy`.
+pub(crate) fn derive(stored: &[Message], policy: Policy) -> Derivation {
+    let layout = Layout::new(stored, policy.window);
+    let mut derivation = Derivation {
+        layout,
+        rewrites: Vec::new(),
+        policy: ContextPolicy::Default,
+        changes: Vec::new(),
+        notices: Vec::new(),
+    };
+    prune::apply_budget(&layout.view(stored), policy.token_budget, &mut derivation);
+    derivation
+}
+
+impl Derivation {
+    /// The trace for this derivation of `stored`, fed to `iteration`, when
+    /// it rewrote a message or the window dropped any. A summary alone
+    /// reports nothing: every request of a compacted session carries one,
+    /// and the compaction was reported when it happened. Takes the changes,
+    /// so it reports once.
+    pub(crate) fn take_trace(
+        &mut self,
+        stored: &[Message],
+        iteration: u32,
+    ) -> Option<ContextTraceEvent> {
+        let dropped = self.layout.window_dropped();
+        if self.changes.is_empty() && dropped == 0 {
+            return None;
+        }
+        let view = self.layout.view(stored);
+        Some(ContextTraceEvent {
+            policy: self.policy,
+            iteration,
+            changes: std::mem::take(&mut self.changes),
+            est_tokens_before: estimate_tokens(stored),
+            est_tokens_after: view.estimate(&self.rewrites),
+            window_start: if dropped == 0 { 0 } else { self.layout.start },
+            window_dropped: dropped,
+            summary_index: self.layout.record.unwrap_or(0),
+        })
+    }
+}
+
+/// The request-size estimate the budget works from: four bytes of content
+/// or tool-call arguments per token, rounded down per message and call, as
+/// in Go.
+pub(crate) fn estimate_tokens(messages: &[Message]) -> u64 {
+    messages
+        .iter()
+        .map(|m| message_tokens(m, m.content.len()))
+        .sum()
+}
+
+/// The estimate for `message` with content `content_len` bytes long.
+fn message_tokens(message: &Message, content_len: usize) -> u64 {
+    let calls: usize = message
+        .tool_calls
+        .iter()
+        .map(|c| c.arguments.len() / 4)
+        .sum();
+    to_u64(content_len / 4 + calls)
+}
+
+fn to_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests;

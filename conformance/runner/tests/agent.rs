@@ -728,7 +728,9 @@ fn build_agent(
         .tools(tools.build().unwrap())
         .max_iters(NonZeroU32::new(case.max_iters).unwrap())
         .speculative_tools(case.speculative_tools)
-        .tool_chaining_hint(case.resilience.chaining_hint);
+        .tool_chaining_hint(case.resilience.chaining_hint)
+        // Off in Go unless a case turns it on.
+        .auto_cache_system(false);
     if let Some(retry) = &case.resilience.retry {
         let policy = RetryPolicy::new(retry.max_retries)
             .with_base_delay(Duration::from_millis(retry.base_delay_ms));

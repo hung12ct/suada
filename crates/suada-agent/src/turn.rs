@@ -7,21 +7,22 @@
 //! saved whole after each step, so any await point leaves the stored
 //! session at the last completed step.
 //!
-//! What a request adds to the history (hints for the model) is applied
-//! through [`Hinted`], which undoes it on drop: the stored history is never
-//! touched by a request, on any path out of the call.
+//! A request is derived from the history (see [`crate::context`])
+//! and laid out over it by a [`Request`], hints included, which undoes it
+//! on drop: the stored history is never touched by a request, on any path
+//! out of the call.
 
 mod chain;
 mod reflect;
 mod wave;
 
 use std::num::NonZeroU32;
-use std::ops::Deref;
+use std::sync::Arc;
 
 use suada_core::event::{
-    ActionRequiredEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, LimitExhaustedEvent,
-    LimitKind, MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent,
-    ToolDegradation, UsageEvent,
+    ActionRequiredEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, EventKind,
+    LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent,
+    ToolCallReadyEvent, ToolDegradation, UsageEvent,
 };
 use suada_core::{
     Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall, ToolChoice,
@@ -30,6 +31,7 @@ use suada_core::{
 
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
+use crate::context::{Report, Request};
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
@@ -80,8 +82,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.sink.emit(DegradedEvent { units }.into()).await;
     }
 
-    /// Loads the session, repairs an interrupted tool turn, appends `input`
-    /// and saves.
+    /// Loads the session, repairs an interrupted tool turn, appends
+    /// `input` and saves.
     async fn start(&mut self, input: Message) -> Result<Vec<Message>, AgentError> {
         let mut history = self
             .inner
@@ -193,10 +195,11 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.finish(history, reply).await
     }
 
-    /// One model call, retried per the retry policy. The request carries
-    /// the tool-chaining hint, the soft-landing hint near the iteration cap,
-    /// and the tool-budget hint when it may not use tools; hints ride on
-    /// `history` only for the call and are never saved.
+    /// One model call, retried per the retry policy. The request is the
+    /// history's derivation (see [`crate::context`]): what it trimmed or left out
+    /// is reported first. It also carries the tool-chaining hint, the
+    /// soft-landing hint near the iteration cap, the tool-budget hint when
+    /// it may not use tools; none of it is saved.
     async fn call_model(
         &mut self,
         history: &mut Vec<Message>,
@@ -204,6 +207,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
+        let (mut request, report) = self.open_request(history);
+        self.report(report, None).await;
         let landing_from = self
             .inner
             .max_iters
@@ -215,20 +220,13 @@ impl<'a, S: Sink> Turn<'a, S> {
             let message = text::SOFT_LANDING_NOTICE.to_owned();
             self.sink.emit(ThoughtEvent { message }.into()).await;
         }
-        let landing = iteration >= landing_from
-            && !history
-                .iter()
-                .any(|m| m.role == Role::System && text::is_soft_landing(&m.content));
-        let mut request = Hinted::new(history);
-        if self.inner.chaining_hint {
-            request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
-        }
-        if landing {
+        if iteration >= landing_from && !request.system_mentions(text::SOFT_LANDING_SENTINEL) {
             request.append(Message::system(text::SOFT_LANDING_HINT));
         }
         if choice == ToolChoice::None {
             request.append(Message::system(text::TOOL_BUDGET_HINT));
         }
+        self.close_request(&mut request);
         let result = self.call_with_retry(&request, choice, dispatch).await;
         if result.is_err() {
             // Cancels the speculations; any that already finished half-done
@@ -237,6 +235,41 @@ impl<'a, S: Sink> Turn<'a, S> {
             self.degraded.extend(discarded);
         }
         result
+    }
+
+    /// The request `history` sends at this iteration, with the
+    /// tool-chaining hint: the first steps of every request. What the
+    /// derivation trimmed or left out is in the report.
+    fn open_request<'h>(&self, history: &'h mut Vec<Message>) -> (Request<'h>, Report) {
+        let policy = self.inner.context.policy;
+        let (mut request, report) = Request::derive(history, policy, self.iteration);
+        if self.inner.chaining_hint {
+            request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
+        }
+        (request, report)
+    }
+
+    /// Emits a derivation's notices and trace, tagged with `source` when
+    /// the request is not the run's own.
+    async fn report(&mut self, report: Report, source: Option<&Arc<str>>) {
+        let thoughts = report
+            .notices
+            .into_iter()
+            .map(|message| EventKind::from(ThoughtEvent { message }));
+        for kind in thoughts.chain(report.trace.map(EventKind::from)) {
+            match source {
+                Some(source) => self.sink.emit_from(source, kind).await,
+                None => self.sink.emit(kind).await,
+            }
+        }
+    }
+
+    /// Sets the system prompt's cache breakpoint: the last step of every
+    /// request.
+    fn close_request(&self, request: &mut Request<'_>) {
+        if self.inner.context.auto_cache_system {
+            request.stamp_cache();
+        }
     }
 
     /// Streams the reply, retrying a transient failure while nothing of it
@@ -403,86 +436,6 @@ struct Failed {
     streamed: bool,
 }
 
-/// The history as one request sends it: hints merged into the first system
-/// message or appended after the last message. Dropping it restores the
-/// history exactly, whichever way the call ends.
-struct Hinted<'h> {
-    history: &'h mut Vec<Message>,
-    /// The history's length before any hint.
-    len: usize,
-    /// A hint went in as a new first message.
-    prepended: bool,
-    /// A hint was merged into this message, whose text had this length.
-    merged: Option<(usize, usize)>,
-}
-
-impl<'h> Hinted<'h> {
-    fn new(history: &'h mut Vec<Message>) -> Self {
-        let len = history.len();
-        Self {
-            history,
-            len,
-            prepended: false,
-            merged: None,
-        }
-    }
-
-    /// Adds `hint` to the first system message, or as a new first message
-    /// when there is none, unless a system message already holds `marker`.
-    /// At most once per request.
-    fn merge_system(&mut self, hint: &str, marker: &str) {
-        if self.prepended || self.merged.is_some() {
-            return;
-        }
-        let system = |m: &Message| m.role == Role::System;
-        if self
-            .history
-            .iter()
-            .any(|m| system(m) && m.content.contains(marker))
-        {
-            return;
-        }
-        let Some(at) = self.history.iter().position(system) else {
-            self.history.insert(0, Message::system(hint));
-            self.prepended = true;
-            return;
-        };
-        if let Some(message) = self.history.get_mut(at) {
-            self.merged = Some((at, message.content.len()));
-            message.content.push_str("\n\n");
-            message.content.push_str(hint);
-        }
-    }
-
-    /// Adds `hint` after the last message.
-    fn append(&mut self, hint: Message) {
-        self.history.push(hint);
-    }
-}
-
-impl Deref for Hinted<'_> {
-    type Target = [Message];
-
-    fn deref(&self) -> &[Message] {
-        self.history
-    }
-}
-
-impl Drop for Hinted<'_> {
-    fn drop(&mut self) {
-        self.history
-            .truncate(self.len + usize::from(self.prepended));
-        if self.prepended {
-            self.history.remove(0);
-        }
-        if let Some((at, len)) = self.merged
-            && let Some(message) = self.history.get_mut(at)
-        {
-            message.content.truncate(len);
-        }
-    }
-}
-
 /// A session never written to: empty, or only the system prompt a backend
 /// seeds.
 fn is_fresh(history: &[Message]) -> bool {
@@ -496,42 +449,6 @@ fn is_fresh(history: &[Message]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hints_are_undone_whichever_way_they_went_in() {
-        let original = vec![Message::user("u"), Message::system("s")];
-        let mut history = original.clone();
-        {
-            let mut req = Hinted::new(&mut history);
-            req.merge_system("hint", "<marker>");
-            req.merge_system("again", "<marker>");
-            req.append(Message::system("tail"));
-            assert_eq!(req[1].content, "s\n\nhint");
-            assert_eq!(req.len(), 3);
-        }
-        assert_eq!(history, original);
-
-        let mut bare = vec![Message::user("u")];
-        {
-            let mut req = Hinted::new(&mut bare);
-            req.merge_system("hint", "<marker>");
-            req.append(Message::system("tail"));
-            assert_eq!(req[0].content, "hint");
-            assert_eq!(req.len(), 3);
-        }
-        assert_eq!(bare, [Message::user("u")]);
-    }
-
-    #[test]
-    fn a_system_prompt_that_explains_chaining_gets_no_hint() {
-        let mut history = vec![Message::system("use <marker> refs"), Message::user("u")];
-        let req = {
-            let mut req = Hinted::new(&mut history);
-            req.merge_system("hint", "<marker>");
-            req.to_vec()
-        };
-        assert_eq!(req, history);
-    }
 
     #[test]
     fn fresh_means_empty_or_system_only() {

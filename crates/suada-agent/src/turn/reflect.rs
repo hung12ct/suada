@@ -13,7 +13,7 @@ use futures_util::StreamExt as _;
 use suada_core::event::{ContentEvent, ErrorEvent, ReflectedEvent, ThoughtEvent};
 use suada_core::{Delta, GenerateRequest, LlmError, LlmResult, Message, ToolChoice};
 
-use super::{Hinted, Turn};
+use super::Turn;
 use crate::error::AgentError;
 use crate::reflect::{Candidate, Reflection, Scorer};
 use crate::sink::Sink;
@@ -132,11 +132,13 @@ impl<S: Sink> Turn<'_, S> {
     }
 
     /// One critique call: the conversation plus `prompt`, with tools
-    /// forbidden. The request is the agent's usual one, the tool list and
-    /// the chaining hint included, so the provider's prompt cache still
-    /// covers the conversation. Text and thoughts stream tagged with the
-    /// round; usage is the run's own spend and is reported untagged.
-    /// Returns the revision, trimmed.
+    /// forbidden. The request is the agent's usual one (the history's
+    /// derivation, the tool list, the chaining hint and the cache
+    /// breakpoint), so the provider's prompt cache still
+    /// covers the conversation and a long session stays inside its
+    /// window. Text and thoughts stream tagged with the round; usage is
+    /// the run's own spend and is reported untagged. Returns the
+    /// revision, trimmed.
     async fn critique(
         &mut self,
         history: &mut Vec<Message>,
@@ -145,10 +147,12 @@ impl<S: Sink> Turn<'_, S> {
     ) -> Result<String, LlmError> {
         let inner = self.inner;
         let source: Arc<str> = text::reflect_source(round).into();
-        let mut request = Hinted::new(history);
-        if inner.chaining_hint {
-            request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
-        }
+        let (mut request, report) = self.open_request(history);
+        // The history now holds the answer, so the critique request can be
+        // trimmed differently from the run's last one.
+        self.report(report, Some(&source)).await;
+        self.close_request(&mut request);
+        // The instruction goes last, so it is what the model answers.
         request.append(Message::user(prompt));
         let req = GenerateRequest::new(&request)
             .with_tools(inner.tools.specs())

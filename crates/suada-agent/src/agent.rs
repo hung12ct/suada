@@ -1,7 +1,7 @@
 //! [`Agent`]: the configured loop, shared across sessions.
 
 use std::fmt;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -9,6 +9,7 @@ use suada_core::event::ErrorEvent;
 use suada_core::{LlmProvider, Message, SessionManager};
 use suada_tools::Registry;
 
+use crate::context::Policy;
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
 use crate::reflect::Reflection;
@@ -63,6 +64,7 @@ pub(crate) struct Inner {
     pub(crate) chaining_hint: bool,
     pub(crate) error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     pub(crate) reflection: Option<Reflection>,
+    pub(crate) context: ContextConfig,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -81,6 +83,9 @@ impl Agent {
             chaining_hint: true,
             error_formatter: None,
             reflection: None,
+            history_window: None,
+            token_budget: None,
+            auto_cache_system: true,
             emit_thoughts: true,
         }
     }
@@ -161,6 +166,7 @@ impl fmt::Debug for Agent {
                 &self.inner.error_formatter.is_some(),
             )
             .field("reflection", &self.inner.reflection)
+            .field("context", &self.inner.context)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -178,7 +184,19 @@ pub struct AgentBuilder {
     chaining_hint: bool,
     error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     reflection: Option<Reflection>,
+    history_window: Option<NonZeroUsize>,
+    token_budget: Option<NonZeroU64>,
+    auto_cache_system: bool,
     emit_thoughts: bool,
+}
+
+/// What shapes the messages each request sends.
+#[derive(Debug)]
+pub(crate) struct ContextConfig {
+    pub(crate) policy: Policy,
+    /// Requests ask for a prompt-cache breakpoint after their system
+    /// prompt.
+    pub(crate) auto_cache_system: bool,
 }
 
 /// How a run executes tool calls.
@@ -311,6 +329,50 @@ impl AgentBuilder {
         self
     }
 
+    /// Bounds each request to the system prompt plus about the last
+    /// `window` messages of the stored history, so cost and latency stop
+    /// growing with the age of a session. Off by default: requests carry
+    /// the whole history.
+    ///
+    /// The cut is request-only: the session keeps every message. It
+    /// always starts at a user message, so tool calls stay paired with
+    /// their results, and it moves in steps of half the window, so the
+    /// request prefix stays stable for provider prompt caching. A request
+    /// holds half the window to the whole of it, more when a single turn
+    /// is longer than the window. Each cut is reported on a
+    /// [`ContextTraceEvent`](suada_core::event::ContextTraceEvent). The
+    /// window runs before the token budget, which then trims payloads
+    /// inside it.
+    pub const fn history_window(mut self, window: NonZeroUsize) -> Self {
+        self.history_window = Some(window);
+        self
+    }
+
+    /// Sets the estimated token ceiling of a request (four bytes per
+    /// token). Off by default; long tool and assistant messages outside
+    /// the last three are trimmed either way.
+    ///
+    /// Past 85% of the budget, every tool result is clipped to its first
+    /// 500 characters; if the request is still over it, everything but
+    /// the last message is trimmed. The stored history keeps every
+    /// message whole. Each rewrite is reported on a
+    /// [`ContextTraceEvent`](suada_core::event::ContextTraceEvent).
+    pub const fn max_token_budget(mut self, budget: NonZeroU64) -> Self {
+        self.token_budget = Some(budget);
+        self
+    }
+
+    /// Whether each request asks for a prompt-cache breakpoint after its
+    /// system prompt ([`Message::cache_hint`] on its first message, when
+    /// that is a system message). Default on: on providers with a prompt
+    /// cache, repeat turns then pay a fraction of the input price for the
+    /// system prompt. Providers without one ignore it. The stored history
+    /// is not marked.
+    pub const fn auto_cache_system(mut self, enable: bool) -> Self {
+        self.auto_cache_system = enable;
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -332,6 +394,13 @@ impl AgentBuilder {
                 retry: self.retry,
                 error_formatter: self.error_formatter,
                 reflection: self.reflection,
+                context: ContextConfig {
+                    policy: Policy {
+                        window: self.history_window,
+                        token_budget: self.token_budget,
+                    },
+                    auto_cache_system: self.auto_cache_system,
+                },
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -349,6 +418,9 @@ impl fmt::Debug for AgentBuilder {
             .field("chaining_hint", &self.chaining_hint)
             .field("tool_error_formatter", &self.error_formatter.is_some())
             .field("reflection", &self.reflection)
+            .field("history_window", &self.history_window)
+            .field("token_budget", &self.token_budget)
+            .field("auto_cache_system", &self.auto_cache_system)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

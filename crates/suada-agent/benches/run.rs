@@ -5,12 +5,14 @@
 // Bench helpers are not `#[test]` fns, so clippy's test exemption misses them.
 #![expect(clippy::unwrap_used)]
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use divan::{AllocProfiler, Bencher};
 use futures_executor::block_on;
 use futures_util::StreamExt as _;
 use suada_agent::Agent;
+use suada_core::SessionManager as _;
 use suada_core::{Delta, Message, ToolCall};
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
@@ -68,4 +70,42 @@ fn tool_round_trip(bencher: Bencher<'_, '_>) {
                 .build()
         })
         .bench_local_values(|agent| block_on(agent.run("s", Message::user("what is x?")).count()));
+}
+
+/// A stored session of `n` messages: user turns and tool round trips
+/// whose results are long enough to trim (5000 characters).
+fn long_session(n: usize) -> Vec<Message> {
+    let mut history = vec![Message::system("You are terse.")];
+    let result = "r".repeat(5000);
+    while history.len() < n {
+        let i = history.len();
+        history.push(Message::user(format!("question {i}")));
+        history.push(Message::assistant_tool_calls(
+            "",
+            vec![ToolCall::new(format!("c{i}"), "lookup", r#"{"q":"x"}"#)],
+        ));
+        history.push(Message::tool_result(format!("c{i}"), result.clone()));
+        history.push(Message::assistant(format!("answer {i}")));
+    }
+    history
+}
+
+/// One answer on a 400-message session: every request is derived from
+/// the whole history (old tool results trimmed), with and without a
+/// 40-message window.
+#[divan::bench(args = [false, true])]
+fn long_session_answer(bencher: Bencher<'_, '_>, windowed: bool) {
+    let stored = long_session(400);
+    bencher
+        .with_inputs(|| {
+            let sessions = Arc::new(InMemorySessions::new());
+            block_on(sessions.save_history("s", &stored)).unwrap();
+            let llm = Arc::new(ScriptedProvider::new([Turn::text("Done.")]));
+            let mut builder = Agent::builder(llm, sessions);
+            if windowed {
+                builder = builder.history_window(NonZeroUsize::new(40).unwrap());
+            }
+            builder.build()
+        })
+        .bench_local_values(|agent| block_on(agent.answer("s", Message::user("next"))).unwrap());
 }
