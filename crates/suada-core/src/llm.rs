@@ -485,6 +485,14 @@ pub enum LlmError {
         status: u16,
         /// Response body or error message.
         message: String,
+        /// The API's own error type, to route on without reading
+        /// `message`: `overloaded_error`, `rate_limit_error`,
+        /// `invalid_request_error` (Anthropic, `OpenAI`), `INVALID_ARGUMENT`
+        /// (Gemini). `None` when the body did not say.
+        kind: Option<String>,
+        /// The provider's ID for the request, from its response headers:
+        /// what its support asks for.
+        request_id: Option<String>,
         /// Server's `Retry-After`, when sent.
         retry_after: Option<Duration>,
     },
@@ -654,6 +662,8 @@ mod tests {
             provider: "fake",
             status,
             message: String::new(),
+            kind: None,
+            request_id: None,
             retry_after: Some(Duration::from_secs(2)),
         };
         for code in [408, 409, 429, 500, 503, 529] {

@@ -180,7 +180,20 @@ pub async fn read_status_error(provider: &'static str, mut resp: Response) -> Ll
             break;
         }
     }
-    status_error(provider, status.as_u16(), retry_after, &body)
+    let mut err = status_error(provider, status.as_u16(), retry_after, &body);
+    if let LlmError::Status { request_id, .. } = &mut err {
+        *request_id = request_id_header(resp.headers());
+    }
+    err
+}
+
+/// The request ID a provider sends: `request-id` (Anthropic) or
+/// `x-request-id` (`OpenAI` and most gateways).
+pub fn request_id_header(headers: &HeaderMap) -> Option<String> {
+    ["request-id", "x-request-id"]
+        .into_iter()
+        .find_map(|name| headers.get(name)?.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// Classifies an HTTP error: 401 and 403 become [`LlmError::Auth`], since
@@ -188,21 +201,28 @@ pub async fn read_status_error(provider: &'static str, mut resp: Response) -> Ll
 /// [`LlmError::Status`].
 ///
 /// The message is `{type}: {message}` from the
-/// `{"error": {"type", "message"}}` body that the Anthropic, `OpenAI` and
-/// Gemini APIs all send, or the body text when it has another shape.
+/// `{"error": {"type", "message"}}` body that the Anthropic and `OpenAI`
+/// APIs send, or Gemini's `{"error": {"status", "message"}}`, or the body
+/// text when it has another shape. The type alone is also kept as `kind`.
 pub fn status_error(
     provider: &'static str,
     status: u16,
     retry_after: Option<Duration>,
     body: &[u8],
 ) -> LlmError {
-    let message = error_message(body);
+    let (kind, message) = parse_error(body);
+    let message = match &kind {
+        Some(kind) => format!("{kind}: {message}"),
+        None => message,
+    };
     match status {
         401 | 403 => LlmError::Auth { provider, message },
         _ => LlmError::Status {
             provider,
             status,
             message,
+            kind,
+            request_id: None,
             retry_after,
         },
     }
@@ -210,6 +230,15 @@ pub fn status_error(
 
 /// Extracts `{type}: {message}` from a JSON error body.
 pub fn error_message(body: &[u8]) -> String {
+    match parse_error(body) {
+        (Some(kind), message) => format!("{kind}: {message}"),
+        (None, message) => message,
+    }
+}
+
+/// The error type and message of a JSON error body, or no type and the
+/// body text.
+fn parse_error(body: &[u8]) -> (Option<String>, String) {
     #[derive(serde::Deserialize)]
     struct Envelope<'a> {
         #[serde(borrow)]
@@ -219,25 +248,23 @@ pub fn error_message(body: &[u8]) -> String {
     struct Detail<'a> {
         #[serde(default, rename = "type", borrow)]
         kind: Option<std::borrow::Cow<'a, str>>,
-        #[serde(default, alias = "status", borrow)]
+        /// Gemini's name for the type (`INVALID_ARGUMENT`); it also sends
+        /// a numeric `code`, ignored.
+        #[serde(default, borrow)]
+        status: Option<std::borrow::Cow<'a, str>>,
+        #[serde(default, borrow)]
         message: Option<std::borrow::Cow<'a, str>>,
     }
     match serde_json::from_slice::<Envelope<'_>>(body) {
         Ok(Envelope {
             error:
                 Detail {
-                    kind: Some(kind),
+                    kind,
+                    status,
                     message: Some(message),
                 },
-        }) => format!("{kind}: {message}"),
-        Ok(Envelope {
-            error:
-                Detail {
-                    kind: None,
-                    message: Some(message),
-                },
-        }) => message.into_owned(),
-        _ => String::from_utf8_lossy(body).trim().to_owned(),
+        }) => (kind.or(status).map(Into::into), message.into_owned()),
+        _ => (None, String::from_utf8_lossy(body).trim().to_owned()),
     }
 }
 
@@ -312,6 +339,27 @@ mod tests {
             status_error("anthropic", 403, None, b"nope"),
             LlmError::Auth { ref message, .. } if message == "nope"
         ));
+    }
+
+    #[test]
+    fn a_gemini_error_body_gives_its_status_as_the_kind() {
+        let body = br#"{"error":{"code":400,"message":"bad field","status":"INVALID_ARGUMENT"}}"#;
+        match status_error("gemini", 400, None, body) {
+            LlmError::Status { message, kind, .. } => {
+                assert_eq!(message, "INVALID_ARGUMENT: bad field");
+                assert_eq!(kind.as_deref(), Some("INVALID_ARGUMENT"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_request_id_comes_from_either_header() {
+        let anthropic = headers(&[("request-id", "req_1")]);
+        let openai = headers(&[("x-request-id", "req_2")]);
+        assert_eq!(request_id_header(&anthropic).as_deref(), Some("req_1"));
+        assert_eq!(request_id_header(&openai).as_deref(), Some("req_2"));
+        assert_eq!(request_id_header(&HeaderMap::new()), None);
     }
 
     #[test]

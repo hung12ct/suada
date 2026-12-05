@@ -772,6 +772,8 @@ async fn retry_waits_as_long_as_the_server_asks() {
         provider: "test",
         status: 429,
         message: "slow down".into(),
+        kind: None,
+        request_id: None,
         retry_after: Some(Duration::from_secs(3)),
     };
     let llm = ScriptedProvider::new([Turn::fail(busy), Turn::text("ok")]);
@@ -801,6 +803,8 @@ async fn a_retry_reports_what_its_discarded_speculations_half_did() {
                 provider: "test",
                 status: 503,
                 message: "unavailable".into(),
+                kind: None,
+                request_id: None,
                 retry_after: None,
             })
         });
