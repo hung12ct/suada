@@ -145,6 +145,38 @@ fn a_far_window_cut_swaps_the_head_next_to_the_kept_turns() {
 }
 
 #[test]
+fn a_window_cut_inside_a_long_turn_keeps_its_task_and_whole_rounds() {
+    let round = |i: u32| {
+        [
+            Message::assistant_tool_calls("", vec![ToolCall::new(format!("c{i}"), "t", "{}")]),
+            Message::tool_result(format!("c{i}"), format!("r{i}")),
+        ]
+    };
+    let mut history = vec![Message::system("s"), Message::user("task")];
+    history.extend((1..=5).flat_map(round));
+    let policy = Policy {
+        window: window(4),
+        ..Policy::default()
+    };
+    let derivation = derive(&history, policy);
+    assert_eq!(derivation.layout.pinned, Some(1));
+    // 11 conversation messages, window 4, step 2: cut at 1 + 8 = 9 (c5's
+    // call is at 10), snapped back to the round start at 8 (c4).
+    assert_eq!(derivation.layout.start, 8);
+    assert_eq!(derivation.layout.window_dropped(), 6);
+    assert_eq!(
+        contents(&sent(&mut history, policy)),
+        ["s", "task", "", "r4", "", "r5"]
+    );
+    // Without a system prompt the task opens the request.
+    let mut bare = history.split_off(1);
+    assert_eq!(
+        contents(&sent(&mut bare, policy)),
+        ["task", "", "r4", "", "r5"]
+    );
+}
+
+#[test]
 fn a_near_window_cut_rotates_the_head() {
     // [s, u0, a0, u1]: window 2 keeps u1; the head block and the gap
     // overlap, so the head rotates instead of swapping.
@@ -482,14 +514,25 @@ fn reference(stored: &[Message], window: Option<usize>) -> Vec<Message> {
     };
     let vsys = leading(&view);
     let mut start = vsys;
+    let mut pinned = None;
     if let Some(w) = window.filter(|&w| view.len() - vsys > w) {
         let step = (w / 2).max(1);
         let cut = vsys + (view.len() - vsys - w).div_ceil(step) * step;
         if let Some(i) = (vsys + 1..=cut).rev().find(|&i| view[i].role == Role::User) {
             start = i;
+        } else if view[vsys].role == Role::User {
+            // One long turn: cut at the latest round start, keep its task.
+            let round = (vsys + 2..=cut)
+                .rev()
+                .find(|&i| view[i].role == Role::Assistant && view[i - 1].role == Role::Tool);
+            if let Some(i) = round {
+                start = i;
+                pinned = Some(view[vsys].clone());
+            }
         }
     }
     let mut out = view[..vsys].to_vec();
+    out.extend(pinned);
     out.extend_from_slice(&view[start..]);
     if out.first().is_some_and(|m| m.role == Role::System) {
         out[0].content.push_str("\n\nhint");

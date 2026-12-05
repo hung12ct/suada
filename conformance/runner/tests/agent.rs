@@ -946,7 +946,7 @@ async fn agent_reflect_matches_go() {
 #[tokio::test(start_paused = true)]
 async fn agent_context_matches_go() {
     let cases = load_cases("agent.context");
-    assert!(cases.len() >= 26, "fixture lost cases");
+    assert!(cases.len() >= 25, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }

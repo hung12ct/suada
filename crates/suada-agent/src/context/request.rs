@@ -25,8 +25,9 @@ pub(crate) struct Request<'h> {
     /// stored content it replaced, swapped back on drop.
     rewrites: Vec<Rewrite>,
     summary: Option<Summary>,
-    /// Up to two head moves, in the order made.
-    moves: [Option<Move>; 2],
+    /// The pinned user message's move, then up to two head moves, in the
+    /// order made.
+    moves: [Option<Move>; 3],
     /// The history's length before any hint.
     len: usize,
     /// A hint went in as a new first message.
@@ -125,6 +126,14 @@ impl<'h> Request<'h> {
             }
         }
         let summary = fold_summary(history, &layout);
+        // The pinned message goes right before the kept conversation. It
+        // sits after the head and its system messages, so this touches
+        // only the messages the window dropped, and the head moves below
+        // see their stored positions unchanged.
+        let pin = layout
+            .pinned
+            .and_then(|at| Move::apply(history, at, 1, layout.start));
+        let before = layout.start - layout.pin_len();
         let first = Move::apply(
             history,
             layout.head_start,
@@ -136,15 +145,15 @@ impl<'h> Request<'h> {
             history,
             layout.conversation.saturating_sub(layout.head_len),
             head,
-            layout.start,
+            before,
         );
         let len = history.len();
         Self {
             history,
-            offset: layout.start.saturating_sub(head).min(len),
+            offset: before.saturating_sub(head).min(len),
             rewrites,
             summary,
-            moves: [first, second],
+            moves: [pin, first, second],
             len,
             prepended: false,
             merged: None,

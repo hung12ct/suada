@@ -111,16 +111,6 @@ func agentContext() (any, error) {
 			Inputs: []string{"u4", "u5", "u6"},
 		},
 		{
-			Name: "history_window_keeps_a_long_turn_whole", MaxIters: 15, HistoryWindow: 2, Seed: systemSeed,
-			Script: []turnSpec{
-				{ToolCalls: []toolCallRecord{call("c1", "lookup", `{"q":"1"}`)}},
-				{ToolCalls: []toolCallRecord{call("c2", "lookup", `{"q":"2"}`)}},
-				answer("Done."),
-			},
-			Tools:  []toolSpec{{Name: "lookup", Result: "found", Echo: true}},
-			Inputs: []string{"go"},
-		},
-		{
 			Name: "history_window_with_trim_rebases_indexes", MaxIters: 15, HistoryWindow: 6,
 			Seed: seq(systemSeed, chat("u1", "a1", "u2", "a2", "u3"),
 				toolTurn("c0", "lookup", `{}`, cjk(4200)), reply("a3"), chat("u4", "a4")),
@@ -252,9 +242,11 @@ func agentContext() (any, error) {
 		{
 			Name: "compaction_needs_a_user_message_to_cut_at", MaxIters: 15, HistoryWindow: 2,
 			Compactor: &compactorSpec{Script: []turnSpec{answer("S.")}},
-			Seed:      seq(systemSeed, chat("u1"), toolTurn("c0", "lookup", `{}`, "r0"), toolTurn("c1", "lookup", `{}`, "r1")),
-			Script:    []turnSpec{answer("a")},
-			Inputs:    []string{"u2"},
+			// One tool round: no user message to compact at, and no round
+			// start for the Rust window to cut a long turn at either.
+			Seed:   seq(systemSeed, chat("u1"), toolTurn("c0", "lookup", `{}`, "r0")),
+			Script: []turnSpec{answer("a")},
+			Inputs: []string{"u2"},
 		},
 		{
 			Name: "over_budget_counts_the_summary_and_caps_it_in_characters", MaxIters: 15, HistoryWindow: 4, MaxTokenBudget: 30,

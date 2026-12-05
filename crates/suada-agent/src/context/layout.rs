@@ -13,7 +13,8 @@ use crate::text;
 /// A request is its head (`head_len` stored messages from `head_start`:
 /// the leading system prompt, or the compaction record standing in for
 /// one when there is no prompt), then `extra` system messages from
-/// `conversation`, then everything from `start` on. With a compaction
+/// `conversation`, then the `pinned` user message when the window cut a
+/// turn, then everything from `start` on. With a compaction
 /// record, its summary is folded into the first head message, and
 /// everything up to the record is left out. The history window moves
 /// `start` forward.
@@ -33,13 +34,16 @@ pub(crate) struct Layout {
     pub(crate) extra: usize,
     /// The first stored message of the kept conversation.
     pub(crate) start: usize,
+    /// The user message of a turn the window cut between two rounds: the
+    /// task, kept so the request still opens with it.
+    pub(crate) pinned: Option<usize>,
 }
 
 impl Layout {
     /// The layout for `stored` under `window`.
     pub(crate) fn new(stored: &[Message], window: Option<NonZeroUsize>) -> Self {
         let mut layout = Self::compacted(stored);
-        layout.start = layout.window_start(stored, window);
+        (layout.start, layout.pinned) = layout.window_start(stored, window);
         layout
     }
 
@@ -54,6 +58,7 @@ impl Layout {
                 conversation: sys,
                 extra: 0,
                 start: sys,
+                pinned: None,
             };
         };
         let conversation = record + 1;
@@ -67,6 +72,7 @@ impl Layout {
             conversation,
             extra,
             start: conversation + extra,
+            pinned: None,
         }
     }
 
@@ -81,9 +87,16 @@ impl Layout {
         self.head_len + self.extra
     }
 
+    /// 1 when a user message is pinned, else 0.
+    pub(crate) const fn pin_len(&self) -> usize {
+        if self.pinned.is_some() { 1 } else { 0 }
+    }
+
     /// Conversation messages the history window left out.
     pub(crate) const fn window_dropped(&self) -> usize {
-        self.start.saturating_sub(self.conversation + self.extra)
+        self.start
+            .saturating_sub(self.conversation + self.extra)
+            .saturating_sub(self.pin_len())
     }
 
     /// Where the kept conversation starts under `window`.
@@ -93,21 +106,39 @@ impl Layout {
     /// and provider prompt caches keep hitting; between cuts the request
     /// holds half the window to the whole of it. The cut then snaps back to
     /// the nearest user message, so no tool result is separated from its
-    /// call and the request never opens mid-turn: a single turn longer than
-    /// the window is kept whole, and with no user message in range nothing
-    /// is dropped.
-    fn window_start(&self, stored: &[Message], window: Option<NonZeroUsize>) -> usize {
+    /// call. When the cut falls inside one long turn (an agent working
+    /// through many tool rounds on one task), it snaps back to the start
+    /// of a round instead, and the turn's user message is pinned after the
+    /// head, so the request still opens with the task. With neither in
+    /// range nothing is dropped. (Go keeps a turn longer than the window
+    /// whole, so a long tool loop grows until the budget passes clip it.)
+    fn window_start(
+        &self,
+        stored: &[Message],
+        window: Option<NonZeroUsize>,
+    ) -> (usize, Option<usize>) {
         let from = self.conversation + self.extra;
         let Some(window) = window.map(NonZeroUsize::get) else {
-            return from;
+            return (from, None);
         };
         let kept = stored.len().saturating_sub(from);
         if kept <= window {
-            return from;
+            return (from, None);
         }
         let step = (window / 2).max(1);
         let cut = from + (kept - window).div_ceil(step) * step;
-        snap_to_user(stored, from, cut).unwrap_or(from)
+        if let Some(at) = snap_to_user(stored, from, cut) {
+            return (at, None);
+        }
+        // No user message after `from` up to the cut: the turn opened by
+        // the one at `from`, if any, runs past it.
+        if stored.get(from).is_none_or(|m| m.role != Role::User) {
+            return (from, None);
+        }
+        match snap_to_round(stored, from + 1, cut) {
+            Some(at) => (at, Some(from)),
+            None => (from, None),
+        }
     }
 
     /// Bytes the folded summary adds to the request's first message.
@@ -139,8 +170,10 @@ impl Layout {
             self.head_start + i
         } else if i < self.kept_head() {
             self.conversation + (i - self.head_len)
+        } else if let (Some(pinned), true) = (self.pinned, i == self.kept_head()) {
+            pinned
         } else {
-            self.start + (i - self.kept_head())
+            self.start + (i - self.kept_head() - self.pin_len())
         }
     }
 }
@@ -157,7 +190,9 @@ pub(crate) struct View<'a> {
 impl<'a> View<'a> {
     /// How many messages the request carries.
     pub(crate) fn len(&self) -> usize {
-        self.layout.kept_head() + self.stored.len().saturating_sub(self.layout.start)
+        self.layout.kept_head()
+            + self.layout.pin_len()
+            + self.stored.len().saturating_sub(self.layout.start)
     }
 
     /// The request's messages in order, with their stored indexes.
@@ -202,6 +237,17 @@ pub(crate) fn snap_to_user(stored: &[Message], from: usize, cut: usize) -> Optio
     (from + 1..=cut)
         .rev()
         .find(|&i| stored.get(i).is_some_and(|m| m.role == Role::User))
+}
+
+/// The latest start of a tool round in `after+1..=cut`: an assistant
+/// message right after a tool result, where a cut separates no call from
+/// its result. More than one message after `after` is needed for the cut
+/// to drop anything.
+fn snap_to_round(stored: &[Message], after: usize, cut: usize) -> Option<usize> {
+    (after + 1..=cut).rev().find(|&i| {
+        stored.get(i).is_some_and(|m| m.role == Role::Assistant)
+            && stored.get(i - 1).is_some_and(|m| m.role == Role::Tool)
+    })
 }
 
 /// How many system messages open `messages`. A compaction record ends the
