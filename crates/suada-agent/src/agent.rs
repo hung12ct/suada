@@ -9,6 +9,7 @@ use suada_core::event::ErrorEvent;
 use suada_core::{LlmProvider, Message, SessionManager};
 use suada_tools::Registry;
 
+use crate::anti_loop::LoopPolicy;
 use crate::compaction::Compactor;
 use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy};
 use crate::dynamic::DynamicContext;
@@ -66,6 +67,7 @@ pub(crate) struct Inner {
     pub(crate) chaining_hint: bool,
     pub(crate) error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     pub(crate) reflection: Option<Reflection>,
+    pub(crate) loop_policy: LoopPolicy,
     pub(crate) context: ContextConfig,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
@@ -85,6 +87,7 @@ impl Agent {
             chaining_hint: true,
             error_formatter: None,
             reflection: None,
+            loop_policy: LoopPolicy::new(),
             history_window: None,
             token_budget: None,
             auto_cache_system: true,
@@ -170,6 +173,7 @@ impl fmt::Debug for Agent {
                 &self.inner.error_formatter.is_some(),
             )
             .field("reflection", &self.inner.reflection)
+            .field("loop_policy", &self.inner.loop_policy)
             .field("context", &self.inner.context)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
@@ -188,6 +192,7 @@ pub struct AgentBuilder {
     chaining_hint: bool,
     error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     reflection: Option<Reflection>,
+    loop_policy: LoopPolicy,
     history_window: Option<NonZeroUsize>,
     token_budget: Option<NonZeroU64>,
     auto_cache_system: bool,
@@ -348,6 +353,15 @@ impl AgentBuilder {
         self
     }
 
+    /// When the loop detector warns the model and stops the run; see
+    /// [`LoopPolicy`]. On by default: a warning at a streak of three model
+    /// decisions repeating one tool to no effect, a stop
+    /// ([`AgentError::LoopDetected`]) at five.
+    pub const fn loop_detection(mut self, policy: LoopPolicy) -> Self {
+        self.loop_policy = policy;
+        self
+    }
+
     /// Bounds each request to the system prompt plus about the last
     /// `window` messages of the stored history, so cost and latency stop
     /// growing with the age of a session. Off by default: requests carry
@@ -429,6 +443,7 @@ impl AgentBuilder {
                 retry: self.retry,
                 error_formatter: self.error_formatter,
                 reflection: self.reflection,
+                loop_policy: self.loop_policy,
                 context: ContextConfig {
                     policy: Policy {
                         // A compactor alone still bounds the request.
@@ -458,6 +473,7 @@ impl fmt::Debug for AgentBuilder {
             .field("chaining_hint", &self.chaining_hint)
             .field("tool_error_formatter", &self.error_formatter.is_some())
             .field("reflection", &self.reflection)
+            .field("loop_policy", &self.loop_policy)
             .field("history_window", &self.history_window)
             .field("token_budget", &self.token_budget)
             .field("auto_cache_system", &self.auto_cache_system)

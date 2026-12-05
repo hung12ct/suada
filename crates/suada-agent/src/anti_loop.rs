@@ -8,35 +8,95 @@
 //! arguments that returned the same result (flailing against one wall).
 //! Three of either earn a warning appended to the newest result; five of
 //! the same arguments, or five same results besides the newest call's own,
-//! end the run. The thresholds and wording are Go's.
+//! end the run (Go's thresholds and wording, adjustable with
+//! [`LoopPolicy`]).
+//!
+//! A streak counts model decisions, not calls: the calls of one assistant
+//! message (a parallel fan-out over six items that each answer "ok") are
+//! one decision and never match each other. And a user message starts
+//! over: a user asking for the build status on every turn is not a model
+//! stuck in a loop. Go counts every call and seeds across user turns, so a
+//! fan-out ends the run and a polled tool stays killed for the rest of the
+//! session.
 //!
 //! Calls are compared by 64-bit hashes, kept in a fixed ring: recording a
 //! call never allocates. Only equality within one run matters, so the
 //! hasher's stability across Rust releases does not.
 
 use std::hash::{DefaultHasher, Hasher as _};
+use std::num::NonZeroU32;
 
 use suada_core::{Message, Role};
 
 use crate::error::LoopKind;
 use crate::text;
 
-/// Calls in a streak that earn a warning.
-const WARN_AT: u32 = 3;
+/// When the loop detector warns the model and when it ends the run. Set it
+/// with [`AgentBuilder::loop_detection`](crate::AgentBuilder::loop_detection).
+///
+/// The default warns at a streak of three model decisions and stops at
+/// five; [`LoopPolicy::off`] disables the detector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopPolicy {
+    /// `None`: off.
+    thresholds: Option<(NonZeroU32, NonZeroU32)>,
+}
 
-/// Calls in a streak that end the run.
-const KILL_AT: u32 = 5;
+impl LoopPolicy {
+    const WARN_AT: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
+    const STOP_AT: NonZeroU32 = NonZeroU32::MIN.saturating_add(4);
+
+    /// Warns at a streak of three, stops at five.
+    pub const fn new() -> Self {
+        Self {
+            thresholds: Some((Self::WARN_AT, Self::STOP_AT)),
+        }
+    }
+
+    /// No warnings and no stops.
+    pub const fn off() -> Self {
+        Self { thresholds: None }
+    }
+
+    /// Warns from a streak of `warn` on. Has no effect on a policy that is
+    /// off.
+    #[must_use]
+    pub const fn warn_at(mut self, warn: NonZeroU32) -> Self {
+        if let Some((_, stop)) = self.thresholds {
+            self.thresholds = Some((warn, stop));
+        }
+        self
+    }
+
+    /// Ends the run at a streak of `stop`. Has no effect on a policy that
+    /// is off.
+    #[must_use]
+    pub const fn stop_at(mut self, stop: NonZeroU32) -> Self {
+        if let Some((warn, _)) = self.thresholds {
+            self.thresholds = Some((warn, stop));
+        }
+        self
+    }
+}
+
+impl Default for LoopPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The most recent calls the detector remembers; a streak longer than this
 /// has long since been warned about and stopped.
 const RING: usize = 30;
 
-/// One tool call, by hashes of its tool, arguments and result.
+/// One tool call, by hashes of its tool, arguments and result, and the
+/// decision it came from: the stored index of the assistant message.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Entry {
     tool: u64,
     args: u64,
     result: u64,
+    step: usize,
 }
 
 impl Entry {
@@ -44,13 +104,15 @@ impl Entry {
         tool: 0,
         args: 0,
         result: 0,
+        step: usize::MAX,
     };
 
-    fn new(tool: &str, args: &str, result: &str) -> Self {
+    fn new(step: usize, tool: &str, args: &str, result: &str) -> Self {
         Self {
             tool: hash(tool),
             args: hash(args),
             result: hash(result),
+            step,
         }
     }
 }
@@ -73,8 +135,9 @@ pub(crate) enum Verdict {
 }
 
 /// The run's most recent tool calls. Owned by one run, so no lock.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct LoopDetector {
+    policy: LoopPolicy,
     ring: [Entry; RING],
     /// Where the next call goes.
     head: usize,
@@ -83,8 +146,9 @@ pub(crate) struct LoopDetector {
 }
 
 impl LoopDetector {
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn new(policy: LoopPolicy) -> Self {
         Self {
+            policy,
             ring: [Entry::EMPTY; RING],
             head: 0,
             len: 0,
@@ -92,7 +156,8 @@ impl LoopDetector {
     }
 
     /// A detector that already holds the stored tool calls of `history`
-    /// with their results, so a loop that spans user turns is caught. It
+    /// since its last user message with their results, so a run that
+    /// continues a turn (no new user message) picks the streak up. It
     /// counts what the live run counts, calls the tool ran: a call without
     /// a result is skipped, and so is one the loop answered itself (an
     /// error result without a correlation ID: dropped by a cap, refused,
@@ -101,13 +166,20 @@ impl LoopDetector {
     /// names the streak length, so each warned result would otherwise hash
     /// differently and a streak would never reach the kill threshold
     /// across turns.
-    pub(crate) fn from_history(history: &[Message]) -> Self {
+    pub(crate) fn from_history(policy: LoopPolicy, history: &[Message]) -> Self {
         // Only the newest calls matter, so walk back from the end and stop
-        // once the ring is full: an old, long session hashes 30 results,
-        // not all of them. They land newest first, then get reversed.
-        let mut detector = Self::new();
+        // once the ring is full or at a user message: an old, long session
+        // hashes at most 30 results. They land newest first, then get
+        // reversed.
+        let mut detector = Self::new(policy);
+        if policy.thresholds.is_none() {
+            return detector;
+        }
         let mut held = 0;
         'outer: for (at, msg) in history.iter().enumerate().rev() {
+            if msg.role == Role::User {
+                break;
+            }
             if msg.role != Role::Assistant || msg.tool_calls.is_empty() {
                 continue;
             }
@@ -126,7 +198,7 @@ impl LoopDetector {
                 }
                 let result = text::strip_loop_warning(&result.content);
                 if let Some(slot) = detector.ring.get_mut(held) {
-                    *slot = Entry::new(&call.name, &call.arguments, result);
+                    *slot = Entry::new(at, &call.name, &call.arguments, result);
                 }
                 held += 1;
                 if held == RING {
@@ -142,10 +214,12 @@ impl LoopDetector {
         detector
     }
 
-    /// Records a finished call: `args` as the model wrote them, `result` as
-    /// the model will read it.
-    pub(crate) fn record(&mut self, tool: &str, args: &str, result: &str) {
-        self.push(Entry::new(tool, args, result));
+    /// Records a finished call of the decision stored at `step`: `args` as
+    /// the model wrote them, `result` as the model will read it.
+    pub(crate) fn record(&mut self, step: usize, tool: &str, args: &str, result: &str) {
+        if self.policy.thresholds.is_some() {
+            self.push(Entry::new(step, tool, args, result));
+        }
     }
 
     fn push(&mut self, entry: Entry) {
@@ -169,36 +243,43 @@ impl LoopDetector {
     }
 
     /// Judges the newest call. The streak is the run of calls to the same
-    /// tool ending at it; a call to another tool ends the streak.
+    /// tool ending at it; a call to another tool ends the streak. Each
+    /// earlier decision counts once, and the newest call's own decision
+    /// not at all.
     pub(crate) fn check(&self) -> Verdict {
-        if self.len < WARN_AT as usize {
+        let Some((warn, stop)) = self.policy.thresholds else {
             return Verdict::Quiet;
-        }
+        };
         let mut calls = self.newest_first();
         let Some(last) = calls.next() else {
             return Verdict::Quiet;
         };
         let (mut same_args, mut same_result) = (1_u32, 0_u32);
+        // The decision each count last took a match from.
+        let (mut args_step, mut result_step) = (last.step, last.step);
         for prev in calls.take_while(|prev| prev.tool == last.tool) {
             if prev.args == last.args {
-                same_args += 1;
-            } else if prev.result == last.result {
+                if prev.step != args_step {
+                    same_args += 1;
+                    args_step = prev.step;
+                }
+            } else if prev.result == last.result && prev.step != result_step {
                 same_result += 1;
+                result_step = prev.step;
             }
         }
+        let judge = |kind, count: u32| {
+            if count >= stop.get() {
+                Some(Verdict::Kill { kind, count })
+            } else if count >= warn.get() {
+                Some(Verdict::Warn { kind, count })
+            } else {
+                None
+            }
+        };
         judge(LoopKind::SameArguments, same_args)
             .or_else(|| judge(LoopKind::SameResult, same_result))
             .unwrap_or(Verdict::Quiet)
-    }
-}
-
-fn judge(kind: LoopKind, count: u32) -> Option<Verdict> {
-    if count >= KILL_AT {
-        Some(Verdict::Kill { kind, count })
-    } else if count >= WARN_AT {
-        Some(Verdict::Warn { kind, count })
-    } else {
-        None
     }
 }
 
@@ -218,19 +299,25 @@ mod tests {
 
     use super::*;
 
+    /// Feeds each call as a decision of its own.
     fn feed(detector: &mut LoopDetector, calls: &[(&str, &str, &str)]) -> Vec<Verdict> {
         calls
             .iter()
             .map(|(tool, args, result)| {
-                detector.record(tool, args, result);
+                let step = detector.len + 1000;
+                detector.record(step, tool, args, result);
                 detector.check()
             })
             .collect()
     }
 
+    fn detector() -> LoopDetector {
+        LoopDetector::new(LoopPolicy::new())
+    }
+
     #[test]
     fn same_arguments_warn_at_three_and_kill_at_five() {
-        let mut d = LoopDetector::new();
+        let mut d = detector();
         let call = ("search", r#"{"q":"x"}"#, "nothing");
         let verdicts = feed(&mut d, &[call; 5]);
         let kind = LoopKind::SameArguments;
@@ -249,7 +336,7 @@ mod tests {
     #[test]
     fn same_arguments_count_whatever_the_result() {
         // A tool wrapping a model words its answer differently each time.
-        let mut d = LoopDetector::new();
+        let mut d = detector();
         let verdicts = feed(
             &mut d,
             &[
@@ -269,7 +356,7 @@ mod tests {
 
     #[test]
     fn a_same_result_streak_does_not_count_the_newest_call() {
-        let mut d = LoopDetector::new();
+        let mut d = detector();
         let calls = [
             ("s", "1", "r"),
             ("s", "2", "r"),
@@ -297,7 +384,7 @@ mod tests {
 
     #[test]
     fn another_tool_ends_the_streak() {
-        let mut d = LoopDetector::new();
+        let mut d = detector();
         let x = ("search", "x", "r");
         let verdicts = feed(&mut d, &[x, x, ("fetch", "1", "page"), x]);
         assert!(verdicts.iter().all(|v| *v == Verdict::Quiet));
@@ -305,18 +392,18 @@ mod tests {
 
     #[test]
     fn the_ring_keeps_the_newest_calls() {
-        let mut d = LoopDetector::new();
+        let mut d = detector();
         for i in 0..RING + 7 {
-            d.record("t", &i.to_string(), &i.to_string());
+            d.record(i, "t", &i.to_string(), &i.to_string());
         }
         assert_eq!(d.len, RING);
         let newest: Vec<_> = d.newest_first().collect();
         assert_eq!(newest.len(), RING);
-        assert_eq!(newest[0], Entry::new("t", "36", "36"));
-        assert_eq!(newest[RING - 1], Entry::new("t", "7", "7"));
+        assert_eq!(newest[0], Entry::new(36, "t", "36", "36"));
+        assert_eq!(newest[RING - 1], Entry::new(7, "t", "7", "7"));
         // The streak is still judged across the wrap.
-        for _ in 0..3 {
-            d.record("t", "same", "r");
+        for step in 100..103 {
+            d.record(step, "t", "same", "r");
         }
         assert!(matches!(d.check(), Verdict::Warn { count: 3, .. }));
     }
@@ -336,8 +423,8 @@ mod tests {
         history.extend(round_trip("h2", "b", "r"));
         history.extend(round_trip("h3", "c", "r"));
         history.extend(round_trip("h4", "d", &warned));
-        let mut d = LoopDetector::from_history(&history);
-        d.record("search", "e", "r");
+        let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
+        d.record(100, "search", "e", "r");
         assert_eq!(
             d.check(),
             Verdict::Warn {
@@ -356,35 +443,37 @@ mod tests {
         for i in 0..RING + 3 {
             history.extend(round_trip(&format!("h{i}"), &i.to_string(), "r"));
         }
-        let d = LoopDetector::from_history(&history);
+        let d = LoopDetector::from_history(LoopPolicy::new(), &history);
         assert_eq!(d.len, RING);
         let newest: Vec<_> = d.newest_first().collect();
         let last = (RING + 2).to_string();
-        assert_eq!(newest[0], Entry::new("search", &last, "r"));
-        assert_eq!(newest[RING - 1], Entry::new("search", "3", "r"));
+        assert_eq!(newest[0].args, hash(&last));
+        assert_eq!(newest[RING - 1].args, hash("3"));
     }
 
     #[test]
     fn history_counts_only_calls_the_tool_ran() {
-        // Two ran (they have correlation IDs); two were dropped by the
-        // per-turn cap. Live, the next identical call makes three.
-        let calls: Vec<_> = (1..=4)
-            .map(|i| ToolCall::new(format!("c{i}"), "search", "x"))
-            .collect();
+        // Two decisions ran (their results have correlation IDs); a third
+        // was dropped by the per-turn cap. Live, the next identical call
+        // makes three, not four.
         let ran = |id: &str| {
             let mut m = Message::tool_result(id, "r");
             m.correlation_id = Some(format!("corr-{id}"));
             m
         };
+        let call =
+            |id: &str| Message::assistant_tool_calls("", vec![ToolCall::new(id, "search", "x")]);
         let history = vec![
-            Message::assistant_tool_calls("", calls),
+            Message::user("go"),
+            call("c1"),
             ran("c1"),
+            call("c2"),
             ran("c2"),
+            call("c3"),
             Message::tool_error("c3", "dropped"),
-            Message::tool_error("c4", "dropped"),
         ];
-        let mut d = LoopDetector::from_history(&history);
-        d.record("search", "x", "r");
+        let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
+        d.record(100, "search", "x", "r");
         assert_eq!(
             d.check(),
             Verdict::Warn {
@@ -392,6 +481,59 @@ mod tests {
                 count: 3
             }
         );
+    }
+
+    #[test]
+    fn one_decision_fanning_out_is_not_a_loop() {
+        // Six writes in one assistant message, each answering "ok".
+        let mut d = detector();
+        for i in 0..6 {
+            d.record(7, "mark_done", &i.to_string(), "ok");
+            assert_eq!(d.check(), Verdict::Quiet, "call {i}");
+        }
+        // The same fan-out repeated over decisions still counts once each.
+        for step in [9, 11, 13] {
+            for i in 0..3 {
+                d.record(step, "mark_done", &format!("{step}-{i}"), "ok");
+            }
+        }
+        assert_eq!(
+            d.check(),
+            Verdict::Warn {
+                kind: LoopKind::SameResult,
+                count: 3
+            }
+        );
+    }
+
+    #[test]
+    fn a_user_message_starts_the_streak_over() {
+        // The user asks for the build status on five turns.
+        let mut history = Vec::new();
+        for turn in 0..5 {
+            history.push(Message::user(format!("status now? {turn}")));
+            history.extend(round_trip(&format!("s{turn}"), "{}", "building"));
+            history.push(Message::assistant("still building"));
+        }
+        history.push(Message::user("and now?"));
+        let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
+        d.record(100, "search", "{}", "building");
+        assert_eq!(d.check(), Verdict::Quiet);
+    }
+
+    #[test]
+    fn a_policy_that_is_off_never_warns() {
+        let mut d = LoopDetector::new(LoopPolicy::off());
+        let verdicts = feed(&mut d, &[("s", "x", "r"); 8]);
+        assert!(verdicts.iter().all(|v| *v == Verdict::Quiet));
+        let lenient = LoopPolicy::new()
+            .warn_at(NonZeroU32::new(4).unwrap())
+            .stop_at(NonZeroU32::new(6).unwrap());
+        let mut d = LoopDetector::new(lenient);
+        let verdicts = feed(&mut d, &[("s", "x", "r"); 6]);
+        assert_eq!(verdicts[2], Verdict::Quiet);
+        assert!(matches!(verdicts[3], Verdict::Warn { count: 4, .. }));
+        assert!(matches!(verdicts[5], Verdict::Kill { count: 6, .. }));
     }
 
     #[test]
@@ -405,20 +547,20 @@ mod tests {
             Message::tool_result("search", "ra"),
             Message::tool_result("search", "rb"),
         ];
-        let d = LoopDetector::from_history(&history);
+        let d = LoopDetector::from_history(LoopPolicy::new(), &history);
         let newest: Vec<_> = d.newest_first().collect();
         assert_eq!(
             newest,
             [
-                Entry::new("search", "b", "rb"),
-                Entry::new("search", "a", "ra")
+                Entry::new(0, "search", "b", "rb"),
+                Entry::new(0, "search", "a", "ra")
             ]
         );
     }
 
     #[test]
     fn an_empty_history_seeds_nothing() {
-        let d = LoopDetector::from_history(&[]);
+        let d = LoopDetector::from_history(LoopPolicy::new(), &[]);
         assert_eq!(d.check(), Verdict::Quiet);
         assert_eq!(d.newest_first().count(), 0);
     }

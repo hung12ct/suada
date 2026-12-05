@@ -49,6 +49,7 @@ mod text;
 mod turn;
 
 pub use agent::{Agent, AgentBuilder};
+pub use anti_loop::LoopPolicy;
 pub use compaction::Compactor;
 pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};

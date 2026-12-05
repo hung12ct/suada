@@ -59,7 +59,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             sink,
             iteration: 0,
             degraded: Vec::new(),
-            detector: LoopDetector::new(),
+            detector: LoopDetector::new(inner.loop_policy),
         }
     }
 
@@ -102,7 +102,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         history.push(input);
         patch_dangling_tool_calls(&mut history);
         // Seeded from the stored calls, so a loop across user turns counts.
-        self.detector = LoopDetector::from_history(&history);
+        self.detector = LoopDetector::from_history(self.inner.loop_policy, &history);
         self.save(&history).await?;
         Ok(history)
     }

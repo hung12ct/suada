@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-
-	"github.com/hung12ct/gopheragent/pkg/history"
 )
 
 // searchCall is one turn that calls search with args.
@@ -11,21 +9,12 @@ func searchCall(id, args string) turnSpec {
 	return turnSpec{ToolCalls: []toolCallRecord{call(id, "search", args)}}
 }
 
-// seededSearch is a stored search round trip: the call and its result.
-func seededSearch(id, args, result string) []history.Message {
-	return []history.Message{
-		{Role: "assistant", ToolCalls: []history.ToolCall{{ID: id, Name: "search", Arguments: args}}},
-		{Role: "tool", ToolCallID: id, Content: result},
-	}
-}
-
 // agentAntiLoop records Phase 4d's loop detector: the warning appended to
 // a repeated call's result, the kill that ends the run, the same-result
-// streak, a tool switch that resets the streak, failing calls, and a
-// detector seeded from stored history (whose persisted warnings must not
-// change what it counts). Calls repeated within one wave are left out:
-// Go feeds the detector in completion order, which goroutine scheduling
-// decides even with MaxParallelToolCalls = 1.
+// streak, a tool switch that resets the streak, and failing calls. Two
+// deliberate departures are left to Rust tests: calls within one wave are
+// one decision (Go counts each, in completion order), and a user message
+// starts the streak over (Go seeds it from earlier turns).
 func agentAntiLoop() (any, error) {
 	search := []toolSpec{{Name: "search", Result: "nothing found"}}
 	cases := []agentCase{
@@ -65,20 +54,6 @@ func agentAntiLoop() (any, error) {
 			},
 			Tools:  []toolSpec{{Name: "search", Error: "backend unavailable"}},
 			Inputs: []string{"find x"},
-		},
-		{
-			Name: "seeded_from_history", MaxIters: 15,
-			Seed: concat(systemSeed,
-				[]history.Message{{Role: "user", Content: "find a"}},
-				seededSearch("h1", `{"q":"a"}`, "nothing found"),
-				seededSearch("h2", `{"q":"b"}`, "nothing found"),
-				seededSearch("h3", `{"q":"c"}`, "nothing found"),
-				seededSearch("h4", `{"q":"d"}`, "nothing found\n\n[SYSTEM WARNING: You have called search with different arguments, but the outcome is identically unhelpful 3 times in a row. Re-evaluate your overall strategy.]"),
-				[]history.Message{{Role: "assistant", Content: "Nothing."}},
-			),
-			Script: []turnSpec{searchCall("c1", `{"q":"e"}`), {Content: "Still nothing."}},
-			Tools:  search,
-			Inputs: []string{"try e"},
 		},
 	}
 	return recordCases(cases)
@@ -148,12 +123,4 @@ func recordCases(cases []agentCase) (any, error) {
 		out = append(out, rec)
 	}
 	return out, nil
-}
-
-func concat(parts ...[]history.Message) []history.Message {
-	var out []history.Message
-	for _, p := range parts {
-		out = append(out, p...)
-	}
-	return out
 }

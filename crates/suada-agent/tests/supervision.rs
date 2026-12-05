@@ -75,12 +75,18 @@ fn registry(tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> Registry {
     builder.build().unwrap()
 }
 
-/// One turn calling `search` `n` times with the same arguments.
-fn repeated_search(n: usize) -> Turn {
-    let calls: Vec<_> = (1..=n)
+/// One turn calling `search` with the same arguments, as calls `ids`.
+fn search_wave(ids: std::ops::RangeInclusive<usize>) -> Turn {
+    let calls: Vec<_> = ids
         .map(|i| ToolCall::new(format!("c{i}"), "search", r#"{"q":"x"}"#))
         .collect();
     Turn::tool_calls(calls)
+}
+
+/// Turns each calling `search` once with the same arguments, as calls
+/// `ids`: a streak the detector counts, one model decision per call.
+fn search_steps(ids: std::ops::RangeInclusive<usize>) -> impl Iterator<Item = Turn> {
+    ids.map(|i| search_wave(i..=i))
 }
 
 fn results(history: &[Message]) -> Vec<(&str, &str)> {
@@ -93,14 +99,17 @@ fn results(history: &[Message]) -> Vec<(&str, &str)> {
 
 #[tokio::test(start_paused = true)]
 async fn repeats_within_a_wave_are_judged_in_call_order() {
-    // The first call to start finishes last: completion order is c3, c2,
-    // c1. Go would warn on whichever finished third.
+    // Two earlier decisions, then a wave of three whose first call to
+    // start finishes last: completion order is c5, c4, c3. Each call of
+    // the wave extends the streak to three decisions and is warned, in
+    // call order. Go would judge them in completion order.
     let started = Arc::new(AtomicUsize::new(0));
-    let search = Search::new(&started, |n| Duration::from_millis(30 - 10 * n as u64));
-    let llm = Arc::new(ScriptedProvider::new([
-        repeated_search(3),
-        Turn::text("Nothing."),
-    ]));
+    let search = Search::new(&started, |n| {
+        Duration::from_millis(50u64.saturating_sub(10 * n as u64))
+    });
+    let llm = Arc::new(ScriptedProvider::new(
+        search_steps(1..=2).chain([search_wave(3..=5), Turn::text("Nothing.")]),
+    ));
     let sessions = Arc::new(InMemorySessions::new());
     let agent = Agent::builder(llm, sessions.clone())
         .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
@@ -111,21 +120,23 @@ async fn repeats_within_a_wave_are_judged_in_call_order() {
     let results = results(&stored);
     assert_eq!(results[0], ("c1", "nothing"));
     assert_eq!(results[1], ("c2", "nothing"));
-    assert_eq!(results[2].0, "c3");
-    assert!(
-        results[2]
-            .1
-            .starts_with(&format!("nothing{WARNING} 3 times"))
-    );
+    let wave: Vec<_> = results[2..].iter().map(|(id, _)| *id).collect();
+    assert_eq!(wave, ["c3", "c4", "c5"]);
+    for (_, result) in &results[2..] {
+        assert!(result.starts_with(&format!("nothing{WARNING} 3 times")));
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_stop_mid_wave_lets_running_calls_finish_and_answers_the_rest_as_never_run() {
-    // Two at a time, all equally slow: c5 and c6 run together, c5 trips
-    // the detector, c6 finishes and keeps its result, c7 never starts.
+    // Four decisions build the streak; then a wave of three, two at a
+    // time, all equally slow: c5 and c6 run together, c5 trips the
+    // detector, c6 finishes and keeps its result, c7 never starts.
     let started = Arc::new(AtomicUsize::new(0));
     let search = Search::new(&started, |_| Duration::from_millis(10));
-    let llm = Arc::new(ScriptedProvider::new([repeated_search(7)]));
+    let llm = Arc::new(ScriptedProvider::new(
+        search_steps(1..=4).chain([search_wave(5..=7)]),
+    ));
     let sessions = Arc::new(InMemorySessions::new());
     let agent = Agent::builder(llm, sessions.clone())
         .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
@@ -161,6 +172,45 @@ async fn a_stop_mid_wave_lets_running_calls_finish_and_answers_the_rest_as_never
     assert_eq!(results[5].1, "nothing", "a call already running finishes");
     assert_eq!(results[6].1, ABORTED);
     assert!(stored.last().unwrap().is_error);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fan_out_answering_the_same_is_one_decision_not_a_loop() {
+    // Six calls in one assistant message, all answering the same.
+    let started = Arc::new(AtomicUsize::new(0));
+    let search = Search::new(&started, |_| Duration::ZERO);
+    let calls: Vec<_> = (1..=6)
+        .map(|i| ToolCall::new(format!("c{i}"), "search", format!(r#"{{"q":"{i}"}}"#)))
+        .collect();
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls(calls),
+        Turn::text("Done."),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
+        .build();
+    assert_eq!(
+        agent.answer("s", Message::user("go")).await.unwrap(),
+        "Done."
+    );
+    let stored = sessions.history("s").await.unwrap();
+    assert!(results(&stored).iter().all(|(_, r)| *r == "nothing"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn polling_a_tool_once_per_user_turn_is_not_a_loop() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let search = Search::new(&started, |_| Duration::ZERO);
+    let turns = (1..=6).flat_map(|i| [search_wave(i..=i), Turn::text("Still building.")]);
+    let llm = Arc::new(ScriptedProvider::new(turns));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
+        .build();
+    for turn in 0..6 {
+        let answer = agent.answer("s", Message::user(format!("status? {turn}")));
+        assert_eq!(answer.await.unwrap(), "Still building.", "turn {turn}");
+    }
 }
 
 /// What one request asked of the model.
@@ -368,21 +418,23 @@ fn a_scorer_sees_the_conversation_it_ranks() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stop_keeps_the_results_of_speculations_that_already_ran() {
-    // All seven calls finish while the response is still open, so each is
-    // a finished speculation when the wave reaches it; the stop at c5
-    // must not store c6 and c7 as never run.
+    // Four decisions build the streak. The last wave's three calls all
+    // finish while its response is still open, so each is a finished
+    // speculation when the wave reaches it; the stop at c5 must not store
+    // c6 and c7 as never run.
     let started = Arc::new(AtomicUsize::new(0));
     let search = Search::new(&started, |_| Duration::ZERO);
-    let calls: Vec<_> = (1..=7)
+    let calls: Vec<_> = (5..=7)
         .map(|i| Delta::ToolCall(ToolCall::new(format!("c{i}"), "search", r#"{"q":"x"}"#)))
         .collect();
-    let llm = Arc::new(ScriptedProvider::new([Turn::func(move |_| {
+    let wave = Turn::func(move |_| {
         let open = stream::once(async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             Ok(Delta::Usage(TokenUsage::new(1, 1)))
         });
         Box::pin(stream::iter(calls.clone()).map(Ok).chain(open))
-    })]));
+    });
+    let llm = Arc::new(ScriptedProvider::new(search_steps(1..=4).chain([wave])));
     let sessions = Arc::new(InMemorySessions::new());
     let agent = Agent::builder(llm, sessions.clone())
         .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
@@ -404,7 +456,7 @@ async fn a_stop_keeps_the_results_of_speculations_that_already_ran() {
 async fn a_run_cut_off_at_a_loop_warning_keeps_the_warned_result() {
     let started = Arc::new(AtomicUsize::new(0));
     let search = Search::new(&started, |_| Duration::ZERO);
-    let llm = Arc::new(ScriptedProvider::new([repeated_search(3)]));
+    let llm = Arc::new(ScriptedProvider::new(search_steps(1..=3)));
     let sessions = Arc::new(InMemorySessions::new());
     let agent = Agent::builder(llm, sessions.clone())
         .tools(registry([Arc::new(search) as Arc<dyn Tool>]))

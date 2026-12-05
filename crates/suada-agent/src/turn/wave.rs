@@ -481,8 +481,12 @@ impl<'a, S: Sink> Turn<'a, S> {
             else {
                 continue;
             };
-            self.detector
-                .record(&call.name, &call.arguments, &result.content);
+            self.detector.record(
+                answers.request,
+                &call.name,
+                &call.arguments,
+                &result.content,
+            );
             match self.detector.check() {
                 Verdict::Quiet => {}
                 Verdict::Warn { kind, count } => {

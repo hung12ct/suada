@@ -923,7 +923,7 @@ async fn agent_resilience_matches_go() {
 #[tokio::test(start_paused = true)]
 async fn agent_anti_loop_matches_go() {
     let cases = load_cases("agent.anti_loop");
-    assert!(cases.len() >= 5, "fixture lost cases");
+    assert!(cases.len() >= 4, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }
