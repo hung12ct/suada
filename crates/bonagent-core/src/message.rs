@@ -1,0 +1,343 @@
+//! Conversation messages, the unit of session history.
+//!
+//! The JSON form matches the Go reference's `history.Message`, so history
+//! written by either implementation is readable by the other.
+
+use std::fmt;
+
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+
+use crate::wire;
+
+/// Who authored a [`Message`].
+///
+/// Exhaustive on purpose: the four roles are the protocol every provider
+/// speaks, so a `match` on them should not need a wildcard arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Instructions, and compaction records (see [`Message::compaction`]).
+    System,
+    /// The human, or the program driving the agent.
+    User,
+    /// The model.
+    Assistant,
+    /// A tool result answering one assistant tool call.
+    Tool,
+}
+
+impl Role {
+    /// The wire name: `system`, `user`, `assistant` or `tool`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+        }
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One message of a conversation.
+///
+/// Multimodal input goes in [`parts`](Self::parts). When `parts` is empty,
+/// providers send [`content`](Self::content) as plain text. When it is not
+/// empty, a provider that cannot render every part must fail the request
+/// rather than fall back to `content`: a model that never saw the image
+/// still produces a fluent answer, and nothing downstream can tell.
+///
+/// Build one with a role constructor, then set optional fields:
+///
+/// ```
+/// use bonagent_core::Message;
+///
+/// let mut msg = Message::system("You are terse.");
+/// msg.cache_hint = true;
+/// assert_eq!(msg.role, bonagent_core::Role::System);
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Message {
+    /// Author of the message.
+    pub role: Role,
+    /// Plain-text body. Always present on the wire, possibly empty.
+    #[serde(default)]
+    pub content: String,
+    /// Multimodal parts; see the type-level docs for precedence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ContentPart>,
+    /// For [`Role::Tool`]: the provider's ID of the call this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    /// For [`Role::Assistant`]: the tools the model asked to run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+    /// For [`Role::Tool`]: the tool failed and `content` is its error.
+    #[serde(default, skip_serializing_if = "wire::is_false")]
+    pub is_error: bool,
+    /// For [`Role::Tool`]: the result was already rendered inline in the
+    /// live stream (generated images, video). Render layers that hide tool
+    /// rows on reload should fold it into the preceding assistant message.
+    #[serde(default, skip_serializing_if = "wire::is_false")]
+    pub is_inline_result: bool,
+    /// For [`Role::Tool`]: the agent-generated per-dispatch ID that live
+    /// tool events carried, so a reloaded session can be joined back to
+    /// them. Unlike `tool_call_id`, it is unique even when a provider reuses
+    /// IDs across parallel calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<String>,
+    /// Ask providers with a prompt-cache API to place a cache breakpoint
+    /// after this message. Providers without one ignore it.
+    #[serde(default, skip_serializing_if = "wire::is_false")]
+    pub cache_hint: bool,
+    /// Set on a compaction record: a system message whose `content`
+    /// summarizes every message before it. Those messages stay in history;
+    /// the loop leaves them out of the requests it builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<Compaction>,
+}
+
+impl Message {
+    /// A message with `role` and `content` and every other field empty.
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            parts: Vec::new(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+            is_error: false,
+            is_inline_result: false,
+            correlation_id: None,
+            cache_hint: false,
+            compaction: None,
+        }
+    }
+
+    /// A system message.
+    pub fn system(content: impl Into<String>) -> Self {
+        Self::new(Role::System, content)
+    }
+
+    /// A user message.
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::new(Role::User, content)
+    }
+
+    /// A user message carrying multimodal parts.
+    pub fn user_parts(parts: impl Into<Vec<ContentPart>>) -> Self {
+        let mut msg = Self::new(Role::User, String::new());
+        msg.parts = parts.into();
+        msg
+    }
+
+    /// A plain-text assistant message.
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self::new(Role::Assistant, content)
+    }
+
+    /// An assistant message requesting tool calls, with optional text.
+    pub fn assistant_tool_calls(content: impl Into<String>, calls: Vec<ToolCall>) -> Self {
+        let mut msg = Self::new(Role::Assistant, content);
+        msg.tool_calls = calls;
+        msg
+    }
+
+    /// A tool result answering the call with ID `tool_call_id`.
+    pub fn tool_result(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        let mut msg = Self::new(Role::Tool, content);
+        msg.tool_call_id = Some(tool_call_id.into());
+        msg
+    }
+
+    /// A failed tool result: `content` is the error shown to the model.
+    pub fn tool_error(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        let mut msg = Self::tool_result(tool_call_id, content);
+        msg.is_error = true;
+        msg
+    }
+
+    /// Whether this is a compaction record.
+    pub const fn is_compaction(&self) -> bool {
+        self.compaction.is_some()
+    }
+}
+
+/// Payload of a compaction record (see [`Message::compaction`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Compaction {
+    /// How many messages this record folded into the summary on top of the
+    /// previous record's. Informational.
+    pub summarized: usize,
+}
+
+impl Compaction {
+    /// A record that folded `summarized` messages.
+    pub const fn new(summarized: usize) -> Self {
+        Self { summarized }
+    }
+}
+
+/// A typed chunk of a multimodal message.
+///
+/// Audio and video are deliberately absent: most providers reject them in a
+/// message, and history is re-sent every turn, so long media would be billed
+/// again on each one. Transcribe audio, analyze video with a tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ContentPart {
+    /// A text fragment, useful interleaved with images.
+    Text {
+        /// The text.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
+    /// An image.
+    Image(ImagePart),
+}
+
+impl ContentPart {
+    /// A text part.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+
+    /// An image referenced by an `https://` URL or a `data:` URI. `mime` is
+    /// a hint; providers that derive it from the URL ignore it.
+    pub fn image_url(mime: impl Into<String>, url: impl Into<String>) -> Self {
+        Self::Image(ImagePart {
+            mime: mime.into(),
+            source: ImageSource::Url(url.into()),
+        })
+    }
+
+    /// An image from raw bytes. Providers base64-encode it or build a
+    /// `data:` URI, whichever their API expects.
+    pub fn image_bytes(mime: impl Into<String>, data: impl Into<Bytes>) -> Self {
+        Self::Image(ImagePart {
+            mime: mime.into(),
+            source: ImageSource::Data(data.into()),
+        })
+    }
+}
+
+/// An image part: a MIME type and exactly one source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ImagePart {
+    /// MIME type, e.g. `image/png`.
+    #[serde(default)]
+    pub mime: String,
+    /// Where the image bytes come from.
+    #[serde(flatten)]
+    pub source: ImageSource,
+}
+
+/// Where an [`ImagePart`]'s bytes come from.
+///
+/// An enum rather than two optional fields, so "neither" and "both" cannot
+/// be represented.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ImageSource {
+    /// An `https://`, `http://` or `data:` URI.
+    Url(String),
+    /// Raw bytes, base64 on the wire. [`Bytes`] keeps clones of history
+    /// cheap.
+    Data(#[serde(with = "wire::base64_bytes")] Bytes),
+}
+
+/// A tool invocation requested by the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ToolCall {
+    /// Provider-assigned call ID; the matching tool result echoes it.
+    pub id: String,
+    /// Tool name.
+    pub name: String,
+    /// Arguments as the model produced them: a JSON document in a string.
+    ///
+    /// Kept as text rather than parsed JSON because the model can emit
+    /// invalid JSON, and that text has to survive to be shown back to it.
+    pub arguments: String,
+    /// Opaque provider state that must be sent back byte for byte when this
+    /// call is replayed (Gemini's thought signature, for one).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "wire::base64_bytes::option"
+    )]
+    pub provider_meta: Option<Bytes>,
+}
+
+impl ToolCall {
+    /// A call with no provider metadata.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        arguments: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            arguments: arguments.into(),
+            provider_meta: None,
+        }
+    }
+
+    /// Attaches opaque provider metadata.
+    #[must_use]
+    pub fn with_provider_meta(mut self, meta: impl Into<Bytes>) -> Self {
+        self.provider_meta = Some(meta.into());
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_part_with_neither_source_is_rejected() {
+        let err = serde_json::from_str::<ContentPart>(r#"{"type":"image","mime":"image/png"}"#);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn unknown_part_type_is_rejected() {
+        let err = serde_json::from_str::<ContentPart>(r#"{"type":"audio","mime":"audio/wav"}"#);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn constructors_set_role_specific_fields() {
+        let msg = Message::tool_error("call_1", "timeout");
+        assert_eq!(msg.role, Role::Tool);
+        assert_eq!(msg.tool_call_id.as_deref(), Some("call_1"));
+        assert!(msg.is_error);
+
+        let json = serde_json::to_string(&Message::user("hi")).unwrap();
+        assert_eq!(json, r#"{"role":"user","content":"hi"}"#);
+    }
+
+    #[test]
+    fn image_bytes_encode_as_go_base64() {
+        let part = ContentPart::image_bytes("image/png", &b"\x89PNG"[..]);
+        let json = serde_json::to_string(&part).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"image","mime":"image/png","data":"iVBORw=="}"#
+        );
+        assert_eq!(serde_json::from_str::<ContentPart>(&json).unwrap(), part);
+    }
+}

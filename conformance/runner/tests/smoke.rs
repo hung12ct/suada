@@ -24,16 +24,3 @@ fn smoke_fixtures_load() {
         );
     }
 }
-
-#[test]
-fn history_session_payload_round_trips() {
-    let fixtures = load_dir(&fixtures_root().join("smoke")).unwrap();
-    let f = fixtures
-        .iter()
-        .find(|f| f.kind == "history.session")
-        .expect("history.session fixture");
-    // Untyped round trip until Phase 1 introduces the typed Message model.
-    let text = serde_json::to_string(&f.payload).unwrap();
-    let back: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(back, f.payload);
-}

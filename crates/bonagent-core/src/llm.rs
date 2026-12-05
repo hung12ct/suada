@@ -1,0 +1,478 @@
+//! The contract between the agent loop and model backends.
+
+use std::error::Error as StdError;
+use std::future::poll_fn;
+use std::num::NonZeroU32;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_core::Stream;
+use serde_json::value::RawValue;
+
+use crate::message::{Message, ToolCall};
+use crate::usage::TokenUsage;
+
+/// A boxed, `Send` stream borrowing for `'a`.
+pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
+
+/// A model backend.
+///
+/// One method returns the response as a stream of [`Delta`]s. Dropping the
+/// stream cancels the request, so there is no separate cancellation
+/// argument. The trait is object-safe: the loop holds an
+/// `Arc<dyn LlmProvider>`.
+///
+/// Stream contract:
+/// - Text arrives as [`Delta::Text`] chunks, in order.
+/// - Each tool call is yielded once, as [`Delta::ToolCall`], as soon as it
+///   is complete, which may be before the response ends.
+/// - Usage arrives as one or more [`Delta::Usage`] items; they add up.
+/// - A failure is the stream's last item. Deltas before it are real output
+///   (a truncated response is a valid prefix) and were billed.
+///
+/// ```
+/// use bonagent_core::{BoxStream, Delta, GenerateRequest, LlmError, LlmProvider};
+///
+/// struct Echo;
+///
+/// impl LlmProvider for Echo {
+///     fn stream<'a>(&'a self, req: &'a GenerateRequest<'a>)
+///         -> BoxStream<'a, Result<Delta, LlmError>>
+///     {
+///         let last = req.messages.last().map(|m| m.content.clone()).unwrap_or_default();
+///         Box::pin(Once(Some(Ok(Delta::Text(last)))))
+///     }
+/// }
+///
+/// // A one-item stream, to keep the example dependency-free.
+/// struct Once(Option<Result<Delta, LlmError>>);
+/// impl futures_core::Stream for Once {
+///     type Item = Result<Delta, LlmError>;
+///     fn poll_next(
+///         mut self: std::pin::Pin<&mut Self>,
+///         _: &mut std::task::Context<'_>,
+///     ) -> std::task::Poll<Option<Self::Item>> {
+///         std::task::Poll::Ready(self.0.take())
+///     }
+/// }
+/// ```
+pub trait LlmProvider: Send + Sync {
+    /// Starts generating a response to `req`.
+    fn stream<'a>(&'a self, req: &'a GenerateRequest<'a>)
+    -> BoxStream<'a, Result<Delta, LlmError>>;
+
+    /// What this adapter can put on the wire. `None` means unknown, not
+    /// "nothing": callers that need a capability decide how to treat it.
+    ///
+    /// Wrappers around one provider must forward its answer, `None`
+    /// included. A router that cannot know its target in advance reports
+    /// the [intersection](LlmCapabilities::intersect) of its members,
+    /// counting an undeclared member as [`LlmCapabilities::NONE`].
+    fn capabilities(&self) -> Option<LlmCapabilities> {
+        None
+    }
+}
+
+impl<P: LlmProvider + ?Sized> LlmProvider for Arc<P> {
+    fn stream<'a>(
+        &'a self,
+        req: &'a GenerateRequest<'a>,
+    ) -> BoxStream<'a, Result<Delta, LlmError>> {
+        (**self).stream(req)
+    }
+
+    fn capabilities(&self) -> Option<LlmCapabilities> {
+        (**self).capabilities()
+    }
+}
+
+impl<P: LlmProvider + ?Sized> LlmProvider for Box<P> {
+    fn stream<'a>(
+        &'a self,
+        req: &'a GenerateRequest<'a>,
+    ) -> BoxStream<'a, Result<Delta, LlmError>> {
+        (**self).stream(req)
+    }
+
+    fn capabilities(&self) -> Option<LlmCapabilities> {
+        (**self).capabilities()
+    }
+}
+
+/// Everything a provider needs for one call. Borrowed, so building a
+/// request per loop iteration allocates nothing.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct GenerateRequest<'a> {
+    /// The conversation, as the loop prepared it (pruned, windowed).
+    pub messages: &'a [Message],
+    /// Tools the model may call.
+    pub tools: &'a [ToolSpec],
+    /// Constrain the answer to a JSON schema.
+    pub structured_output: Option<&'a StructuredOutput>,
+    /// Extended-reasoning budget in tokens. Providers map it to their own
+    /// knob, or ignore it if they have none.
+    pub thinking_budget: Option<NonZeroU32>,
+}
+
+impl<'a> GenerateRequest<'a> {
+    /// A request with no tools and no options.
+    pub const fn new(messages: &'a [Message]) -> Self {
+        Self {
+            messages,
+            tools: &[],
+            structured_output: None,
+            thinking_budget: None,
+        }
+    }
+
+    /// Sets the callable tools.
+    #[must_use]
+    pub const fn with_tools(mut self, tools: &'a [ToolSpec]) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    /// Requests a schema-constrained answer.
+    #[must_use]
+    pub const fn with_structured_output(mut self, so: &'a StructuredOutput) -> Self {
+        self.structured_output = Some(so);
+        self
+    }
+
+    /// Sets the reasoning budget.
+    #[must_use]
+    pub const fn with_thinking_budget(mut self, tokens: NonZeroU32) -> Self {
+        self.thinking_budget = Some(tokens);
+        self
+    }
+}
+
+/// A tool as the model sees it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToolSpec {
+    /// Name the model calls it by.
+    pub name: String,
+    /// What it does and when to use it.
+    pub description: String,
+    /// JSON Schema of the arguments object, kept as raw JSON so providers
+    /// that send it unchanged do not re-serialize it on every call.
+    pub parameters: Box<RawValue>,
+}
+
+impl ToolSpec {
+    /// A tool spec.
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameters: Box<RawValue>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+}
+
+/// A request for a JSON-schema-constrained answer. Each provider maps it to
+/// its closest native mechanism; the dialect each accepts differs, so stick
+/// to `type`/`properties`/`required`/`items`/`enum` for portability.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct StructuredOutput {
+    /// Short schema identifier. Some providers require one.
+    pub name: String,
+    /// What the schema is for.
+    pub description: Option<String>,
+    /// The JSON Schema object.
+    pub schema: Box<RawValue>,
+    /// Reject undeclared fields where the provider makes that optional.
+    pub strict: bool,
+}
+
+impl StructuredOutput {
+    /// A non-strict request for `schema`.
+    pub fn new(name: impl Into<String>, schema: Box<RawValue>) -> Self {
+        Self {
+            name: name.into(),
+            description: None,
+            schema,
+            strict: false,
+        }
+    }
+
+    /// Adds a description.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Sets strict mode.
+    #[must_use]
+    pub const fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+}
+
+/// One item of a provider's response stream.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Delta {
+    /// A chunk of answer text.
+    Text(String),
+    /// Reasoning or provider narration; not part of the answer.
+    Thought(String),
+    /// A complete tool call.
+    ToolCall(ToolCall),
+    /// Token usage, added to any reported earlier in the stream.
+    Usage(TokenUsage),
+}
+
+/// A response folded from its [`Delta`]s.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct LlmResult {
+    /// Concatenated answer text.
+    pub content: String,
+    /// Tool calls, in the order they completed.
+    pub tool_calls: Vec<ToolCall>,
+    /// Summed usage.
+    pub usage: TokenUsage,
+}
+
+impl LlmResult {
+    /// Folds in a delta the caller keeps (to forward as an event, say).
+    pub fn apply(&mut self, delta: &Delta) {
+        match delta {
+            Delta::Text(t) => self.content.push_str(t),
+            Delta::Thought(_) => {}
+            Delta::ToolCall(c) => self.tool_calls.push(c.clone()),
+            Delta::Usage(u) => self.usage += *u,
+        }
+    }
+}
+
+impl Extend<Delta> for LlmResult {
+    fn extend<I: IntoIterator<Item = Delta>>(&mut self, deltas: I) {
+        for delta in deltas {
+            match delta {
+                Delta::ToolCall(c) => self.tool_calls.push(c),
+                other => self.apply(&other),
+            }
+        }
+    }
+}
+
+/// Drains a response stream into an [`LlmResult`]. Output before a failure
+/// is dropped; consume the stream directly to keep a partial response.
+pub async fn collect(
+    mut stream: BoxStream<'_, Result<Delta, LlmError>>,
+) -> Result<LlmResult, LlmError> {
+    let mut result = LlmResult::default();
+    while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+        result.extend([item?]);
+    }
+    Ok(result)
+}
+
+/// What a provider adapter can put on the wire. Describes the adapter, not
+/// every model behind it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct LlmCapabilities {
+    /// Image [`ContentPart`](crate::ContentPart)s are rendered.
+    pub image_input: bool,
+    /// [`StructuredOutput`] is enforced natively.
+    pub structured_output: bool,
+}
+
+impl LlmCapabilities {
+    /// Supports nothing optional.
+    pub const NONE: Self = Self {
+        image_input: false,
+        structured_output: false,
+    };
+
+    /// Sets image input support.
+    #[must_use]
+    pub const fn with_image_input(mut self, yes: bool) -> Self {
+        self.image_input = yes;
+        self
+    }
+
+    /// Sets structured output support.
+    #[must_use]
+    pub const fn with_structured_output(mut self, yes: bool) -> Self {
+        self.structured_output = yes;
+        self
+    }
+
+    /// Only what both support.
+    #[must_use]
+    pub const fn intersect(self, other: Self) -> Self {
+        Self {
+            image_input: self.image_input && other.image_input,
+            structured_output: self.structured_output && other.structured_output,
+        }
+    }
+}
+
+/// Why a provider stopped before the model finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum IncompleteKind {
+    /// An output-length cap cut the response.
+    Truncated,
+    /// A content policy stopped it. Deterministic for a given prompt.
+    Blocked,
+    /// Neither: a malformed tool call, or a stop the provider does not
+    /// classify.
+    Other,
+}
+
+/// A provider call failed. `provider` names the adapter (`anthropic`,
+/// `openai`, …) and prefixes the message.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LlmError {
+    /// The provider rejected the credentials or configuration. Retrying
+    /// cannot help: fix the key, project or model access.
+    #[error("{provider}: authentication or configuration failed: {message}")]
+    Auth {
+        /// Adapter name.
+        provider: &'static str,
+        /// Provider's explanation.
+        message: String,
+    },
+    /// Generation stopped early; what streamed is a prefix, not an answer.
+    #[error(
+        "{provider}: generation stopped early ({reason}): the response is a partial prefix, not a complete answer"
+    )]
+    Incomplete {
+        /// Adapter name.
+        provider: &'static str,
+        /// The provider's own stop reason, verbatim.
+        reason: String,
+        /// Provider-neutral classification to route on.
+        kind: IncompleteKind,
+    },
+    /// A message part this provider cannot render. Failing beats silently
+    /// dropping it: a model that never saw the image still answers.
+    #[error("{provider}: message carries a media part this provider cannot render: {detail}")]
+    UnrenderablePart {
+        /// Adapter name.
+        provider: &'static str,
+        /// Which part and why.
+        detail: String,
+    },
+    /// The provider answered with an HTTP error status.
+    #[error("{provider}: HTTP {status}: {message}")]
+    Status {
+        /// Adapter name.
+        provider: &'static str,
+        /// HTTP status code.
+        status: u16,
+        /// Response body or error message.
+        message: String,
+        /// Server's `Retry-After`, when sent.
+        retry_after: Option<Duration>,
+    },
+    /// The request did not complete: connection, TLS, decoding, and so on.
+    #[error("{provider}: {source}")]
+    Transport {
+        /// Adapter name.
+        provider: &'static str,
+        /// Underlying error.
+        source: Box<dyn StdError + Send + Sync>,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Poll};
+
+    use super::*;
+
+    struct Scripted(Vec<Result<Delta, LlmError>>);
+
+    struct Drain(std::vec::IntoIter<Result<Delta, LlmError>>);
+
+    impl Stream for Drain {
+        type Item = Result<Delta, LlmError>;
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(self.0.next())
+        }
+    }
+
+    impl LlmProvider for Scripted {
+        fn stream<'a>(
+            &'a self,
+            _: &'a GenerateRequest<'a>,
+        ) -> BoxStream<'a, Result<Delta, LlmError>> {
+            let items: Vec<_> = self
+                .0
+                .iter()
+                .map(|r| match r {
+                    Ok(d) => Ok(d.clone()),
+                    Err(_) => Err(LlmError::Incomplete {
+                        provider: "fake",
+                        reason: "max_tokens".into(),
+                        kind: IncompleteKind::Truncated,
+                    }),
+                })
+                .collect();
+            Box::pin(Drain(items.into_iter()))
+        }
+    }
+
+    #[test]
+    fn collect_folds_deltas_in_order() {
+        let provider: Arc<dyn LlmProvider> = Arc::new(Scripted(vec![
+            Ok(Delta::Thought("thinking".into())),
+            Ok(Delta::Text("Hel".into())),
+            Ok(Delta::ToolCall(ToolCall::new("c1", "search", "{}"))),
+            Ok(Delta::Text("lo".into())),
+            Ok(Delta::Usage(TokenUsage::new(10, 2))),
+            Ok(Delta::Usage(TokenUsage::new(0, 3))),
+        ]));
+        let msgs = [Message::user("hi")];
+        let req = GenerateRequest::new(&msgs);
+        let result = futures_executor::block_on(collect(provider.stream(&req))).unwrap();
+        assert_eq!(result.content, "Hello");
+        assert_eq!(result.tool_calls, [ToolCall::new("c1", "search", "{}")]);
+        assert_eq!(result.usage, TokenUsage::new(10, 5));
+        assert_eq!(provider.capabilities(), None);
+    }
+
+    #[test]
+    fn collect_surfaces_the_terminal_error() {
+        let provider = Scripted(vec![
+            Ok(Delta::Text("partial".into())),
+            Err(LlmError::Auth {
+                provider: "fake",
+                message: String::new(),
+            }),
+        ]);
+        let msgs = [Message::user("hi")];
+        let req = GenerateRequest::new(&msgs);
+        let err = futures_executor::block_on(collect(provider.stream(&req))).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "fake: generation stopped early (max_tokens): the response is a partial prefix, not a complete answer"
+        );
+    }
+
+    #[test]
+    fn capabilities_intersect() {
+        let full = LlmCapabilities::NONE
+            .with_image_input(true)
+            .with_structured_output(true);
+        let text = LlmCapabilities::NONE.with_structured_output(true);
+        assert_eq!(full.intersect(text), text);
+    }
+}

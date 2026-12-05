@@ -1,0 +1,73 @@
+{
+  "name": "messages",
+  "kind": "core.messages",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "sessions": [
+      {
+        "key": "core-1",
+        "messages": [
+          {
+            "role": "user",
+            "content": "",
+            "parts": [
+              {
+                "type": "text"
+              },
+              {
+                "type": "image",
+                "mime": "image/jpeg",
+                "url": "https://example.com/cat.jpg"
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "data:image/png;base64,iVBORw=="
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "Checking both.",
+            "tool_calls": [
+              {
+                "id": "a",
+                "name": "search",
+                "arguments": "{\"q\":\"x\"}"
+              },
+              {
+                "id": "b",
+                "name": "search",
+                "arguments": "{}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "r1",
+            "tool_call_id": "a",
+            "correlation_id": "c-a"
+          },
+          {
+            "role": "tool",
+            "content": "![img](u)",
+            "tool_call_id": "b",
+            "is_inline_result": true,
+            "correlation_id": "c-b"
+          },
+          {
+            "role": "system",
+            "content": "Older turns.",
+            "compaction": {
+              "summarized": 0
+            }
+          }
+        ]
+      },
+      {
+        "key": "empty",
+        "messages": null
+      }
+    ]
+  }
+}

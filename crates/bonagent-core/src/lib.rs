@@ -1,0 +1,37 @@
+//! Core types shared by every bonagent crate: conversation [`Message`]s,
+//! streamed [`event::Event`]s, and the [`LlmProvider`] contract that
+//! provider crates implement.
+//!
+//! The JSON encodings of [`Message`], [`Session`] and [`event::Event`] match
+//! the Go reference implementation (gopheragent), so stored history and SSE
+//! streams are interchangeable between the two.
+
+pub mod event;
+mod llm;
+mod message;
+mod session;
+mod usage;
+mod wire;
+
+pub use llm::{
+    BoxStream, Delta, GenerateRequest, IncompleteKind, LlmCapabilities, LlmError, LlmProvider,
+    LlmResult, StructuredOutput, ToolSpec, collect,
+};
+pub use message::{Compaction, ContentPart, ImagePart, ImageSource, Message, Role, ToolCall};
+pub use session::{AsyncTask, Session, TaskStatus};
+pub use usage::TokenUsage;
+
+#[cfg(test)]
+mod tests {
+    /// Everything the loop shares across tasks must stay `Send + Sync`.
+    #[test]
+    fn shared_types_are_send_sync() {
+        fn check<T: Send + Sync>() {}
+        check::<crate::Message>();
+        check::<crate::Session>();
+        check::<crate::event::Event>();
+        check::<crate::LlmError>();
+        check::<crate::GenerateRequest<'static>>();
+        check::<std::sync::Arc<dyn crate::LlmProvider>>();
+    }
+}

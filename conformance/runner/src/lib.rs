@@ -74,3 +74,55 @@ pub fn load_dir(dir: &Path) -> Result<Vec<Fixture>, FixtureError> {
     }
     Ok(fixtures)
 }
+
+/// Keys whose value Go writes as `null` for a nil slice. Rust always writes
+/// `[]`; the two mean the same thing to every reader.
+const NIL_SLICE_KEYS: &[&str] = &["messages", "tasks", "changes", "units"];
+
+/// Rewrites Go encoding quirks that carry no meaning, so a Go-produced value
+/// can be compared structurally with a Rust re-encoding. Applied to both
+/// sides. Rules:
+/// - `null` under `messages`, `tasks`, `changes` or `units` becomes `[]`.
+/// - Numbers compare by value: Go writes the float `0.0` as `0`, Rust as
+///   `0.0`, and [`serde_json::Value`] would otherwise tell them apart.
+///
+/// Object key order is already irrelevant to `Value` equality.
+pub fn normalize(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                if v.is_null() && NIL_SLICE_KEYS.contains(&key.as_str()) {
+                    *v = Value::Array(Vec::new());
+                } else {
+                    normalize(v);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(normalize),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64().and_then(serde_json::Number::from_f64) {
+                *n = f;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Decodes `value` as `T` through JSON text (some types, such as events,
+/// only deserialize from a JSON reader), re-encodes it, and returns the
+/// decoded value with both sides normalized for comparison: `(decoded,
+/// want, got)`.
+pub fn round_trip<T>(
+    value: &serde_json::Value,
+) -> Result<(T, serde_json::Value, serde_json::Value), serde_json::Error>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let decoded: T = serde_json::from_str(&value.to_string())?;
+    let mut got = serde_json::to_value(&decoded)?;
+    let mut want = value.clone();
+    normalize(&mut want);
+    normalize(&mut got);
+    Ok((decoded, want, got))
+}

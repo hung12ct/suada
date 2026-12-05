@@ -9,6 +9,8 @@ import (
 func scenarios() []scenario {
 	return []scenario{
 		{Dir: "smoke", Name: "history_roundtrip", Kind: "history.session", Run: historyRoundtrip},
+		{Dir: "core", Name: "messages", Kind: "core.messages", Run: coreMessages},
+		{Dir: "core", Name: "events", Kind: "core.events", Run: coreEvents},
 	}
 }
 
