@@ -328,7 +328,10 @@ impl StubTool {
     fn new(spec: &ToolSpec, state: &Arc<CaseState>) -> Self {
         let descriptor = ToolDescriptor::new(&spec.name, "stub tool", ToolSchema::object())
             .with_inline(spec.inline)
-            .with_confirmation(spec.requires_confirmation);
+            .with_confirmation(spec.requires_confirmation)
+            // Go speculates any tool without confirmation; the stubs have
+            // no side effects, so marking them read-only matches it.
+            .with_read_only(true);
         Self {
             spec: spec.clone(),
             descriptor,

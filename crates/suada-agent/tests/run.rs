@@ -37,11 +37,19 @@ impl<F> TestTool<F>
 where
     F: Fn(ToolCx) -> BoxFuture<'static, Result<ToolOutput, ToolError>> + Send + Sync,
 {
+    /// A read-only tool, so speculation may start it.
     fn new(name: &str, body: F) -> Self {
         Self {
-            descriptor: ToolDescriptor::new(name, "test tool", ToolSchema::object()),
+            descriptor: ToolDescriptor::new(name, "test tool", ToolSchema::object())
+                .with_read_only(true),
             body,
         }
+    }
+
+    /// The same tool, declared to have side effects.
+    fn with_side_effects(mut self) -> Self {
+        self.descriptor = self.descriptor.with_read_only(false);
+        self
     }
 }
 
@@ -549,6 +557,36 @@ async fn a_failed_response_cancels_its_speculative_calls() {
     assert!(matches!(err, AgentError::Llm(_)), "{err:?}");
     assert!(started.load(Ordering::SeqCst), "the call started early");
     assert!(dropped.load(Ordering::SeqCst), "and was cancelled");
+}
+
+#[tokio::test]
+async fn a_tool_with_side_effects_is_never_started_early() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let send = TestTool::new("send", move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(ToolOutput::default()) })
+    })
+    .with_side_effects();
+    // The call streams, then the response fails: an early start would have
+    // sent it for a response the model never finished.
+    let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {
+        let call = stream::iter([Ok(Delta::ToolCall(ToolCall::new("c1", "send", "{}")))]);
+        let fail = stream::once(async {
+            tokio::task::yield_now().await;
+            Err(LlmError::Transport {
+                provider: "test",
+                source: "connection reset".into(),
+            })
+        });
+        Box::pin(call.chain(fail))
+    })]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry(send))
+        .speculative_tools(true)
+        .build();
+    assert!(agent.answer("s", Message::user("go")).await.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 /// What one request asked of the model.

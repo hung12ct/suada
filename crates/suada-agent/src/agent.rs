@@ -316,10 +316,14 @@ impl AgentBuilder {
 
     /// Starts each tool call as soon as the model has finished streaming
     /// its arguments, while the rest of the response is still arriving.
-    /// Only calls that could run without asking are started early: the
-    /// tool exists, needs no confirmation, and the call is within the
-    /// per-turn and parallel caps. A response that then fails cancels them.
-    /// Off by default.
+    /// Only calls that are safe to run unasked are started early: the tool
+    /// exists, is marked
+    /// [`read_only`](suada_tools::ToolDescriptor::read_only), needs no
+    /// confirmation, and the call is within the per-turn and parallel caps.
+    /// A response that then fails cancels them, but a started call may
+    /// already have run, which is why side-effecting tools never start
+    /// early. Off by default. (Go speculates every tool without
+    /// confirmation.)
     pub const fn speculative_tools(mut self, enable: bool) -> Self {
         self.limits.speculative = enable;
         self

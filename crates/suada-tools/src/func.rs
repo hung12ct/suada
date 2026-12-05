@@ -91,6 +91,14 @@ impl<A, F> FnTool<A, F> {
         self
     }
 
+    /// Marks calls free of side effects; see
+    /// [`ToolDescriptor::read_only`](crate::ToolDescriptor::read_only).
+    #[must_use]
+    pub fn with_read_only(mut self, yes: bool) -> Self {
+        self.descriptor.read_only = yes;
+        self
+    }
+
     /// Streams the text output inline.
     #[must_use]
     pub fn with_inline(mut self, yes: bool) -> Self {

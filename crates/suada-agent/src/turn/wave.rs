@@ -233,7 +233,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         let Some(tool) = self.inner.tools.get(&call.name) else {
             return;
         };
-        if tool.descriptor().requires_confirmation {
+        // A response that fails after this, or is retried, may never ask
+        // for the call: only a call that changes nothing may run unasked.
+        let descriptor = tool.descriptor();
+        if descriptor.requires_confirmation || !descriptor.read_only {
             return;
         }
         let correlation_id = new_correlation_id();

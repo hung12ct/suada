@@ -61,6 +61,10 @@ impl<T: Tool + ?Sized> Tool for Box<T> {
 /// A tool's static metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent capability flags, each set on its own with a with_ setter"
+)]
 pub struct ToolDescriptor {
     /// Name the model calls it by. Unique within a registry.
     pub name: String,
@@ -72,6 +76,10 @@ pub struct ToolDescriptor {
     pub requires_confirmation: bool,
     /// Results depend only on the arguments, so the loop may cache them.
     pub cacheable: bool,
+    /// A call changes nothing outside the tool (a lookup, a search, a
+    /// read), so it is safe to start before the model has finished its
+    /// response, and to run again if that response is retried.
+    pub read_only: bool,
     /// The text output is also streamed to the user as content (image and
     /// video tools whose result is markdown to render).
     pub inline: bool,
@@ -96,6 +104,7 @@ impl ToolDescriptor {
             parameters,
             requires_confirmation: false,
             cacheable: false,
+            read_only: false,
             inline: false,
         }
     }
@@ -111,6 +120,14 @@ impl ToolDescriptor {
     #[must_use]
     pub const fn with_cacheable(mut self, yes: bool) -> Self {
         self.cacheable = yes;
+        self
+    }
+
+    /// Marks calls free of side effects; see
+    /// [`read_only`](Self::read_only).
+    #[must_use]
+    pub const fn with_read_only(mut self, yes: bool) -> Self {
+        self.read_only = yes;
         self
     }
 
