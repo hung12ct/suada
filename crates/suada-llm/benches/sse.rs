@@ -1,6 +1,9 @@
 //! SSE decoding cost per event, the inner loop of every streaming call.
 //! Run with `cargo bench -p suada-llm`.
 
+// clippy's test exemption covers `#[test]` fns, not benches.
+#![expect(clippy::unwrap_used)]
+
 use std::fmt::Write as _;
 
 use divan::{AllocProfiler, Bencher, black_box};
@@ -40,11 +43,31 @@ fn decode_1000_events(bencher: Bencher<'_, '_>, chunk: usize) {
         let mut decoder = SseDecoder::new();
         let mut events = 0usize;
         for piece in bytes.chunks(chunk) {
-            decoder.push(piece);
+            decoder.push(piece).unwrap();
             while let Some(ev) = decoder.next_event() {
                 events += black_box(ev.data.len()) & 1;
             }
         }
         events
+    });
+}
+
+/// One 4 MiB `data:` line (a huge tool input or a hostile server) in
+/// network-sized chunks: must stay linear in the bytes received.
+#[divan::bench(args = [1024, 16 * 1024])]
+fn decode_one_4mib_line(bencher: Bencher<'_, '_>, chunk: usize) {
+    let mut bytes = b"data: ".to_vec();
+    bytes.resize(4 << 20, b'x');
+    bytes.extend_from_slice(b"\n\n");
+    bencher.bench_local(|| {
+        let mut decoder = SseDecoder::new();
+        let mut len = 0;
+        for piece in bytes.chunks(chunk) {
+            decoder.push(piece).unwrap();
+            while let Some(ev) = decoder.next_event() {
+                len += black_box(ev.data.len());
+            }
+        }
+        len
     });
 }

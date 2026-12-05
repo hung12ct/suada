@@ -29,23 +29,35 @@ pub struct SseEvent<'a> {
 /// incomplete when the stream ends is discarded, and invalid UTF-8 decodes
 /// as U+FFFD.
 ///
+/// Decoding is linear in the bytes received, however the chunks split a
+/// long line. An event may hold at most
+/// [`with_max_event_size`](Self::with_max_event_size) bytes (16 MiB by
+/// default), so a broken or hostile server cannot grow the buffer without
+/// bound.
+///
 /// ```
 /// use suada_llm::sse::SseDecoder;
 ///
 /// let mut decoder = SseDecoder::new();
-/// decoder.push(b"event: ping\ndata: {\"n\":1}\n\ndata: a\nda");
+/// decoder.push(b"event: ping\ndata: {\"n\":1}\n\ndata: a\nda")?;
 /// let ev = decoder.next_event().unwrap();
 /// assert_eq!((ev.event, ev.data), ("ping", "{\"n\":1}"));
 /// assert!(decoder.next_event().is_none()); // the second event is incomplete
-/// decoder.push(b"ta: b\n\n");
+/// decoder.push(b"ta: b\n\n")?;
 /// let ev = decoder.next_event().unwrap();
 /// assert_eq!((ev.event, ev.data), ("message", "a\nb"));
+/// # Ok::<(), suada_llm::sse::EventTooLarge>(())
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SseDecoder {
     /// Received bytes; `buf[start..]` is not yet consumed.
     buf: Vec<u8>,
     start: usize,
+    /// `buf[start..scanned]` holds no line break: the next search starts
+    /// at `scanned`, so a line split over many chunks is scanned once.
+    scanned: usize,
+    /// The most bytes one event may span, buffered line and fields.
+    max_event: usize,
     /// Fields of the event being assembled.
     event: String,
     data: String,
@@ -59,20 +71,60 @@ pub struct SseDecoder {
     bom_checked: bool,
 }
 
+/// The default for [`SseDecoder::with_max_event_size`].
+const DEFAULT_MAX_EVENT: usize = 16 << 20;
+
+impl Default for SseDecoder {
+    fn default() -> Self {
+        Self {
+            buf: Vec::new(),
+            start: 0,
+            scanned: 0,
+            max_event: DEFAULT_MAX_EVENT,
+            event: String::new(),
+            data: String::new(),
+            dispatched: false,
+            skip_lf: false,
+            bom_checked: false,
+        }
+    }
+}
+
 impl SseDecoder {
     /// An empty decoder.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Caps one event, its pending line and the fields read so far, at
+    /// `bytes`.
+    #[must_use]
+    pub const fn with_max_event_size(mut self, bytes: usize) -> Self {
+        self.max_event = bytes;
+        self
+    }
+
     /// Appends a chunk of the stream.
-    pub fn push(&mut self, chunk: &[u8]) {
+    ///
+    /// # Errors
+    ///
+    /// [`EventTooLarge`] when the event being received outgrows the cap:
+    /// the stream cannot be decoded further.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), EventTooLarge> {
         if self.start > 0 {
             // Only the unconsumed tail (a partial line) moves.
             self.buf.drain(..self.start);
+            self.scanned = self.scanned.saturating_sub(self.start);
             self.start = 0;
         }
+        let pending = self.buf.len() + chunk.len() + self.event.len() + self.data.len();
+        if pending > self.max_event {
+            return Err(EventTooLarge {
+                limit: self.max_event,
+            });
+        }
         self.buf.extend_from_slice(chunk);
+        Ok(())
     }
 
     /// The next complete event, or `None` until more bytes arrive.
@@ -121,11 +173,15 @@ impl SseDecoder {
                 self.start += 1;
             }
         }
-        let rest = self.buf.get(self.start..)?;
-        let offset = rest.iter().position(|&b| b == b'\n' || b == b'\r')?;
-        let end = self.start + offset;
+        let from = self.scanned.max(self.start);
+        let rest = self.buf.get(from..)?;
+        let Some(offset) = rest.iter().position(|&b| b == b'\n' || b == b'\r') else {
+            self.scanned = self.buf.len();
+            return None;
+        };
+        let end = from + offset;
         let mut next = end + 1;
-        if rest.get(offset) == Some(&b'\r') {
+        if self.buf.get(end) == Some(&b'\r') {
             match self.buf.get(next) {
                 Some(b'\n') => next += 1,
                 Some(_) => {}
@@ -147,6 +203,15 @@ impl SseDecoder {
             self.start = BOM.len();
         }
     }
+}
+
+/// An event outgrew [`SseDecoder::with_max_event_size`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("sse: event exceeds {limit} bytes")]
+#[non_exhaustive]
+pub struct EventTooLarge {
+    /// The cap.
+    pub limit: usize,
 }
 
 /// Applies one non-empty line to the event being assembled.
@@ -179,7 +244,7 @@ mod tests {
         let mut decoder = SseDecoder::new();
         let mut out = Vec::new();
         for chunk in chunks {
-            decoder.push(chunk);
+            decoder.push(chunk).unwrap();
             while let Some(ev) = decoder.next_event() {
                 out.push((ev.event.to_owned(), ev.data.to_owned()));
             }
@@ -239,6 +304,35 @@ mod tests {
             decode_all(&[b"data: \xFF\n\n"]),
             pairs(&[("message", "\u{FFFD}")])
         );
+    }
+
+    #[test]
+    fn an_event_past_the_cap_is_refused() {
+        let mut decoder = SseDecoder::new().with_max_event_size(16);
+        decoder.push(b"data: 0123456789").unwrap();
+        assert!(decoder.next_event().is_none());
+        assert_eq!(decoder.push(b"abcdef\n"), Err(EventTooLarge { limit: 16 }));
+        // Small events keep flowing under the cap.
+        let mut decoder = SseDecoder::new().with_max_event_size(16);
+        for _ in 0..100 {
+            decoder.push(b"data: ok\n\n").unwrap();
+            assert_eq!(decoder.next_event().map(|e| e.data), Some("ok"));
+        }
+    }
+
+    #[test]
+    fn a_line_split_into_many_chunks_is_scanned_once() {
+        let mut decoder = SseDecoder::new();
+        decoder.push(b"data: ").unwrap();
+        for _ in 0..1000 {
+            decoder.push(b"x").unwrap();
+            assert!(decoder.next_event().is_none());
+            // Everything buffered has been searched for a line break.
+            assert_eq!(decoder.scanned, decoder.buf.len());
+        }
+        decoder.push(b"\r").unwrap();
+        decoder.push(b"\n\r\n").unwrap();
+        assert_eq!(decoder.next_event().map(|e| e.data.len()), Some(1000));
     }
 
     #[test]

@@ -220,10 +220,17 @@ impl Run<'_> {
             }
         }
         match response.chunk().await {
-            Ok(Some(chunk)) => {
-                decoder.push(&chunk);
-                Phase::Streaming(state)
-            }
+            Ok(Some(chunk)) => match decoder.push(&chunk) {
+                Ok(()) => Phase::Streaming(state),
+                Err(too_large) => {
+                    let err = LlmError::Protocol {
+                        provider: PROVIDER,
+                        source: Box::new(too_large),
+                    };
+                    acc.on_error(&mut self.queue, err);
+                    Phase::Done
+                }
+            },
             Ok(None) => {
                 acc.on_eof(&mut self.queue);
                 Phase::Done

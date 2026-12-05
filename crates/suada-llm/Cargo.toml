@@ -10,7 +10,7 @@ authors.workspace = true
 
 [features]
 # Scripted `ScriptedProvider` for downstream tests.
-fake = ["dep:thiserror"]
+fake = []
 # Shared `reqwest` send-with-retry and error classification for provider crates.
 http = ["dep:reqwest", "dep:tokio", "dep:httpdate", "dep:fastrand", "dep:serde", "dep:serde_json"]
 
@@ -22,7 +22,7 @@ httpdate = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
+thiserror.workspace = true
 tokio = { workspace = true, optional = true, features = ["time"] }
 
 [dev-dependencies]

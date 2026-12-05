@@ -213,6 +213,11 @@ impl Accumulator {
         }
         let event = match serde_json::from_str::<Event<'_>>(ev.data) {
             Ok(event) => event,
+            // A type newer than this adapter may reuse a field name with
+            // another shape (`"message": "…"`); only a type read here
+            // that does not decode is a protocol break. The second parse
+            // runs on this error path only.
+            Err(_) if !is_known(ev.data) => return,
             Err(err) => return self.fail(out, decode_error(err)),
         };
         match event.kind.as_ref() {
@@ -255,10 +260,7 @@ impl Accumulator {
     /// which must not pass for a complete answer.
     pub(crate) fn on_eof(&mut self, out: &mut Queue) {
         if !self.finished {
-            self.fail(
-                out,
-                protocol_error("stream ended before message_stop".into()),
-            );
+            self.fail(out, cut_short("stream ended before message_stop"));
         }
     }
 
@@ -270,7 +272,11 @@ impl Accumulator {
     fn start_block(&mut self, index: usize, start: BlockStart<'_>, out: &mut Queue) {
         if index >= MAX_BLOCKS {
             let msg = format!("content block index {index} out of range");
-            return self.fail(out, protocol_error(msg));
+            let err = LlmError::Protocol {
+                provider: PROVIDER,
+                source: msg.into(),
+            };
+            return self.fail(out, err);
         }
         let owned = |s: Option<Cow<'_, str>>| s.map(Cow::into_owned).unwrap_or_default();
         let block = match start.kind.as_ref() {
@@ -367,7 +373,11 @@ impl Accumulator {
         self.finished = true;
         let reason = self.stop_reason.take().unwrap_or_default();
         let kind = incomplete_kind(&reason);
-        let cut = kind == Some(IncompleteKind::Truncated);
+        // Both stop mid-output, so an open tool call is a fragment.
+        let cut = matches!(
+            kind,
+            Some(IncompleteKind::Truncated | IncompleteKind::ContextWindow)
+        );
         let recorded: Vec<_> = self.blocks.iter().filter_map(|b| b.recorded(cut)).collect();
         let state = state::encode(&recorded);
         drop(recorded);
@@ -391,7 +401,7 @@ impl Accumulator {
                 provider: PROVIDER,
                 reason,
                 kind,
-                max_tokens: cut.then_some(self.max_tokens),
+                max_tokens: (kind == IncompleteKind::Truncated).then_some(self.max_tokens),
                 partial_tool_call,
             }));
         }
@@ -414,6 +424,7 @@ fn incomplete_kind(reason: &str) -> Option<IncompleteKind> {
     match reason {
         "" | "end_turn" | "stop_sequence" | "tool_use" | "pause_turn" => None,
         "max_tokens" => Some(IncompleteKind::Truncated),
+        "model_context_window_exceeded" => Some(IncompleteKind::ContextWindow),
         "refusal" => Some(IncompleteKind::Blocked),
         _ => Some(IncompleteKind::Other),
     }
@@ -443,17 +454,41 @@ fn status_for(error: &str) -> u16 {
 }
 
 /// A stream that breaks the documented event protocol.
-fn protocol_error(detail: String) -> LlmError {
+/// The event types [`Accumulator::on_event`] reads; any other is skipped
+/// whatever its shape. An event with no readable `type` counts as known:
+/// it is broken, not new.
+fn is_known(data: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Kind<'a> {
+        #[serde(rename = "type", borrow)]
+        kind: Cow<'a, str>,
+    }
+    serde_json::from_str::<Kind<'_>>(data).map_or(true, |k| {
+        matches!(
+            k.kind.as_ref(),
+            "message_start"
+                | "content_block_start"
+                | "content_block_delta"
+                | "content_block_stop"
+                | "message_delta"
+                | "message_stop"
+                | "error"
+        )
+    })
+}
+
+/// The stream ended early: usually a dropped connection, so transient.
+fn cut_short(detail: &'static str) -> LlmError {
     LlmError::Transport {
         provider: PROVIDER,
         source: detail.into(),
     }
 }
 
-/// An event the API sent that does not decode: a protocol break, so the
-/// response cannot be trusted past it.
+/// An event of a known type that does not decode: a protocol break, so
+/// the response cannot be trusted past it, and a retry meets the same.
 fn decode_error(err: serde_json::Error) -> LlmError {
-    LlmError::Transport {
+    LlmError::Protocol {
         provider: PROVIDER,
         source: Box::new(err),
     }
@@ -469,7 +504,7 @@ mod tests {
         let mut acc = Accumulator::new(100);
         let mut dec = SseDecoder::new();
         let mut out = Queue::new();
-        dec.push(stream.as_bytes());
+        dec.push(stream.as_bytes()).unwrap();
         while let Some(ev) = dec.next_event() {
             acc.on_event(ev, &mut out);
         }
@@ -511,8 +546,64 @@ mod tests {
             "data: {\"type\":\"message_stop\"}\n\n",
         ));
         assert!(
-            matches!(&out[..], [Err(LlmError::Transport { source, .. })] if source.to_string().contains("out of range")),
+            matches!(&out[..], [Err(err @ LlmError::Protocol { source, .. })] if source.to_string().contains("out of range") && !err.is_transient()),
             "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_full_context_window_is_its_own_kind_and_drops_the_cut_call() {
+        let out = run(concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"n\",\"input\":{}}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        let err = out.last().unwrap().as_ref().unwrap_err();
+        assert!(
+            matches!(
+                err,
+                LlmError::Incomplete {
+                    kind: IncompleteKind::ContextWindow,
+                    max_tokens: None,
+                    partial_tool_call: true,
+                    ..
+                }
+            ),
+            "{out:?}"
+        );
+        assert!(!out.iter().any(|d| matches!(d, Ok(Delta::ToolCall(_)))));
+    }
+
+    #[test]
+    fn a_newer_event_type_of_any_shape_is_skipped() {
+        let out = run(concat!(
+            "data: {\"type\":\"status\",\"message\":\"Processing\",\"index\":\"x\"}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        assert!(
+            matches!(&out[0], Ok(Delta::Text(t)) if t == "hi"),
+            "{out:?}"
+        );
+        assert!(out.iter().all(Result::is_ok), "{out:?}");
+    }
+
+    #[test]
+    fn a_known_event_that_does_not_decode_is_a_protocol_error() {
+        let out = run(concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":\"zero\"}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        assert!(
+            matches!(&out[..], [Err(err @ LlmError::Protocol { .. })] if !err.is_transient()),
+            "{out:?}"
+        );
+        let garbage = run("data: not json\n\n");
+        assert!(
+            matches!(&garbage[..], [Err(LlmError::Protocol { .. })]),
+            "{garbage:?}"
         );
     }
 

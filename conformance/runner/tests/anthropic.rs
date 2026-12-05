@@ -304,6 +304,7 @@ fn expected_error(case: &Value) -> Expect {
         let reason = rest.split(')').next().unwrap().to_owned();
         let kind = match reason.as_str() {
             "max_tokens" => IncompleteKind::Truncated,
+            "model_context_window_exceeded" => IncompleteKind::ContextWindow,
             "refusal" => IncompleteKind::Blocked,
             _ => IncompleteKind::Other,
         };
