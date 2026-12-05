@@ -138,8 +138,16 @@ enum Phase {
     /// Boxed: three times the size of the other phases, and taken once
     /// per call.
     Streaming(Box<Streaming>),
+    /// After `message_stop`: reads the rest of the body, so the connection
+    /// goes back to the pool instead of closing. At most
+    /// [`DRAIN_CHUNKS`] more chunks; anything in them is ignored.
+    Draining(Box<Streaming>, u8),
     Done,
 }
+
+/// Chunks read past `message_stop` before giving the connection up. A
+/// well-behaved server sends one: the end of the chunked body.
+const DRAIN_CHUNKS: u8 = 4;
 
 struct Streaming {
     response: Response,
@@ -157,6 +165,7 @@ impl Run<'_> {
                 Phase::Start => self.start(),
                 Phase::Connect(body) => self.connect(body).await,
                 Phase::Streaming(state) => self.read(state).await,
+                Phase::Draining(state, left) => drain(state, left).await,
                 Phase::Done => return None,
             };
         }
@@ -212,8 +221,9 @@ impl Run<'_> {
         while let Some(event) = decoder.next_event() {
             acc.on_event(event, &mut self.queue);
             if acc.is_finished() {
-                // Stop at message_stop; the connection need not close.
-                return Phase::Done;
+                // The answer is complete and queued; the rest of the body
+                // is read only after the consumer has taken it.
+                return Phase::Draining(state, DRAIN_CHUNKS);
             }
             if !self.queue.is_empty() {
                 return Phase::Streaming(state);
@@ -247,6 +257,19 @@ fn invalid(err: &serde_json::Error) -> LlmError {
     LlmError::InvalidRequest {
         provider: PROVIDER,
         detail: format!("serializing the request: {err}"),
+    }
+}
+
+/// Reads what follows `message_stop`, up to the end of the body, so the
+/// connection can be reused. An error or a server that keeps sending just
+/// ends the call: the answer is already delivered.
+async fn drain(mut state: Box<Streaming>, left: u8) -> Phase {
+    let Some(left) = left.checked_sub(1) else {
+        return Phase::Done;
+    };
+    match state.response.chunk().await {
+        Ok(Some(_)) => Phase::Draining(state, left),
+        _ => Phase::Done,
     }
 }
 

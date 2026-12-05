@@ -336,7 +336,9 @@ impl AnthropicBuilder {
             None => reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(30))
                 // Between chunks, not the whole stream: a long answer is
-                // fine, a silent connection is not.
+                // fine, a silent connection is not. Ten minutes, as the
+                // official SDKs use: shorter risks cutting a long silent
+                // phase (server-side tools) on a live connection.
                 .read_timeout(Duration::from_secs(600))
                 .build()
                 .map_err(Error::Client)?,
