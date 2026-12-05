@@ -28,7 +28,7 @@ pub struct Fixture {
 #[derive(Debug, thiserror::Error)]
 pub enum FixtureError {
     /// The directory or a file in it could not be read.
-    #[error("conformance: reading {path}: {source}")]
+    #[error("conformance: reading {path}")]
     Io {
         /// Path that failed.
         path: PathBuf,
@@ -36,7 +36,7 @@ pub enum FixtureError {
         source: std::io::Error,
     },
     /// A file is not a valid fixture envelope.
-    #[error("conformance: decoding {path}: {source}")]
+    #[error("conformance: decoding {path}")]
     Decode {
         /// Path that failed.
         path: PathBuf,

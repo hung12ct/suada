@@ -383,7 +383,7 @@ pub enum LlmError {
         retry_after: Option<Duration>,
     },
     /// The request did not complete: connection, TLS, decoding, and so on.
-    #[error("{provider}: {source}")]
+    #[error("{provider}: request did not complete")]
     Transport {
         /// Adapter name.
         provider: &'static str,
