@@ -22,6 +22,7 @@ mod config;
 mod request;
 mod response;
 mod schema;
+mod state;
 
 use std::fmt;
 
@@ -41,14 +42,19 @@ pub use suada_llm::http::RetryPolicy;
 use crate::config::Settings;
 use crate::response::{Accumulator, Queue};
 
-const PROVIDER: &str = "anthropic";
+/// The adapter name errors and provider state carry.
+pub(crate) const PROVIDER: &str = "anthropic";
 
 /// Claude, through the Anthropic Messages API.
 ///
 /// Every call streams. Before each response it yields one
 /// [`Delta::Thought`] naming the model, as the Go reference does, then
 /// thinking text as more thoughts, answer text, tool calls as each
-/// finishes, and the usage. A response cut by `max_tokens`, refused, or
+/// finishes, the usage, and, when the model thought, a
+/// [`Delta::ProviderState`] with the signed thinking blocks. Store that on
+/// the assistant message ([`LlmResult::into_message`](suada_core::LlmResult::into_message)
+/// does) and the next request sends the thinking back in place, as current
+/// models expect within a tool loop. A response cut by `max_tokens`, refused, or
 /// stopped for another reason ends in [`LlmError::Incomplete`] after the
 /// partial output.
 ///

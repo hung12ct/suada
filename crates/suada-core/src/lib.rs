@@ -17,7 +17,9 @@ pub use llm::{
     BoxFuture, BoxStream, Delta, Embedder, GenerateRequest, IncompleteKind, LlmCapabilities,
     LlmError, LlmProvider, LlmResult, StructuredOutput, ToolSpec, is_transient_status,
 };
-pub use message::{Compaction, ContentPart, ImagePart, ImageSource, Message, Role, ToolCall};
+pub use message::{
+    Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
+};
 pub use session::{AsyncTask, Session, TaskStatus};
 pub use usage::TokenUsage;
 

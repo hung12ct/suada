@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use serde_json::value::RawValue;
 
-use crate::message::{Message, ToolCall};
+use crate::message::{Message, ProviderState, ToolCall};
 use crate::usage::TokenUsage;
 
 /// A boxed, `Send` stream borrowing for `'a`.
@@ -251,6 +251,10 @@ pub enum Delta {
     ToolCall(ToolCall),
     /// Token usage, added to any reported earlier in the stream.
     Usage(TokenUsage),
+    /// State the provider needs back with this reply; see
+    /// [`Message::provider_state`]. At most one per response, before the
+    /// usage.
+    ProviderState(ProviderState),
 }
 
 /// A response folded from its [`Delta`]s.
@@ -263,6 +267,9 @@ pub struct LlmResult {
     pub tool_calls: Vec<ToolCall>,
     /// Summed usage.
     pub usage: TokenUsage,
+    /// State to store on the assistant message; see
+    /// [`Message::provider_state`].
+    pub provider_state: Option<ProviderState>,
 }
 
 impl LlmResult {
@@ -273,7 +280,14 @@ impl LlmResult {
             Delta::Thought(_) => {}
             Delta::ToolCall(c) => self.tool_calls.push(c.clone()),
             Delta::Usage(u) => self.usage += *u,
+            Delta::ProviderState(state) => self.provider_state = Some(state.clone()),
         }
+    }
+
+    /// The assistant message that records this reply in history.
+    pub fn into_message(self) -> Message {
+        Message::assistant_tool_calls(self.content, self.tool_calls)
+            .with_provider_state(self.provider_state)
     }
 }
 
@@ -300,6 +314,7 @@ impl Extend<Delta> for LlmResult {
         for delta in deltas {
             match delta {
                 Delta::ToolCall(c) => self.tool_calls.push(c),
+                Delta::ProviderState(state) => self.provider_state = Some(state),
                 other => self.apply(&other),
             }
         }

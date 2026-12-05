@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use suada_anthropic::{Anthropic, Effort};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
-    BoxStream, Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message,
-    StructuredOutput, TokenUsage, ToolSpec,
+    BoxStream, Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, LlmResult, Message,
+    ProviderState, StructuredOutput, TokenUsage, ToolSpec,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -114,6 +114,7 @@ struct Outcome {
     text: String,
     calls: Vec<(String, String, Value)>,
     usage: TokenUsage,
+    state: Option<ProviderState>,
     error: Option<LlmError>,
 }
 
@@ -198,6 +199,9 @@ async fn collect(mut stream: BoxStream<'_, Result<Delta, LlmError>>) -> Outcome 
                 serde_json::from_str(&c.arguments).unwrap_or(Value::String(c.arguments)),
             )),
             Ok(Delta::Usage(u)) => out.usage += u,
+            Ok(Delta::ProviderState(state)) => {
+                assert!(out.state.replace(state).is_none(), "one state per reply");
+            }
             Ok(other) => panic!("unexpected delta {other:?}"),
             Err(e) => {
                 out.error = Some(e);
@@ -466,5 +470,127 @@ async fn thinking_text_streams_as_thoughts() {
             "Analyzing with Claude (claude-opus-5-5)...",
             "Let me think."
         ]
+    );
+    // Rust-only: the signed thinking block is kept for the next turn.
+    let state = got.state.expect("thinking leaves provider state");
+    assert_eq!(state.provider, "anthropic");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&state.data).unwrap(),
+        json!([
+            {"type": "thinking", "thinking": "Let me think.", "signature": "sig_abc"},
+            {"type": "text", "text": "Done."}
+        ])
+    );
+}
+
+fn sse(events: &[Value]) -> Value {
+    let mut body = String::new();
+    for e in events {
+        write!(
+            body,
+            "event: {}\ndata: {e}\n\n",
+            e["type"].as_str().unwrap()
+        )
+        .unwrap();
+    }
+    json!({"status": 200, "headers": {"content-type": "text/event-stream"}, "body": body})
+}
+
+fn start(index: usize, block: &Value) -> Value {
+    json!({"type": "content_block_start", "index": index, "content_block": block})
+}
+
+fn delta(index: usize, delta: &Value) -> Value {
+    json!({"type": "content_block_delta", "index": index, "delta": delta})
+}
+
+fn stop(index: usize) -> Value {
+    json!({"type": "content_block_stop", "index": index})
+}
+
+/// Rust-only (the Go reference keeps no thinking): a tool-loop turn's
+/// signed thinking goes back in place, byte for byte, on the next request,
+/// and an edited reply goes back without it.
+#[tokio::test]
+async fn thinking_blocks_replay_on_the_next_turn() {
+    let first = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 5}}}),
+        start(0, &json!({"type": "redacted_thinking", "data": "enc=="})),
+        stop(0),
+        start(
+            1,
+            &json!({"type": "thinking", "thinking": "", "signature": ""}),
+        ),
+        delta(
+            1,
+            &json!({"type": "thinking_delta", "thinking": "Need the weather.\n"}),
+        ),
+        delta(1, &json!({"type": "signature_delta", "signature": "sig_1"})),
+        stop(1),
+        start(2, &json!({"type": "text", "text": ""})),
+        delta(2, &json!({"type": "text_delta", "text": "Checking "})),
+        delta(2, &json!({"type": "text_delta", "text": "now."})),
+        stop(2),
+        start(
+            3,
+            &json!({"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {}}),
+        ),
+        delta(
+            3,
+            &json!({"type": "input_json_delta", "partial_json": "{\"city\":\"Hue\"}"}),
+        ),
+        stop(3),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let done = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (url, log) = stub(vec![first, done.clone(), done]).await;
+    let llm = Anthropic::builder()
+        .api_key("k")
+        .base_url(url)
+        .build()
+        .unwrap();
+
+    let ask = [Message::user("Weather in Hue?")];
+    let reply = LlmResult::collect(llm.stream(&GenerateRequest::new(&ask)))
+        .await
+        .unwrap()
+        .into_message();
+    assert_eq!(reply.content, "Checking now.");
+
+    let mut history = vec![
+        ask[0].clone(),
+        reply,
+        Message::tool_result("toolu_1", "sunny"),
+    ];
+    LlmResult::collect(llm.stream(&GenerateRequest::new(&history)))
+        .await
+        .unwrap();
+    // Edited after the fact: the signature no longer matches the turn.
+    history[1].content = "Checking.".into();
+    LlmResult::collect(llm.stream(&GenerateRequest::new(&history)))
+        .await
+        .unwrap();
+
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log[1].body["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "redacted_thinking", "data": "enc=="},
+            {"type": "thinking", "thinking": "Need the weather.\n", "signature": "sig_1"},
+            {"type": "text", "text": "Checking now."},
+            {"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Hue"}}
+        ]})
+    );
+    assert_eq!(
+        log[2].body["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "text", "text": "Checking."},
+            {"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Hue"}}
+        ]})
     );
 }

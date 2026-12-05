@@ -102,6 +102,12 @@ pub struct Message {
     /// the loop leaves them out of the requests it builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<Compaction>,
+    /// For [`Role::Assistant`]: what the provider that wrote this reply
+    /// needs back to continue from it, such as Anthropic's signed thinking
+    /// blocks. Keep it with the message and send the message back
+    /// unchanged; other providers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_state: Option<ProviderState>,
 }
 
 impl Message {
@@ -118,6 +124,7 @@ impl Message {
             correlation_id: None,
             cache_hint: false,
             compaction: None,
+            provider_state: None,
         }
     }
 
@@ -148,6 +155,14 @@ impl Message {
         let mut msg = Self::new(Role::Assistant, content);
         msg.tool_calls = calls;
         msg
+    }
+
+    /// Attaches the provider state a reply came with
+    /// ([`LlmResult::provider_state`](crate::LlmResult::provider_state)).
+    #[must_use]
+    pub fn with_provider_state(mut self, state: Option<ProviderState>) -> Self {
+        self.provider_state = state;
+        self
     }
 
     /// A tool result answering the call with ID `tool_call_id`.
@@ -261,6 +276,41 @@ pub enum ImageSource {
     Data(#[serde(with = "wire::base64_bytes")] Bytes),
 }
 
+/// Opaque state a provider attaches to its reply and needs back, byte for
+/// byte, when the conversation continues: Anthropic's signed thinking
+/// blocks, for one. Only the provider named in it reads it.
+///
+/// Base64 on the wire, like [`ToolCall::provider_meta`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ProviderState {
+    /// The adapter that wrote it (`"anthropic"`).
+    pub provider: String,
+    /// The adapter's own encoding.
+    #[serde(with = "wire::base64_bytes")]
+    pub data: Bytes,
+}
+
+impl ProviderState {
+    /// State written by `provider`.
+    pub fn new(provider: impl Into<String>, data: impl Into<Bytes>) -> Self {
+        Self {
+            provider: provider.into(),
+            data: data.into(),
+        }
+    }
+}
+
+impl fmt::Debug for ProviderState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Hand-written: the data runs to kilobytes of signatures.
+        f.debug_struct("ProviderState")
+            .field("provider", &self.provider)
+            .field("len", &self.data.len())
+            .finish()
+    }
+}
+
 /// A tool invocation requested by the model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -332,6 +382,24 @@ mod tests {
 
         let json = serde_json::to_string(&Message::user("hi")).unwrap();
         assert_eq!(json, r#"{"role":"user","content":"hi"}"#);
+    }
+
+    #[test]
+    fn provider_state_round_trips_as_base64() {
+        let msg = Message::assistant("hi")
+            .with_provider_state(Some(ProviderState::new("anthropic", &b"[1]"[..])));
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            json["provider_state"],
+            serde_json::json!({"provider": "anthropic", "data": "WzFd"})
+        );
+        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), msg);
+        let plain = serde_json::to_value(Message::assistant("hi")).unwrap();
+        assert!(plain.get("provider_state").is_none());
+        assert_eq!(
+            format!("{:?}", msg.provider_state.unwrap()),
+            r#"ProviderState { provider: "anthropic", len: 3 }"#
+        );
     }
 
     #[test]

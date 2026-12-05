@@ -9,7 +9,8 @@ use suada_core::{Delta, IncompleteKind, LlmError, TokenUsage, ToolCall};
 use suada_llm::http::status_error;
 use suada_llm::sse::SseEvent;
 
-const PROVIDER: &str = "anthropic";
+use crate::PROVIDER;
+use crate::state::{self, Recorded};
 
 /// Content blocks one response may index. Far past any real response;
 /// it keeps a hostile or corrupt `index` from sizing an allocation.
@@ -58,6 +59,15 @@ struct BlockStart<'a> {
     name: String,
     #[serde(default, borrow)]
     input: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    text: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    thinking: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    signature: Option<Cow<'a, str>>,
+    /// `redacted_thinking`: the encrypted reasoning.
+    #[serde(default, borrow)]
+    data: Option<Cow<'a, str>>,
 }
 
 /// The `delta` of `content_block_delta` (typed chunk) or of
@@ -72,6 +82,8 @@ struct EventDelta<'a> {
     thinking: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
     partial_json: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    signature: Option<Cow<'a, str>>,
     #[serde(default)]
     stop_reason: Option<String>,
 }
@@ -117,10 +129,15 @@ impl WireUsage {
     }
 }
 
-/// A content block being streamed.
+/// A content block being streamed. Text and thinking stream out as they
+/// arrive and are also kept, for the provider state.
 enum Block {
-    /// Text or thinking: streamed as it arrives, nothing to keep.
-    Streamed,
+    Text(String),
+    Thinking {
+        thinking: String,
+        signature: String,
+    },
+    RedactedThinking(String),
     ToolUse {
         id: String,
         name: String,
@@ -128,10 +145,34 @@ enum Block {
         /// Input deltas have started replacing the start's `input`.
         streaming: bool,
     },
+    /// A tool call yielded at its `content_block_stop`, by ID.
+    Called(String),
     /// A tool call whose input is not valid JSON at `content_block_stop`.
     /// Dropped if the response was cut, yielded as is otherwise.
     Broken(ToolCall),
-    Done,
+    /// A block type this adapter does not handle, or an unused index.
+    Other,
+}
+
+impl Block {
+    /// The record of this block in the provider state. `cut` drops what
+    /// [`Accumulator::finish`] drops.
+    fn recorded(&self, cut: bool) -> Option<Recorded<'_>> {
+        Some(match self {
+            Self::Text(text) => Recorded::Text { text },
+            Self::Thinking {
+                thinking,
+                signature,
+            } => Recorded::Thinking {
+                thinking,
+                signature,
+            },
+            Self::RedactedThinking(data) => Recorded::RedactedThinking { data },
+            Self::Called(id) => Recorded::ToolUse { id },
+            Self::Broken(call) if !cut => Recorded::ToolUse { id: &call.id },
+            Self::ToolUse { .. } | Self::Broken(_) | Self::Other => return None,
+        })
+    }
 }
 
 /// Accumulates one response.
@@ -231,7 +272,14 @@ impl Accumulator {
             let msg = format!("content block index {index} out of range");
             return self.fail(out, protocol_error(msg));
         }
+        let owned = |s: Option<Cow<'_, str>>| s.map(Cow::into_owned).unwrap_or_default();
         let block = match start.kind.as_ref() {
+            "text" => Block::Text(owned(start.text)),
+            "thinking" => Block::Thinking {
+                thinking: owned(start.thinking),
+                signature: owned(start.signature),
+            },
+            "redacted_thinking" => Block::RedactedThinking(owned(start.data)),
             "tool_use" => Block::ToolUse {
                 id: start.id,
                 name: start.name,
@@ -240,10 +288,10 @@ impl Accumulator {
                 json: start.input.map(|r| r.get().to_owned()).unwrap_or_default(),
                 streaming: false,
             },
-            _ => Block::Streamed,
+            _ => Block::Other,
         };
         if index >= self.blocks.len() {
-            self.blocks.resize_with(index + 1, || Block::Done);
+            self.blocks.resize_with(index + 1, || Block::Other);
         }
         if let Some(slot) = self.blocks.get_mut(index) {
             *slot = block;
@@ -251,26 +299,41 @@ impl Accumulator {
     }
 
     fn delta(&mut self, index: usize, delta: EventDelta<'_>, out: &mut Queue) {
-        let kind = delta.kind.as_deref().unwrap_or_default();
-        match (kind, delta.text, delta.thinking, delta.partial_json) {
-            ("text_delta", Some(text), _, _) if !text.is_empty() => {
+        let block = self.blocks.get_mut(index);
+        match (delta.kind.as_deref().unwrap_or_default(), block) {
+            ("text_delta", block) => {
+                let Some(text) = delta.text.filter(|t| !t.is_empty()) else {
+                    return;
+                };
+                if let Some(Block::Text(kept)) = block {
+                    kept.push_str(&text);
+                }
                 out.push_back(Ok(Delta::Text(text.into_owned())));
             }
-            ("thinking_delta", _, Some(thinking), _) if !thinking.is_empty() => {
-                out.push_back(Ok(Delta::Thought(thinking.into_owned())));
-            }
-            ("input_json_delta", _, _, Some(partial_json)) => {
-                if let Some(Block::ToolUse {
-                    json, streaming, ..
-                }) = self.blocks.get_mut(index)
-                {
-                    if !*streaming {
-                        // `content_block_start` carried a placeholder `{}`.
-                        json.clear();
-                        *streaming = true;
-                    }
-                    json.push_str(&partial_json);
+            ("thinking_delta", block) => {
+                let Some(text) = delta.thinking.filter(|t| !t.is_empty()) else {
+                    return;
+                };
+                if let Some(Block::Thinking { thinking, .. }) = block {
+                    thinking.push_str(&text);
                 }
+                out.push_back(Ok(Delta::Thought(text.into_owned())));
+            }
+            ("signature_delta", Some(Block::Thinking { signature, .. })) => {
+                signature.push_str(delta.signature.as_deref().unwrap_or_default());
+            }
+            (
+                "input_json_delta",
+                Some(Block::ToolUse {
+                    json, streaming, ..
+                }),
+            ) => {
+                if !*streaming {
+                    // `content_block_start` carried a placeholder `{}`.
+                    json.clear();
+                    *streaming = true;
+                }
+                json.push_str(delta.partial_json.as_deref().unwrap_or_default());
             }
             _ => {}
         }
@@ -279,10 +342,11 @@ impl Accumulator {
     /// A tool call is complete at its `content_block_stop`: yield it now so
     /// the loop can start safe tools while the response streams on.
     fn stop_block(&mut self, index: usize, out: &mut Queue) {
-        let Some(slot) = self.blocks.get_mut(index) else {
+        // Only tool calls finish at their stop; text and thinking stay.
+        let Some(slot @ Block::ToolUse { .. }) = self.blocks.get_mut(index) else {
             return;
         };
-        let Block::ToolUse { id, name, json, .. } = std::mem::replace(slot, Block::Done) else {
+        let Block::ToolUse { id, name, json, .. } = std::mem::replace(slot, Block::Other) else {
             return;
         };
         let arguments = if json.trim().is_empty() {
@@ -292,6 +356,7 @@ impl Accumulator {
         };
         let call = ToolCall::new(id, name, arguments);
         if serde_json::from_str::<&RawValue>(&call.arguments).is_ok() {
+            *slot = Block::Called(call.id.clone());
             out.push_back(Ok(Delta::ToolCall(call)));
         } else {
             *slot = Block::Broken(call);
@@ -303,6 +368,9 @@ impl Accumulator {
         let reason = self.stop_reason.take().unwrap_or_default();
         let kind = incomplete_kind(&reason);
         let cut = kind == Some(IncompleteKind::Truncated);
+        let recorded: Vec<_> = self.blocks.iter().filter_map(|b| b.recorded(cut)).collect();
+        let state = state::encode(&recorded);
+        drop(recorded);
         let mut partial_tool_call = false;
         for block in std::mem::take(&mut self.blocks) {
             match block {
@@ -311,8 +379,11 @@ impl Accumulator {
                 // The model finished and still wrote bad JSON: hand the
                 // text over so the tool layer reports it to the model.
                 Block::Broken(call) => out.push_back(Ok(Delta::ToolCall(call))),
-                Block::Streamed | Block::Done => {}
+                _ => {}
             }
+        }
+        if let Some(state) = state {
+            out.push_back(Ok(Delta::ProviderState(state)));
         }
         out.push_back(Ok(Delta::Usage(self.usage.to_usage())));
         if let Some(kind) = kind {
@@ -443,6 +514,43 @@ mod tests {
             matches!(&out[..], [Err(LlmError::Transport { source, .. })] if source.to_string().contains("out of range")),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn a_cut_tool_call_is_left_out_of_the_state() {
+        let out = run(concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"s\"}}\n\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"n\",\"input\":{}}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        let Some(Ok(Delta::ProviderState(state))) = out.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(
+            std::str::from_utf8(&state.data).unwrap(),
+            r#"[{"type":"thinking","thinking":"","signature":"s"}]"#
+        );
+        assert!(matches!(
+            out.last(),
+            Some(Err(LlmError::Incomplete {
+                partial_tool_call: true,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn a_reply_without_thinking_leaves_no_state() {
+        let out = run(concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        assert!(!out.iter().any(|d| matches!(d, Ok(Delta::ProviderState(_)))));
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! [`GenerateRequest`] so the only copies are the ones the wire forces
 //! (image bytes are base64-encoded straight into the output buffer).
 
+use std::borrow::Cow;
+
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
 use serde::ser::SerializeMap as _;
@@ -12,10 +14,10 @@ use suada_core::{
     ContentPart, GenerateRequest, ImagePart, ImageSource, LlmError, Message, Role, ToolCall,
 };
 
+use crate::PROVIDER;
 use crate::config::{Effort, Settings, ThinkingDisplay};
 use crate::schema::structured_schema;
-
-const PROVIDER: &str = "anthropic";
+use crate::state;
 
 /// Content of the tool result synthesized for a call that never got one.
 /// The Messages API rejects a `tool_use` without a matching `tool_result`.
@@ -82,15 +84,30 @@ enum Block<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
+    /// Replayed from [`ProviderState`](suada_core::ProviderState), byte for
+    /// byte. The thinking text is empty when the model omitted it.
+    Thinking {
+        thinking: Cow<'a, str>,
+        signature: Cow<'a, str>,
+    },
+    RedactedThinking {
+        data: Cow<'a, str>,
+    },
 }
 
 impl Block<'_> {
-    fn set_cache_control(&mut self) {
+    /// Marks a cache breakpoint; `false` for thinking blocks, which the
+    /// API does not let a request mark.
+    fn set_cache_control(&mut self) -> bool {
         let (Self::Text { cache_control, .. }
         | Self::Image { cache_control, .. }
         | Self::ToolUse { cache_control, .. }
-        | Self::ToolResult { cache_control, .. }) = self;
+        | Self::ToolResult { cache_control, .. }) = self
+        else {
+            return false;
+        };
         *cache_control = Some(CacheControl::Ephemeral);
+        true
     }
 }
 
@@ -215,7 +232,8 @@ enum Format {
 /// consecutive same-role messages merge, so parallel tool results travel
 /// in one user message as the API asks; empty text blocks, which the API
 /// rejects, are left out; `data:` image URIs are sent as base64 sources;
-/// and empty tool-call arguments are sent as `{}`.
+/// and empty tool-call arguments are sent as `{}`. Assistant turns that
+/// carry this adapter's provider state replay their thinking blocks.
 pub(crate) fn build<'a>(
     settings: &'a Settings,
     req: &'a GenerateRequest<'a>,
@@ -340,11 +358,10 @@ impl<'a> Converter<'a> {
             }
             Role::Assistant => {
                 self.flush_dangling();
-                let mut blocks = Vec::with_capacity(msg.tool_calls.len() + 1);
-                blocks.extend(non_empty_text(&msg.content));
-                for call in &msg.tool_calls {
-                    blocks.push(tool_use(call)?);
-                }
+                let blocks = match replay(msg) {
+                    Some(blocks) => blocks?,
+                    None => assistant_blocks(msg)?,
+                };
                 self.pending.extend(&msg.tool_calls);
                 self.push(WireRole::Assistant, blocks, msg.cache_hint);
             }
@@ -387,8 +404,10 @@ impl<'a> Converter<'a> {
     /// Appends `blocks` as a turn of `role`, merging into the previous turn
     /// when it has the same role. A cache hint marks the last block.
     fn push(&mut self, role: WireRole, mut blocks: Vec<Block<'a>>, cache_hint: bool) {
-        if cache_hint && let Some(last) = blocks.last_mut() {
-            last.set_cache_control();
+        if cache_hint {
+            // The last block that takes a breakpoint: a reply may end in
+            // thinking.
+            let _ = blocks.iter_mut().rev().any(Block::set_cache_control);
         }
         if blocks.is_empty() {
             return;
@@ -412,6 +431,57 @@ const fn text(text: &str) -> Block<'_> {
 
 fn non_empty_text(s: &str) -> Option<Block<'_>> {
     (!s.is_empty()).then(|| text(s))
+}
+
+/// An assistant turn from its text and tool calls.
+fn assistant_blocks(msg: &Message) -> Result<Vec<Block<'_>>, LlmError> {
+    let mut blocks = Vec::with_capacity(msg.tool_calls.len() + 1);
+    blocks.extend(non_empty_text(&msg.content));
+    for call in &msg.tool_calls {
+        blocks.push(tool_use(call)?);
+    }
+    Ok(blocks)
+}
+
+/// An assistant turn rebuilt from its recorded blocks, thinking included.
+///
+/// `None` when the message has no state of ours, or when its text or tool
+/// calls no longer match the record (the host edited the message): the
+/// thinking was signed for the original reply, so the turn goes out
+/// without it rather than with blocks the API would reject.
+fn replay(msg: &Message) -> Option<Result<Vec<Block<'_>>, LlmError>> {
+    let stored = state::decode(msg)?;
+    let mut blocks = Vec::with_capacity(stored.len());
+    let mut text = msg.content.as_str();
+    let mut calls = msg.tool_calls.iter();
+    for block in stored {
+        match block.kind.as_ref() {
+            "thinking" => blocks.push(Block::Thinking {
+                thinking: block.thinking.unwrap_or_default(),
+                signature: block.signature?,
+            }),
+            "redacted_thinking" => blocks.push(Block::RedactedThinking { data: block.data? }),
+            "text" => {
+                // Borrow the piece from the message, which the record must
+                // match.
+                let want = block.text?;
+                let rest = text.strip_prefix(want.as_ref())?;
+                blocks.extend(non_empty_text(text.get(..want.len())?));
+                text = rest;
+            }
+            "tool_use" => {
+                let call = calls
+                    .next()
+                    .filter(|c| Some(c.id.as_str()) == block.id.as_deref())?;
+                match tool_use(call) {
+                    Ok(b) => blocks.push(b),
+                    Err(err) => return Some(Err(err)),
+                }
+            }
+            _ => return None,
+        }
+    }
+    (text.is_empty() && calls.next().is_none()).then_some(Ok(blocks))
 }
 
 fn tool_use(call: &ToolCall) -> Result<Block<'_>, LlmError> {
@@ -503,6 +573,8 @@ fn unrenderable(detail: String) -> LlmError {
 
 #[cfg(test)]
 mod tests {
+    use suada_core::ProviderState;
+
     use super::*;
 
     #[test]
@@ -514,6 +586,69 @@ mod tests {
         assert_eq!(parse_data_uri("data:;base64,AA"), Some(("", "AA")));
         assert_eq!(parse_data_uri("data:image/svg+xml,<svg/>"), None);
         assert_eq!(parse_data_uri("https://example.com/a.png"), None);
+    }
+
+    fn replayed(msg: &Message) -> Option<String> {
+        let blocks = replay(msg)?.unwrap();
+        Some(serde_json::to_string(&blocks).unwrap())
+    }
+
+    fn with_state(msg: Message, data: &str) -> Message {
+        msg.with_provider_state(Some(ProviderState::new(PROVIDER, data.to_owned())))
+    }
+
+    #[test]
+    fn replay_needs_the_recorded_text_and_calls() {
+        let rec = r#"[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"a\nb"},{"type":"tool_use","id":"t1"}]"#;
+        let calls = vec![ToolCall::new("t1", "f", "{}")];
+        let msg = with_state(Message::assistant_tool_calls("a\nb", calls.clone()), rec);
+        assert_eq!(
+            replayed(&msg).as_deref(),
+            Some(
+                r#"[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"a\nb"},{"type":"tool_use","id":"t1","name":"f","input":{}}]"#
+            )
+        );
+        let other_id = vec![ToolCall::new("t2", "f", "{}")];
+        assert!(
+            replayed(&with_state(
+                Message::assistant_tool_calls("a\nb", other_id),
+                rec
+            ))
+            .is_none()
+        );
+        let extra = vec![calls[0].clone(), ToolCall::new("t2", "f", "{}")];
+        assert!(
+            replayed(&with_state(
+                Message::assistant_tool_calls("a\nb", extra),
+                rec
+            ))
+            .is_none()
+        );
+        assert!(
+            replayed(&with_state(
+                Message::assistant_tool_calls("a\nbc", calls.clone()),
+                rec
+            ))
+            .is_none()
+        );
+        let foreign = Message::assistant("x")
+            .with_provider_state(Some(ProviderState::new("gemini", "[]".to_owned())));
+        assert!(replayed(&foreign).is_none());
+        assert!(replayed(&with_state(Message::assistant("x"), "not json")).is_none());
+    }
+
+    #[test]
+    fn cache_hint_skips_a_trailing_thinking_block() {
+        let rec =
+            r#"[{"type":"text","text":"hi"},{"type":"thinking","thinking":"","signature":"s"}]"#;
+        let mut msg = with_state(Message::assistant("hi"), rec);
+        msg.cache_hint = true;
+        let mut convert = Converter::new(1);
+        convert.message(&msg).unwrap();
+        assert_eq!(
+            serde_json::to_string(&convert.messages).unwrap(),
+            r#"[{"role":"assistant","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}},{"type":"thinking","thinking":"","signature":"s"}]}]"#
+        );
     }
 
     #[test]
