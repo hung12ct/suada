@@ -80,8 +80,8 @@ impl SessionManager for InMemorySessions {
         key: &'a str,
         messages: &'a [Message],
     ) -> BoxFuture<'a, Result<(), SessionError>> {
-        let history: Arc<[Message]> = messages.into();
-        self.lock().insert(key.to_owned(), history);
+        let (key, history): (String, Arc<[Message]>) = (key.to_owned(), messages.into());
+        self.lock().insert(key, history);
         Box::pin(std::future::ready(Ok(())))
     }
 }

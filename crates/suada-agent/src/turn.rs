@@ -157,8 +157,11 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(())
     }
 
-    /// Records the model's tool request, saves it, runs each call in order,
-    /// and saves the results.
+    /// Records the model's tool request, saves it, then runs each call in
+    /// order and saves after each result. Saving per call means a run cut
+    /// off mid-turn keeps the results of the calls that did run: only the
+    /// unfinished ones are later answered as interrupted, so the model is
+    /// not invited to repeat side effects that already happened.
     async fn run_tools(
         &mut self,
         history: &mut Vec<Message>,
@@ -167,15 +170,14 @@ impl<'a, S: Sink> Turn<'a, S> {
         let request = history.len();
         history.push(reply.into_message());
         self.save(history).await?;
-        let calls = history
-            .get(request)
-            .map_or(&[][..], |m| m.tool_calls.as_slice());
-        let mut results = Vec::with_capacity(calls.len());
-        for call in calls {
-            results.push(self.run_tool(call).await);
+        let mut next = 0;
+        while let Some(call) = history.get(request).and_then(|m| m.tool_calls.get(next)) {
+            let result = self.run_tool(call).await;
+            history.push(result);
+            self.save(history).await?;
+            next += 1;
         }
-        history.append(&mut results);
-        self.save(history).await
+        Ok(())
     }
 
     /// Runs one call and returns its result message. Every failure becomes

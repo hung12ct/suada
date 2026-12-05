@@ -76,7 +76,9 @@ impl Stream for RunStream {
             };
             if run.as_mut().poll(cx).is_ready() {
                 // Drop the finished run now: it holds the history and the
-                // provider until then.
+                // provider until then. Closing first keeps a straggling
+                // progress report from landing after the terminal event.
+                this.queue.close();
                 this.run = None;
                 continue;
             }
@@ -113,6 +115,8 @@ pub(crate) struct Queue {
 struct QueueState {
     events: VecDeque<Event>,
     waker: Option<Waker>,
+    /// The run has ended; outside pushes are dropped.
+    closed: bool,
 }
 
 impl Queue {
@@ -142,12 +146,17 @@ impl Queue {
         self.lock().events.push_back(ev);
     }
 
+    /// Stops accepting outside pushes.
+    fn close(&self) {
+        self.lock().closed = true;
+    }
+
     /// Queues an event from outside the run's poll and wakes the consumer.
-    /// Drops it if the backlog is full.
+    /// Drops it if the backlog is full or the run has ended.
     fn push_lossy(&self, ev: Event) {
         let waker = {
             let mut state = self.lock();
-            if state.events.len() >= PROGRESS_BACKLOG {
+            if state.closed || state.events.len() >= PROGRESS_BACKLOG {
                 return;
             }
             state.events.push_back(ev);
@@ -317,5 +326,25 @@ mod tests {
         }
         assert!(flag.0.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(relay.queue.lock().events.len(), PROGRESS_BACKLOG);
+    }
+
+    #[test]
+    fn progress_after_the_run_ends_is_dropped() {
+        let queue = Arc::new(Queue::default());
+        let relay = ProgressRelay {
+            queue: Arc::clone(&queue),
+            tool: "t".into(),
+        };
+        let mut sink = StreamSink::new(Arc::clone(&queue), true);
+        let run = async move {
+            sink.emit(content("done")).await;
+        };
+        let mut stream = RunStream::new(Box::pin(run), queue);
+        let first = futures_executor::block_on(stream.next());
+        assert!(first.is_some());
+        assert!(futures_executor::block_on(stream.next()).is_none());
+        relay.report("c1", "late");
+        assert!(futures_executor::block_on(stream.next()).is_none());
+        assert!(relay.queue.lock().events.is_empty());
     }
 }

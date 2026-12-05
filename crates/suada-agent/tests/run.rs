@@ -134,6 +134,43 @@ async fn dropping_the_stream_cancels_the_tool_and_the_next_run_repairs_the_turn(
     assert!(repaired.is_error);
 }
 
+#[tokio::test]
+async fn results_of_finished_calls_survive_a_cancel_mid_turn() {
+    let quick = TestTool::new("quick", |_| Box::pin(async { Ok(ToolOutput::text("ran")) }));
+    let hang = TestTool::new("hang", |_| {
+        Box::pin(async {
+            std::future::pending::<()>().await;
+            Ok(ToolOutput::default())
+        })
+    });
+    let mut tools = Registry::builder();
+    tools.register(quick).unwrap();
+    tools.register(hang).unwrap();
+    let llm = Arc::new(ScriptedProvider::new([Turn::tool_calls([
+        ToolCall::new("c1", "quick", "{}"),
+        ToolCall::new("c2", "hang", "{}"),
+    ])]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(tools.build().unwrap())
+        .build();
+
+    let mut run = agent.run("s", Message::user("go"));
+    let mut announced = 0;
+    while announced < 2 {
+        if matches!(run.next().await.unwrap().kind, EventKind::ToolCall(_)) {
+            announced += 1;
+        }
+    }
+    assert!(run.next().now_or_never().is_none(), "the second tool hangs");
+    drop(run);
+
+    let stored = sessions.history("s").await.unwrap();
+    let last = stored.last().unwrap();
+    assert_eq!(last.tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(last.content, "ran");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn progress_from_another_task_reaches_the_stream() {
     let progress = TestTool::new("slow", |cx| {

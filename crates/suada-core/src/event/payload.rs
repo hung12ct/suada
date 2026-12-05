@@ -91,13 +91,21 @@ pub struct ErrorEvent {
 impl ErrorEvent {
     /// An event carrying `error`. The message is the error's display text
     /// followed by each source's, joined by `": "`, the way Go's wrapped
-    /// errors read: a consumer across the wire cannot walk the chain.
+    /// errors read: a consumer across the wire cannot walk the chain. A
+    /// cause whose text the message already ends with is not repeated, for
+    /// errors that print their source themselves.
     pub fn new(error: impl StdError + Send + Sync + 'static) -> Self {
         let mut message = error.to_string();
+        let mut cause_text = String::new();
         let mut source = error.source();
         while let Some(cause) = source {
+            cause_text.clear();
             // Writing to a `String` cannot fail.
-            let _ = write!(message, ": {cause}");
+            let _ = write!(cause_text, "{cause}");
+            if !message.ends_with(cause_text.as_str()) {
+                message.push_str(": ");
+                message.push_str(&cause_text);
+            }
             source = cause.source();
         }
         Self {

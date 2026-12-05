@@ -72,6 +72,32 @@ impl Agent {
     /// The run makes progress only while the stream is polled, and the
     /// stream ends with [`DoneEvent`](suada_core::event::DoneEvent) or
     /// [`ErrorEvent`]. Dropping it cancels the run; see [`RunStream`].
+    ///
+    /// ```
+    /// # futures_executor::block_on(async {
+    /// use std::sync::Arc;
+    ///
+    /// use futures_util::StreamExt as _;
+    /// use suada_agent::Agent;
+    /// use suada_core::Message;
+    /// use suada_core::event::EventKind;
+    /// use suada_history::InMemorySessions;
+    /// use suada_llm::fake::{ScriptedProvider, Turn};
+    ///
+    /// let llm = Arc::new(ScriptedProvider::new([Turn::text("Hello!")]));
+    /// let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    ///
+    /// let mut run = agent.run("session-1", Message::user("hi"));
+    /// while let Some(ev) = run.next().await {
+    ///     match ev.kind {
+    ///         EventKind::Content(c) => print!("{}", c.text),
+    ///         EventKind::Error(e) => return Err(e.message),
+    ///         _ => {}
+    ///     }
+    /// }
+    /// # Ok::<(), String>(())
+    /// # }).unwrap();
+    /// ```
     pub fn run(&self, session_key: impl Into<String>, input: Message) -> RunStream {
         let inner = Arc::clone(&self.inner);
         let key = session_key.into();

@@ -332,8 +332,14 @@ mod tests {
         #[derive(Debug, thiserror::Error)]
         #[error("agent: save history")]
         struct Outer(#[source] std::io::Error);
+        #[derive(Debug, thiserror::Error)]
+        #[error("write failed: {0}")]
+        struct Prints(#[source] std::io::Error);
+
         let ev = ErrorEvent::new(Outer(std::io::Error::other("disk full")));
         assert_eq!(ev.message, "agent: save history: disk full");
+        let ev = ErrorEvent::new(Prints(std::io::Error::other("disk full")));
+        assert_eq!(ev.message, "write failed: disk full");
     }
 
     #[test]
