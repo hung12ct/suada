@@ -19,7 +19,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use suada_anthropic::{Anthropic, Effort};
+use suada_anthropic::{Anthropic, Effort, HeaderName, HeaderValue};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
     BoxStream, Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, LlmResult, Message,
@@ -672,5 +672,38 @@ event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
         conns.load(Ordering::SeqCst),
         1,
         "the second call reused the connection"
+    );
+}
+
+#[tokio::test]
+async fn extra_headers_and_body_fields_reach_the_wire() {
+    let reply = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 1}}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (url, log) = stub(vec![reply]).await;
+    let mut fields = serde_json::Map::new();
+    fields.insert("metadata".into(), json!({"user_id": "u1"}));
+    let llm = Anthropic::builder()
+        .api_key("k")
+        .base_url(url)
+        .header(
+            HeaderName::from_static("anthropic-beta"),
+            HeaderValue::from_static("a-feature"),
+        )
+        .extra_body(fields)
+        .build()
+        .unwrap();
+    let ask = [Message::user("hi")];
+    LlmResult::collect(llm.stream(&GenerateRequest::new(&ask)))
+        .await
+        .unwrap();
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].body["metadata"], json!({"user_id": "u1"}));
+    assert!(
+        log[0]
+            .headers
+            .iter()
+            .any(|(k, v)| k == "anthropic-beta" && v == "a-feature")
     );
 }

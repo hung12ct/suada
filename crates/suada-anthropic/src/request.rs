@@ -41,6 +41,9 @@ pub(crate) struct Body<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f64>,
     stream: bool,
+    /// The builder's extra fields, none of them one of the above.
+    #[serde(flatten)]
+    extra: &'a serde_json::Map<String, serde_json::Value>,
 }
 
 /// `tool_choice`; only the non-default choice is ever sent.
@@ -365,6 +368,7 @@ pub(crate) fn build<'a>(
         temperature: None,
         top_p: None,
         stream: true,
+        extra: &settings.extra_body,
     };
     if let Some(so) = req.structured_output {
         body.output_config.format = structured_format(&so.schema)?;
@@ -800,6 +804,7 @@ mod tests {
             top_p: None,
             display: None,
             budget_thinking: false,
+            extra_body: serde_json::Map::new(),
         };
         let msgs = [Message::user("hi")];
         let tools = [suada_core::ToolSpec::new(
@@ -833,6 +838,7 @@ mod tests {
             top_p: None,
             display: None,
             budget_thinking: false,
+            extra_body: serde_json::Map::new(),
         };
         let msgs = [
             Message::system("s"),
@@ -871,6 +877,7 @@ mod tests {
             top_p: None,
             display: None,
             budget_thinking: false,
+            extra_body: serde_json::Map::new(),
         };
         let hinted = |mut m: Message| {
             m.cache_hint = true;
@@ -907,6 +914,7 @@ mod tests {
             top_p: None,
             display: None,
             budget_thinking: false,
+            extra_body: serde_json::Map::new(),
         };
         let msgs = [
             Message::user("go"),

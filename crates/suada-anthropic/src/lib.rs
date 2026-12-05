@@ -37,6 +37,8 @@ use suada_llm::sse::SseDecoder;
 pub use config::{
     AnthropicBuilder, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, Effort, Error, ThinkingDisplay,
 };
+/// Header types for [`AnthropicBuilder::header`].
+pub use reqwest::header::{HeaderName, HeaderValue};
 pub use suada_llm::http::RetryPolicy;
 
 use crate::config::Settings;

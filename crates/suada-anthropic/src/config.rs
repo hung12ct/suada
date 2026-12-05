@@ -5,7 +5,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Serialize, Serializer};
 use suada_core::GenerateRequest;
 use suada_llm::http::RetryPolicy;
@@ -125,7 +125,25 @@ pub enum Error {
     /// The HTTP client could not be built (TLS backend initialization).
     #[error("anthropic: building the HTTP client")]
     Client(#[source] reqwest::Error),
+    /// An extra body field names one the adapter sets itself.
+    #[error("anthropic: extra body field `{0}` is set by the adapter")]
+    ReservedField(String),
 }
+
+/// Body fields the adapter writes; an extra field may not repeat one.
+const RESERVED_FIELDS: &[&str] = &[
+    "model",
+    "max_tokens",
+    "messages",
+    "system",
+    "tools",
+    "tool_choice",
+    "thinking",
+    "output_config",
+    "temperature",
+    "top_p",
+    "stream",
+];
 
 /// Everything a request is built from, fixed at construction.
 pub(crate) struct Settings {
@@ -136,6 +154,8 @@ pub(crate) struct Settings {
     pub(crate) top_p: Option<f64>,
     pub(crate) display: Option<ThinkingDisplay>,
     pub(crate) budget_thinking: bool,
+    /// Fields sent in every body as given.
+    pub(crate) extra_body: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -204,6 +224,8 @@ pub struct AnthropicBuilder {
     display: Option<ThinkingDisplay>,
     retry: RetryPolicy,
     client: Option<reqwest::Client>,
+    headers: HeaderMap,
+    extra_body: serde_json::Map<String, serde_json::Value>,
 }
 
 impl fmt::Debug for AnthropicBuilder {
@@ -219,6 +241,8 @@ impl fmt::Debug for AnthropicBuilder {
             .field("top_p", &self.top_p)
             .field("display", &self.display)
             .field("retry", &self.retry)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -236,6 +260,8 @@ impl Default for AnthropicBuilder {
             display: None,
             retry: RetryPolicy::default(),
             client: None,
+            headers: HeaderMap::new(),
+            extra_body: serde_json::Map::new(),
         }
     }
 }
@@ -302,6 +328,36 @@ impl AnthropicBuilder {
         self
     }
 
+    /// Sends `value` as header `name` on every request: a beta feature the
+    /// adapter does not know yet, or a gateway's routing header. Replaces a
+    /// header of that name set before, the adapter's own included.
+    ///
+    /// ```
+    /// use suada_anthropic::{Anthropic, HeaderName, HeaderValue};
+    ///
+    /// let llm = Anthropic::builder()
+    ///     .api_key("sk-test")
+    ///     .header(
+    ///         HeaderName::from_static("anthropic-beta"),
+    ///         HeaderValue::from_static("some-feature-2026-01-01"),
+    ///     )
+    ///     .build()?;
+    /// # Ok::<_, suada_anthropic::Error>(())
+    /// ```
+    pub fn header(mut self, name: HeaderName, value: HeaderValue) -> Self {
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// Adds `fields` to every request body as given: a parameter the
+    /// adapter does not set yet (`metadata`, `service_tier`, a beta
+    /// field). A field the adapter sets itself is refused by
+    /// [`build`](Self::build), so nothing is silently sent twice.
+    pub fn extra_body(mut self, fields: serde_json::Map<String, serde_json::Value>) -> Self {
+        self.extra_body.extend(fields);
+        self
+    }
+
     /// Uses `client` instead of a default one (shared pools, proxies,
     /// custom timeouts).
     pub fn http_client(mut self, client: reqwest::Client) -> Self {
@@ -318,6 +374,13 @@ impl AnthropicBuilder {
     /// the key is not a valid header value, and [`Error::Client`] when the
     /// default HTTP client cannot start its TLS backend.
     pub fn build(self) -> Result<Anthropic, Error> {
+        if let Some(field) = self
+            .extra_body
+            .keys()
+            .find(|k| RESERVED_FIELDS.contains(&k.as_str()))
+        {
+            return Err(Error::ReservedField(field.clone()));
+        }
         let key = self
             .api_key
             .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
@@ -330,6 +393,7 @@ impl AnthropicBuilder {
         headers.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
         headers.insert("content-type", HeaderValue::from_static("application/json"));
         headers.insert("accept", HeaderValue::from_static("text/event-stream"));
+        headers.extend(self.headers);
 
         let client = match self.client {
             Some(client) => client,
@@ -365,6 +429,7 @@ impl AnthropicBuilder {
                 top_p: self.top_p,
                 display: self.display,
                 budget_thinking,
+                extra_body: self.extra_body,
             },
         })
     }
@@ -385,6 +450,7 @@ mod tests {
             budget_thinking: BUDGET_THINKING_PREFIXES
                 .iter()
                 .any(|p| model.starts_with(p)),
+            extra_body: serde_json::Map::new(),
         }
     }
 
@@ -449,6 +515,18 @@ mod tests {
         let plan = explicit.thinking(None, 8192);
         assert!(plan.config.is_none() && !plan.enabled);
         assert_eq!(plan.effort, Some(&Effort::XHigh));
+    }
+
+    #[test]
+    fn an_extra_body_field_may_not_repeat_the_adapters() {
+        let mut fields = serde_json::Map::new();
+        fields.insert("model".into(), "other".into());
+        let err = Anthropic::builder()
+            .api_key("k")
+            .extra_body(fields)
+            .build()
+            .unwrap_err();
+        assert!(matches!(err, Error::ReservedField(f) if f == "model"));
     }
 
     #[test]
