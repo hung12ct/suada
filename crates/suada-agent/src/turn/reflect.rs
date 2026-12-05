@@ -9,11 +9,10 @@
 use std::mem;
 use std::sync::Arc;
 
-use futures_util::StreamExt as _;
-use suada_core::event::{ContentEvent, ErrorEvent, ReflectedEvent, ThoughtEvent};
-use suada_core::{Delta, GenerateRequest, LlmError, LlmResult, Message, ToolChoice};
+use suada_core::event::{ErrorEvent, ReflectedEvent, ThoughtEvent};
+use suada_core::{LlmError, Message, ToolChoice};
 
-use super::Turn;
+use super::{Dispatch, Turn};
 use crate::error::AgentError;
 use crate::reflect::{Candidate, Reflection, Scorer};
 use crate::sink::Sink;
@@ -145,7 +144,6 @@ impl<S: Sink> Turn<'_, S> {
         prompt: &str,
         round: u32,
     ) -> Result<String, LlmError> {
-        let inner = self.inner;
         let source: Arc<str> = text::reflect_source(round).into();
         let (mut request, report) = self.open_request(history);
         // The history now holds the answer, so the critique request can be
@@ -155,38 +153,14 @@ impl<S: Sink> Turn<'_, S> {
         // The instruction goes last, after the dynamic context, so it is
         // what the model answers.
         request.append(Message::user(prompt));
-        let req = GenerateRequest::new(&request)
-            .with_tools(inner.tools.specs())
-            .with_tool_choice(ToolChoice::None);
-        let mut stream = inner.llm.stream(&req);
-        let mut reply = LlmResult::default();
-        let mut failure = None;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(Delta::Text(text)) => {
-                    reply.content.push_str(&text);
-                    let ev = ContentEvent { text }.into();
-                    self.sink.emit_from(&source, ev).await;
-                }
-                Ok(Delta::Thought(message)) => {
-                    let ev = ThoughtEvent { message }.into();
-                    self.sink.emit_from(&source, ev).await;
-                }
-                // A call the request forbade has nothing to run.
-                Ok(Delta::ToolCall(_)) => {}
-                Ok(delta) => reply.extend([delta]),
-                Err(err) => {
-                    failure = Some(err);
-                    break;
-                }
-            }
-        }
-        drop(stream);
-        self.report_usage(reply.usage).await;
-        match failure {
-            Some(err) => Err(err),
-            None => Ok(trimmed(reply.content)),
-        }
+        // The run's own call path, so the retry policy covers a critique
+        // too. A tool call the request forbade is kept unannounced and
+        // ignored: there is nothing to run.
+        let mut dispatch = Dispatch::default();
+        let reply = self
+            .call_with_retry(&request, ToolChoice::None, &mut dispatch, Some(&source))
+            .await?;
+        Ok(trimmed(reply.content))
     }
 }
 

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use futures_util::{StreamExt as _, stream};
 use serde_json::value::RawValue;
-use suada_agent::{Agent, AgentError, Candidate, LoopKind, Reflection, ScoreError};
+use suada_agent::{Agent, AgentError, Candidate, LoopKind, Reflection, RetryPolicy, ScoreError};
 use suada_core::event::{Event, EventKind};
 use suada_core::{
     BoxFuture, BoxStream, Delta, GenerateRequest, LlmError, LlmProvider, Message, ProviderState,
@@ -389,6 +389,32 @@ async fn the_answer_is_saved_before_the_critique() {
     drop(run);
     let stored = sessions.history("s").await.unwrap();
     assert_eq!(stored.last().unwrap().content, "draft");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_critique_that_fails_transiently_is_retried() {
+    let down = || LlmError::Transport {
+        provider: "test",
+        source: "connection reset".into(),
+    };
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::text("draft"),
+        Turn::fail(down),
+        Turn::text("better"),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .reflect(Reflection::new(NonZeroU32::MIN))
+        .retry(RetryPolicy::new(1))
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    // The retry notice is tagged with the round, like the critique itself.
+    assert!(events.iter().any(|e| {
+        matches!(&e.kind, EventKind::Thought(t) if t.message.contains("attempt 1/1"))
+            && e.source.as_deref() == Some("reflect:1")
+    }));
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored.last().unwrap().content, "better");
 }
 
 #[tokio::test]

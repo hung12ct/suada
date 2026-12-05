@@ -276,7 +276,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             request.append(Message::system(text::TOOL_BUDGET_HINT));
         }
         self.close_request(&mut request);
-        let result = self.call_with_retry(&request, choice, dispatch).await;
+        let result = self
+            .call_with_retry(&request, choice, dispatch, None)
+            .await
+            .map_err(AgentError::Llm);
         if result.is_err() {
             // Cancels the speculations; any that already finished half-done
             // still did their work.
@@ -306,10 +309,16 @@ impl<'a, S: Sink> Turn<'a, S> {
             .into_iter()
             .map(|message| EventKind::from(ThoughtEvent { message }));
         for kind in thoughts.chain(report.trace.map(EventKind::from)) {
-            match source {
-                Some(source) => self.sink.emit_from(source, kind).await,
-                None => self.sink.emit(kind).await,
-            }
+            self.emit_as(source, kind).await;
+        }
+    }
+
+    /// Emits `kind`, tagged with `source` when the call is not the run's
+    /// own (a critique round).
+    async fn emit_as(&mut self, source: Option<&Arc<str>>, kind: EventKind) {
+        match source {
+            Some(source) => self.sink.emit_from(source, kind).await,
+            None => self.sink.emit(kind).await,
         }
     }
 
@@ -335,16 +344,18 @@ impl<'a, S: Sink> Turn<'a, S> {
 
     /// Streams the reply, retrying a transient failure while nothing of it
     /// has reached the consumer. Each attempt starts with a fresh
-    /// [`Dispatch`]: the last attempt's speculations are cancelled.
-    async fn call_with_retry(
+    /// [`Dispatch`]: the last attempt's speculations are cancelled. Events
+    /// are tagged with `source` when the call is not the run's own.
+    pub(super) async fn call_with_retry(
         &mut self,
         messages: &[Message],
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
-    ) -> Result<LlmResult, AgentError> {
+        source: Option<&Arc<str>>,
+    ) -> Result<LlmResult, LlmError> {
         let mut attempt = 0;
         loop {
-            let failed = match self.stream_reply(messages, choice, dispatch).await {
+            let failed = match self.stream_reply(messages, choice, dispatch, source).await {
                 Ok(reply) => return Ok(reply),
                 Err(failed) => failed,
             };
@@ -355,7 +366,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .filter(|_| failed.error.is_transient())
                 .map(|p| (p, p.delay(attempt, failed.error.retry_after())))
             else {
-                return Err(AgentError::Llm(failed.error));
+                return Err(failed.error);
             };
             attempt += 1;
             let message = text::retrying(
@@ -364,7 +375,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 attempt,
                 policy.max_retries(),
             );
-            self.sink.emit(ThoughtEvent { message }.into()).await;
+            self.emit_as(source, ThoughtEvent { message }.into()).await;
             let discarded = std::mem::take(dispatch).discard();
             self.degraded.extend(discarded);
             tokio::time::sleep(delay).await;
@@ -381,6 +392,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         messages: &[Message],
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
+        source: Option<&Arc<str>>,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
         let req = GenerateRequest::new(messages)
@@ -397,10 +409,10 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Ok(Delta::Text(text)) => {
                     streamed = true;
                     reply.content.push_str(&text);
-                    self.sink.emit(ContentEvent { text }.into()).await;
+                    self.emit_as(source, ContentEvent { text }.into()).await;
                 }
                 Ok(Delta::Thought(message)) => {
-                    self.sink.emit(ThoughtEvent { message }.into()).await;
+                    self.emit_as(source, ThoughtEvent { message }.into()).await;
                 }
                 Ok(Delta::ToolCall(call)) if choice == ToolChoice::None => {
                     reply.tool_calls.push(call);
