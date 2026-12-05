@@ -44,8 +44,22 @@ impl<T: Tool + ?Sized> Tool for Arc<T> {
     }
 }
 
+impl<T: Tool + ?Sized> Tool for Box<T> {
+    fn descriptor(&self) -> &ToolDescriptor {
+        (**self).descriptor()
+    }
+
+    fn call<'a>(
+        &'a self,
+        args: &'a RawValue,
+        cx: &'a ToolCx,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        (**self).call(args, cx)
+    }
+}
+
 /// A tool's static metadata.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ToolDescriptor {
     /// Name the model calls it by. Unique within a registry.
@@ -152,9 +166,9 @@ impl ToolDisplay {
 /// What a tool returns.
 ///
 /// `text` is the only part the model sees. The rest goes to the loop and
-/// its hooks.
+/// its hooks. Build it with [`text`](Self::text) and the `with_*` setters,
+/// or a struct literal ending in `..Default::default()`.
 #[derive(Debug, Clone, Default)]
-#[non_exhaustive]
 pub struct ToolOutput {
     /// Model-facing result.
     pub text: String,

@@ -1,7 +1,6 @@
 //! [`FakeTool`]: a scriptable tool that records its calls, for tests.
 
-use std::sync::Mutex;
-use std::sync::PoisonError;
+use std::sync::{Mutex, PoisonError};
 
 use bonagent_core::BoxFuture;
 use serde_json::value::RawValue;

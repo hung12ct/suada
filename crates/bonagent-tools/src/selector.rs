@@ -21,6 +21,49 @@ use crate::tool::ToolDescriptor;
 ///
 /// The selector is immutable like the [`Registry`] it covers; after
 /// changing the tool set, [`refresh`](Self::refresh) builds a new one.
+///
+/// ```
+/// use std::num::NonZeroUsize;
+/// use std::sync::Arc;
+///
+/// use bonagent_core::{BoxFuture, Embedder, LlmError};
+/// use bonagent_tools::{Registry, Selector};
+///
+/// /// Toy embedder: one dimension per keyword.
+/// struct Keywords;
+///
+/// impl Embedder for Keywords {
+///     fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
+///         let hit = |t: &str, w: &str| if t.contains(w) { 1.0 } else { 0.0 };
+///         let out = texts.iter().map(|t| vec![hit(t, "weather"), hit(t, "file")]).collect();
+///         Box::pin(std::future::ready(Ok(out)))
+///     }
+/// }
+///
+/// # fn tools() -> Result<Registry, bonagent_tools::Error> {
+/// #     use bonagent_tools::{FnTool, ToolCx, ToolError, ToolOutput};
+/// #     #[derive(serde::Deserialize, schemars::JsonSchema)]
+/// #     struct Empty {}
+/// #     let mut b = Registry::builder();
+/// #     for (name, desc) in [("get_weather", "weather forecast"), ("read_file", "read a file")] {
+/// #         b.register(FnTool::new(name, desc, |_: Empty, _: ToolCx| async {
+/// #             Ok::<_, ToolError>(ToolOutput::default())
+/// #         })?)?;
+/// #     }
+/// #     b.build()
+/// # }
+/// # futures_executor::block_on(async {
+/// let selector = Selector::builder(tools()?, Arc::new(Keywords))
+///     .top_k(NonZeroUsize::MIN)
+///     .build()
+///     .await?;
+/// let picked = selector.select("will it rain? weather please").await?;
+/// assert!(picked.get("get_weather").is_some());
+/// assert_eq!(picked.len(), 1);
+/// # Ok::<(), bonagent_tools::Error>(())
+/// # })?;
+/// # Ok::<(), bonagent_tools::Error>(())
+/// ```
 pub struct Selector {
     registry: Registry,
     embedder: Arc<dyn Embedder>,

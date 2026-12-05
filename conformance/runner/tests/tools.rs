@@ -26,7 +26,7 @@ fn fixture(kind: &str) -> Fixture {
 
 // --- schema_for -----------------------------------------------------------
 
-#[expect(dead_code)] // only the derived schema is compared
+#[expect(dead_code, reason = "only the derived schema is compared")]
 #[derive(JsonSchema)]
 struct SearchArgs {
     /// The search query
@@ -40,7 +40,7 @@ struct SearchArgs {
     exact: Option<bool>,
 }
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "only the derived schema is compared")]
 #[derive(JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Topic {
@@ -48,14 +48,14 @@ enum Topic {
     News,
 }
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "only the derived schema is compared")]
 #[derive(JsonSchema)]
 struct Geo {
     lat: f64,
     lng: f64,
 }
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "only the derived schema is compared")]
 #[derive(JsonSchema)]
 struct PlaceArgs {
     name: String,

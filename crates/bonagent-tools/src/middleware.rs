@@ -3,6 +3,32 @@
 //! A wrapper forwards [`Tool::descriptor`], so every capability flag
 //! survives wrapping. Apply middleware to one tool with [`chain`], or to a
 //! whole registry with [`RegistryBuilder::layer`](crate::RegistryBuilder::layer).
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use bonagent_tools::middleware::{RateLimit, SchemaValidation, Timeout};
+//! use bonagent_tools::{FnTool, Registry, ToolCx, ToolError, ToolOutput};
+//!
+//! #[derive(serde::Deserialize, schemars::JsonSchema)]
+//! struct Query {
+//!     q: String,
+//! }
+//!
+//! let search = FnTool::new("search", "Search the web", |a: Query, _: ToolCx| async move {
+//!     Ok::<_, ToolError>(ToolOutput::text(format!("results for {}", a.q)))
+//! })?;
+//! let mut builder = Registry::builder();
+//! builder
+//!     .register(search)?
+//!     // Outermost first: validate, then rate-limit, then bound the call.
+//!     .layer(&Timeout::new(Duration::from_secs(30)))
+//!     .layer(&RateLimit::per_second(2.0))
+//!     .layer(&SchemaValidation);
+//! let registry = builder.build()?;
+//! assert_eq!(registry.len(), 1);
+//! # Ok::<(), bonagent_tools::Error>(())
+//! ```
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -48,7 +74,7 @@ type CallResult = Result<ToolOutput, ToolError>;
 /// Bounds each call to a budget. An expired call fails with
 /// [`ToolErrorKind::Timeout`](crate::ToolErrorKind::Timeout) naming the
 /// budget. An outer cancellation is a drop, so it never reads as a timeout.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeout {
     budget: Duration,
 }
@@ -96,9 +122,10 @@ impl Tool for TimeoutTool {
 /// a registry limits each tool separately.
 ///
 /// Concurrent calls each reserve the next free slot under a short lock and
-/// then sleep outside it, so a parallel burst is spaced too. A call
+/// then sleep outside it, so a parallel burst is spaced too. (The Go
+/// reference lets a burst through at once; logged in its backlog.) A call
 /// cancelled while waiting still consumes its slot.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimit {
     interval: Option<Duration>,
 }
@@ -176,7 +203,7 @@ impl Tool for RateLimitTool {
 /// Top-level values are inspected in place (no parse into a tree), and
 /// failures are [`ToolErrorKind::User`](crate::ToolErrorKind::User) errors
 /// the model can act on.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SchemaValidation;
 
 impl Middleware for SchemaValidation {
@@ -204,7 +231,8 @@ struct ValidatingTool {
     check_object: bool,
     required: Vec<String>,
     /// Declared property types, in name order so the first reported
-    /// mismatch is deterministic.
+    /// mismatch is deterministic. Errors name JSON types. (The Go reference
+    /// walks a map and prints Go type names; logged in its backlog.)
     typed: Vec<(String, JsonType)>,
 }
 
@@ -326,7 +354,7 @@ where
 /// and correlation ID so parallel calls pair up. Context such as trace or
 /// tenant IDs comes from the caller's enclosing spans, which `tracing`
 /// attaches to every event.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Logging {
     level: tracing::Level,
     max_args_bytes: Option<usize>,
@@ -418,6 +446,7 @@ impl Tool for LoggingTool {
 
 /// `s` cut to at most `max` bytes on a char boundary, with a marker naming
 /// the full length. Formats lazily, so a filtered-out log line costs nothing.
+/// (The Go reference cuts mid-character; logged in its backlog.)
 struct Truncated<'a> {
     s: &'a str,
     max: Option<usize>,

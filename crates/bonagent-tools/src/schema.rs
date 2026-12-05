@@ -130,11 +130,14 @@ impl fmt::Debug for ToolSchema {
     }
 }
 
+// `RawValue` has no `PartialEq`; schemas compare by their JSON text.
 impl PartialEq for ToolSchema {
     fn eq(&self, other: &Self) -> bool {
         self.raw.get() == other.raw.get()
     }
 }
+
+impl Eq for ToolSchema {}
 
 /// Rewrites a schemars schema into the Go reference's shape, recursively.
 fn tidy(value: &mut Value) {
@@ -318,7 +321,7 @@ mod tests {
             x: i32,
         }
         #[derive(JsonSchema)]
-        #[expect(dead_code)]
+        #[expect(dead_code, reason = "only the schema is used")]
         struct Outer {
             /// Optional nested.
             inner: Option<Inner>,
@@ -334,13 +337,13 @@ mod tests {
     #[test]
     fn optional_enum_does_not_offer_null() {
         #[derive(JsonSchema)]
-        #[expect(dead_code)]
+        #[expect(dead_code, reason = "only the schema is used")]
         enum Mode {
             Fast,
             Slow,
         }
         #[derive(JsonSchema)]
-        #[expect(dead_code)]
+        #[expect(dead_code, reason = "only the schema is used")]
         struct Args {
             mode: Option<Mode>,
         }
