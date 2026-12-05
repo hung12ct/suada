@@ -1,0 +1,427 @@
+//! Tool execution: each model turn's calls run as one concurrent wave.
+//!
+//! The wave spawns nothing. Its calls are futures in a
+//! [`FuturesUnordered`] that the run's own future polls, so dropping the
+//! run (and with it the [`RunStream`](crate::RunStream)) cancels every call
+//! in flight. A task per call (`JoinSet`) would only pay off for tools that
+//! block a thread, and those belong on `spawn_blocking` inside the tool.
+//!
+//! Results go into history in call order, but each is saved as soon as it
+//! completes: a call that finishes is placed after the finished calls
+//! before it, and calls still running leave no gap the model could read as
+//! an answer. A run cut off mid-wave keeps every result that came in.
+//!
+//! The wave is not polled while a save or an event is pending, so a slow
+//! store delays the completion of calls running alongside it; calls are
+//! slow next to a save, and the alternative (cloning history into a save
+//! task per result) costs more than it buys.
+
+use std::mem;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+use futures_util::future::{Either, select};
+use futures_util::stream::FuturesUnordered;
+use futures_util::{Stream, StreamExt as _};
+use serde_json::value::RawValue;
+use suada_core::event::{ContentEvent, ThoughtEvent, ToolCallEvent};
+use suada_core::{BoxFuture, Delta, LlmError, LlmResult, Message, ToolCall};
+use suada_tools::{Tool, ToolCx, ToolError, ToolOutput};
+
+use super::Turn;
+use crate::error::AgentError;
+use crate::sink::Sink;
+use crate::text;
+
+/// How one call ended.
+type Outcome = Result<ToolOutput, ToolError>;
+
+/// One call in flight; resolves to its index in the turn and its outcome.
+type Running<'a> = BoxFuture<'a, (usize, Outcome)>;
+
+/// The tool calls of one model turn: those started early while the model
+/// streamed, then the wave that runs the rest.
+#[derive(Default)]
+pub(crate) struct Dispatch<'a> {
+    running: FuturesUnordered<Running<'a>>,
+    /// What has been started for each call of the turn, by index.
+    slots: Vec<Slot>,
+}
+
+#[derive(Default)]
+enum Slot {
+    /// Not started.
+    #[default]
+    Idle,
+    /// Started while the model streamed and not yet announced; holds the
+    /// outcome if it already finished.
+    Speculated {
+        correlation_id: String,
+        outcome: Option<Outcome>,
+    },
+    /// Announced and running.
+    Started { correlation_id: String },
+}
+
+impl<'a> Dispatch<'a> {
+    fn in_flight(&self) -> usize {
+        self.running.len()
+    }
+
+    fn slot_mut(&mut self, index: usize) -> Option<&mut Slot> {
+        if self.slots.len() <= index {
+            self.slots.resize_with(index + 1, Slot::default);
+        }
+        self.slots.get_mut(index)
+    }
+
+    /// Starts call `index` of the turn.
+    fn start(&mut self, index: usize, tool: &'a Arc<dyn Tool>, arguments: &str, cx: ToolCx) {
+        // The arguments are copied: the call outlives this borrow of
+        // history, which grows while the wave runs.
+        let args = parse_arguments(arguments);
+        self.running.push(Box::pin(async move {
+            let outcome = match args {
+                Ok(args) => tool.call(&args, &cx).await,
+                Err(err) => Err(err),
+            };
+            (index, outcome)
+        }));
+    }
+
+    /// A finished call's correlation ID, once it has been announced; a
+    /// call that finished before its announcement is parked instead.
+    fn finished(&mut self, index: usize, outcome: Outcome) -> Option<(String, Outcome)> {
+        let slot = self.slot_mut(index)?;
+        match mem::take(slot) {
+            Slot::Started { correlation_id } => Some((correlation_id, outcome)),
+            Slot::Speculated { correlation_id, .. } => {
+                *slot = Slot::Speculated {
+                    correlation_id,
+                    outcome: Some(outcome),
+                };
+                None
+            }
+            Slot::Idle => None,
+        }
+    }
+
+    /// The next item of `stream`, polling the calls already started while
+    /// waiting. Calls that finish meanwhile are parked for the wave.
+    /// Both halves of the race are cancel-safe, so the loser is simply
+    /// polled again on the next round.
+    pub(crate) async fn next_delta<S>(&mut self, stream: &mut S) -> Option<Result<Delta, LlmError>>
+    where
+        S: Stream<Item = Result<Delta, LlmError>> + Unpin,
+    {
+        loop {
+            if self.running.is_empty() {
+                return stream.next().await;
+            }
+            match select(stream.next(), self.running.next()).await {
+                Either::Left((item, _)) => return item,
+                Either::Right((Some((index, outcome)), _)) => {
+                    // Not announced yet, so this always parks.
+                    let _ = self.finished(index, outcome);
+                }
+                Either::Right((None, _)) => {}
+            }
+        }
+    }
+}
+
+impl<'a, S: Sink> Turn<'a, S> {
+    /// Starts call `index` while the model is still streaming, if it is
+    /// safe to run unasked. It is announced when the wave reaches it.
+    pub(super) fn speculate(&self, dispatch: &mut Dispatch<'a>, index: usize, call: &ToolCall) {
+        let limits = &self.inner.limits;
+        if !limits.speculative
+            || exceeds(limits.per_turn, index)
+            || exceeds(limits.parallel, dispatch.in_flight())
+        {
+            return;
+        }
+        let Some(tool) = self.inner.tools.get(&call.name) else {
+            return;
+        };
+        if tool.descriptor().requires_confirmation {
+            return;
+        }
+        let correlation_id = new_correlation_id();
+        // No progress sink: nobody has been told about this call yet.
+        let cx = ToolCx::new(correlation_id.as_str());
+        dispatch.start(index, tool, &call.arguments, cx);
+        if let Some(slot) = dispatch.slot_mut(index) {
+            *slot = Slot::Speculated {
+                correlation_id,
+                outcome: None,
+            };
+        }
+    }
+
+    /// Records the model's tool request, then runs the calls the per-turn
+    /// cap admits as one wave and answers the rest with an error result.
+    /// Returns how many calls it ran, for the per-run cap.
+    pub(super) async fn run_tools(
+        &mut self,
+        history: &mut Vec<Message>,
+        reply: LlmResult,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<usize, AgentError> {
+        let total = reply.tool_calls.len();
+        let per_turn = self.inner.limits.per_turn;
+        let scheduled = per_turn.map_or(total, |cap| total.min(cap.get()));
+        if scheduled < total {
+            let message = text::turn_budget_exceeded(scheduled, total);
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+        }
+        let request = history.len();
+        history.push(reply.into_message());
+        // Dropped calls come last in call order, so their answers can go
+        // in now; finished calls are placed ahead of them.
+        for index in scheduled..total {
+            let Some(call) = call_at(history, request, index) else {
+                break;
+            };
+            let result =
+                Message::tool_error(call.id.clone(), text::dropped_by_turn_budget(scheduled));
+            history.push(result);
+        }
+        self.save(history).await?;
+        self.run_wave(history, request, scheduled, dispatch).await?;
+        Ok(scheduled)
+    }
+
+    /// Runs calls `0..len` of the request at `history[request]`, at most
+    /// the parallel cap at a time, saving each result as it arrives.
+    async fn run_wave(
+        &mut self,
+        history: &mut Vec<Message>,
+        request: usize,
+        len: usize,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<(), AgentError> {
+        let mut answers = Answers::new(request, len);
+        let mut next = 0;
+        loop {
+            while next < len && self.admits(dispatch, next) {
+                if let Some(result) = self.begin(history, request, next, dispatch).await {
+                    answers.record(history, next, result);
+                    self.save(history).await?;
+                }
+                next += 1;
+            }
+            let Some((index, outcome)) = dispatch.running.next().await else {
+                return Ok(());
+            };
+            let Some((correlation_id, outcome)) = dispatch.finished(index, outcome) else {
+                continue;
+            };
+            let Some(call) = call_at(history, request, index) else {
+                continue;
+            };
+            let result = self.conclude(call, correlation_id, outcome).await;
+            answers.record(history, index, result);
+            self.save(history).await?;
+        }
+    }
+
+    /// Whether call `index` may start now. A speculated call is already
+    /// running, so it never waits for a slot.
+    fn admits(&self, dispatch: &Dispatch<'a>, index: usize) -> bool {
+        matches!(dispatch.slots.get(index), Some(Slot::Speculated { .. }))
+            || !exceeds(self.inner.limits.parallel, dispatch.in_flight())
+    }
+
+    /// Announces and starts call `index`. Returns its result when there
+    /// is nothing to wait for: a refusal, or a speculation that finished.
+    async fn begin(
+        &mut self,
+        history: &[Message],
+        request: usize,
+        index: usize,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Option<Message> {
+        let call = call_at(history, request, index)?;
+        let slot = dispatch.slot_mut(index)?;
+        if let Slot::Speculated {
+            correlation_id,
+            outcome,
+        } = mem::take(slot)
+        {
+            self.announce(call, &correlation_id, true).await;
+            let message = text::reusing_speculative(&call.name);
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+            if let Some(outcome) = outcome {
+                return Some(self.conclude(call, correlation_id, outcome).await);
+            }
+            *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
+            return None;
+        }
+
+        let inner = self.inner;
+        let Some(tool) = inner.tools.get(&call.name) else {
+            let message = text::tool_not_found(&call.name);
+            let result = Message::tool_error(call.id.clone(), message.clone());
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+            return Some(result);
+        };
+        if tool.descriptor().requires_confirmation {
+            return Some(self.refuse_unconfirmed(call).await);
+        }
+        let correlation_id = new_correlation_id();
+        self.announce(call, &correlation_id, false).await;
+        let mut cx = ToolCx::new(correlation_id.as_str());
+        if let Some(progress) = self.sink.progress(&call.name) {
+            cx = cx.with_progress(progress);
+        }
+        dispatch.start(index, tool, &call.arguments, cx);
+        *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
+        None
+    }
+
+    async fn announce(&mut self, call: &ToolCall, correlation_id: &str, reused: bool) {
+        let announce = ToolCallEvent {
+            id: correlation_id.to_owned(),
+            name: call.name.clone(),
+            args: call.arguments.clone(),
+            reused,
+        };
+        self.sink.emit(announce.into()).await;
+    }
+
+    /// Turns a finished call into its result message. Every failure
+    /// becomes an error result the model reads; none ends the run.
+    async fn conclude(
+        &mut self,
+        call: &ToolCall,
+        correlation_id: String,
+        outcome: Outcome,
+    ) -> Message {
+        let inline = self
+            .inner
+            .tools
+            .get(&call.name)
+            .is_some_and(|t| t.descriptor().inline);
+        let mut result = match outcome {
+            Ok(output) if inline => {
+                let text = format!("\n\n{}\n\n", output.text);
+                self.sink.emit(ContentEvent { text }.into()).await;
+                let mut msg = Message::tool_result(call.id.clone(), output.text);
+                msg.is_inline_result = true;
+                msg
+            }
+            Ok(output) => Message::tool_result(call.id.clone(), output.text),
+            Err(err) => {
+                Message::tool_error(call.id.clone(), text::tool_error_hint(&call.name, &err))
+            }
+        };
+        result.correlation_id = Some(correlation_id);
+        result
+    }
+}
+
+/// Where the results of one wave go: right after the request, in call
+/// order among the results recorded so far.
+struct Answers {
+    request: usize,
+    done: Vec<bool>,
+}
+
+impl Answers {
+    fn new(request: usize, len: usize) -> Self {
+        Self {
+            request,
+            done: vec![false; len],
+        }
+    }
+
+    fn record(&mut self, history: &mut Vec<Message>, index: usize, result: Message) {
+        let before = self
+            .done
+            .get(..index)
+            .map_or(0, |d| d.iter().filter(|&&d| d).count());
+        if let Some(done) = self.done.get_mut(index) {
+            *done = true;
+        }
+        let at = (self.request + 1 + before).min(history.len());
+        history.insert(at, result);
+    }
+}
+
+/// Call `index` of the request at `history[request]`.
+fn call_at(history: &[Message], request: usize, index: usize) -> Option<&ToolCall> {
+    history.get(request)?.tool_calls.get(index)
+}
+
+/// Whether `count` has reached `cap`; no cap is never reached.
+fn exceeds(cap: Option<NonZeroUsize>, count: usize) -> bool {
+    cap.is_some_and(|cap| count >= cap.get())
+}
+
+/// The arguments as a JSON value. Empty text means no arguments: some
+/// providers stream `""` for a parameterless call. A parse error is shown
+/// to the model in full, since it is the model's to fix.
+fn parse_arguments(arguments: &str) -> Result<Box<RawValue>, ToolError> {
+    let text = if arguments.trim().is_empty() {
+        "{}"
+    } else {
+        arguments
+    };
+    serde_json::from_str(text)
+        .map_err(|err| ToolError::user(format!("arguments are not valid JSON: {err}")))
+}
+
+/// A per-dispatch correlation ID: 16 hex digits, unique even when a
+/// provider reuses call IDs.
+fn new_correlation_id() -> String {
+    format!("{:016x}", fastrand::u64(..))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_arguments_read_as_an_empty_object() {
+        assert_eq!(parse_arguments(" ").unwrap().get(), "{}");
+        assert_eq!(parse_arguments(r#"{"a":1}"#).unwrap().get(), r#"{"a":1}"#);
+        let err = parse_arguments("{oops").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "arguments are not valid JSON: key must be a string at line 1 column 2"
+        );
+    }
+
+    #[test]
+    fn correlation_ids_are_sixteen_hex_digits() {
+        let id = new_correlation_id();
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn results_land_in_call_order_whatever_order_they_finish_in() {
+        let mut history = vec![
+            Message::user("go"),
+            Message::assistant(""),
+            Message::tool_error("c4", "dropped"),
+        ];
+        let mut answers = Answers::new(1, 3);
+        answers.record(&mut history, 2, Message::tool_result("c3", "3"));
+        answers.record(&mut history, 0, Message::tool_result("c1", "1"));
+        answers.record(&mut history, 1, Message::tool_result("c2", "2"));
+        let ids: Vec<_> = history
+            .iter()
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(ids, ["c1", "c2", "c3", "c4"]);
+    }
+
+    #[test]
+    fn no_cap_is_never_reached() {
+        assert!(!exceeds(None, usize::MAX));
+        assert!(exceeds(NonZeroUsize::new(2), 2));
+        assert!(!exceeds(NonZeroUsize::new(2), 1));
+    }
+}

@@ -1,0 +1,1662 @@
+{
+  "name": "tools",
+  "kind": "agent.tools",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "parallel_wave",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "meet",
+              "args": "{\"n\":1}"
+            },
+            {
+              "id": "call_2",
+              "name": "meet",
+              "args": "{\"n\":2}"
+            },
+            {
+              "id": "call_3",
+              "name": "meet",
+              "args": "{\"n\":3}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 6,
+            "total_tokens": 26
+          }
+        },
+        {
+          "content": "All three met.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 4,
+            "total_tokens": 44
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "meet",
+          "result": "met",
+          "rendezvous": 3,
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "meet up"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "meet",
+                "args": "{\"n\":1}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "meet",
+                "args": "{\"n\":2}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_3",
+                "name": "meet",
+                "args": "{\"n\":3}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 6,
+                  "total_tokens": 26
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "meet",
+                "args": "{\"n\":1}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "meet",
+                "args": "{\"n\":2}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_3",
+                "name": "meet",
+                "args": "{\"n\":3}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "All three met."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 4,
+                  "total_tokens": 44
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "meet up"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "meet up"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "meet",
+                    "arguments": "{\"n\":1}"
+                  },
+                  {
+                    "id": "call_2",
+                    "name": "meet",
+                    "arguments": "{\"n\":2}"
+                  },
+                  {
+                    "id": "call_3",
+                    "name": "meet",
+                    "arguments": "{\"n\":3}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "met:{\"n\":1}",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-call_1"
+              },
+              {
+                "role": "tool",
+                "content": "met:{\"n\":2}",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-call_2"
+              },
+              {
+                "role": "tool",
+                "content": "met:{\"n\":3}",
+                "tool_call_id": "call_3",
+                "correlation_id": "corr-call_3"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "meet up"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "meet",
+                  "arguments": "{\"n\":1}"
+                },
+                {
+                  "id": "call_2",
+                  "name": "meet",
+                  "arguments": "{\"n\":2}"
+                },
+                {
+                  "id": "call_3",
+                  "name": "meet",
+                  "arguments": "{\"n\":3}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "met:{\"n\":1}",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "tool",
+              "content": "met:{\"n\":2}",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            },
+            {
+              "role": "tool",
+              "content": "met:{\"n\":3}",
+              "tool_call_id": "call_3",
+              "correlation_id": "corr-call_3"
+            },
+            {
+              "role": "assistant",
+              "content": "All three met."
+            }
+          ]
+        }
+      ],
+      "unordered_waves": true
+    },
+    {
+      "name": "parallel_cap",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "slow",
+              "args": "{\"n\":1}"
+            },
+            {
+              "id": "call_2",
+              "name": "slow",
+              "args": "{\"n\":2}"
+            },
+            {
+              "id": "call_3",
+              "name": "slow",
+              "args": "{\"n\":3}"
+            },
+            {
+              "id": "call_4",
+              "name": "slow",
+              "args": "{\"n\":4}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 8,
+            "total_tokens": 28
+          }
+        },
+        {
+          "content": "Done.",
+          "usage": {
+            "prompt_tokens": 50,
+            "completion_tokens": 2,
+            "total_tokens": 52
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "slow",
+          "result": "ok",
+          "delay_ms": 40,
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "run them all"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "slow",
+                "args": "{\"n\":1}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "slow",
+                "args": "{\"n\":2}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_3",
+                "name": "slow",
+                "args": "{\"n\":3}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_4",
+                "name": "slow",
+                "args": "{\"n\":4}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 8,
+                  "total_tokens": 28
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "slow",
+                "args": "{\"n\":1}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "slow",
+                "args": "{\"n\":2}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_3",
+                "name": "slow",
+                "args": "{\"n\":3}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_4",
+                "name": "slow",
+                "args": "{\"n\":4}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 50,
+                  "completion_tokens": 2,
+                  "total_tokens": 52
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "run them all"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "run them all"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "slow",
+                    "arguments": "{\"n\":1}"
+                  },
+                  {
+                    "id": "call_2",
+                    "name": "slow",
+                    "arguments": "{\"n\":2}"
+                  },
+                  {
+                    "id": "call_3",
+                    "name": "slow",
+                    "arguments": "{\"n\":3}"
+                  },
+                  {
+                    "id": "call_4",
+                    "name": "slow",
+                    "arguments": "{\"n\":4}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"n\":1}",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-call_1"
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"n\":2}",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-call_2"
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"n\":3}",
+                "tool_call_id": "call_3",
+                "correlation_id": "corr-call_3"
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"n\":4}",
+                "tool_call_id": "call_4",
+                "correlation_id": "corr-call_4"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "run them all"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "slow",
+                  "arguments": "{\"n\":1}"
+                },
+                {
+                  "id": "call_2",
+                  "name": "slow",
+                  "arguments": "{\"n\":2}"
+                },
+                {
+                  "id": "call_3",
+                  "name": "slow",
+                  "arguments": "{\"n\":3}"
+                },
+                {
+                  "id": "call_4",
+                  "name": "slow",
+                  "arguments": "{\"n\":4}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"n\":1}",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"n\":2}",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"n\":3}",
+              "tool_call_id": "call_3",
+              "correlation_id": "corr-call_3"
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"n\":4}",
+              "tool_call_id": "call_4",
+              "correlation_id": "corr-call_4"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ],
+          "peak_in_flight": 2
+        }
+      ],
+      "max_parallel_tool_calls": 2,
+      "unordered_waves": true
+    },
+    {
+      "name": "per_turn_cap",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"a\"}"
+            },
+            {
+              "id": "call_2",
+              "name": "lookup",
+              "args": "{\"q\":\"b\"}"
+            },
+            {
+              "id": "call_3",
+              "name": "lookup",
+              "args": "{\"q\":\"c\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 6,
+            "total_tokens": 26
+          }
+        },
+        {
+          "content": "a and b; c was dropped.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 6,
+            "total_tokens": 46
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "found",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "look up a, b and c"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_3",
+                "name": "lookup",
+                "args": "{\"q\":\"c\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 6,
+                  "total_tokens": 26
+                }
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Tool-call budget exceeded: executing first 2 of 3; dropping 1."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "a and b; c was dropped."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 6,
+                  "total_tokens": 46
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a, b and c"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a, b and c"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  },
+                  {
+                    "id": "call_2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"b\"}"
+                  },
+                  {
+                    "id": "call_3",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"c\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found:{\"q\":\"a\"}",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-call_1"
+              },
+              {
+                "role": "tool",
+                "content": "found:{\"q\":\"b\"}",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-call_2"
+              },
+              {
+                "role": "tool",
+                "content": "tools: dropped by per-turn tool-call budget (max=2); retry fewer calls next turn.",
+                "tool_call_id": "call_3",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "look up a, b and c"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                },
+                {
+                  "id": "call_2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                },
+                {
+                  "id": "call_3",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"c\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"a\"}",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"b\"}",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            },
+            {
+              "role": "tool",
+              "content": "tools: dropped by per-turn tool-call budget (max=2); retry fewer calls next turn.",
+              "tool_call_id": "call_3",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "a and b; c was dropped."
+            }
+          ]
+        }
+      ],
+      "max_tool_calls_per_turn": 2,
+      "unordered_waves": true
+    },
+    {
+      "name": "session_cap",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"a\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 3,
+            "total_tokens": 23
+          }
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "lookup",
+              "args": "{\"q\":\"b\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 3,
+            "total_tokens": 33
+          }
+        },
+        {
+          "content": "never reached"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "found"
+        }
+      ],
+      "inputs": [
+        "look up a then b"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 3,
+                  "total_tokens": 23
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 30,
+                  "completion_tokens": 3,
+                  "total_tokens": 33
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "max_tool_calls_per_session",
+                "limit": 2,
+                "used": 2
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: cumulative tool-call cap exceeded: 2/2"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a then b"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a then b"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "found",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-call_1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "look up a then b"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            }
+          ]
+        }
+      ],
+      "max_tool_calls_per_session": 2
+    },
+    {
+      "name": "session_cap_overshoot",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "args": "{\"q\":\"a\"}"
+            },
+            {
+              "id": "call_2",
+              "name": "lookup",
+              "args": "{\"q\":\"b\"}"
+            },
+            {
+              "id": "call_3",
+              "name": "lookup",
+              "args": "{\"q\":\"c\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 6,
+            "total_tokens": 26
+          }
+        },
+        {
+          "content": "never reached"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "found",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "look up a, b and c"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_3",
+                "name": "lookup",
+                "args": "{\"q\":\"c\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 6,
+                  "total_tokens": 26
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_3",
+                "name": "lookup",
+                "args": "{\"q\":\"c\"}"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "max_tool_calls_per_session",
+                "limit": 2,
+                "used": 3
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: cumulative tool-call cap exceeded: 3/2"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "look up a, b and c"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "look up a, b and c"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                },
+                {
+                  "id": "call_2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                },
+                {
+                  "id": "call_3",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"c\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"a\"}",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"b\"}",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"c\"}",
+              "tool_call_id": "call_3",
+              "correlation_id": "corr-call_3"
+            }
+          ]
+        }
+      ],
+      "max_tool_calls_per_session": 2,
+      "unordered_waves": true
+    },
+    {
+      "name": "speculative_reuse",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Checking.",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "probe",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 5,
+            "total_tokens": 25
+          },
+          "await_tool": "probe"
+        },
+        {
+          "content": "It is ready.",
+          "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 4,
+            "total_tokens": 34
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "probe",
+          "result": "ready"
+        }
+      ],
+      "inputs": [
+        "check x"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Checking."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "probe",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 5,
+                  "total_tokens": 25
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_1",
+                "name": "probe",
+                "args": "{\"q\":\"x\"}",
+                "reused": true
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Reusing speculative result for probe."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "It is ready."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 30,
+                  "completion_tokens": 4,
+                  "total_tokens": 34
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "check x"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "check x"
+              },
+              {
+                "role": "assistant",
+                "content": "Checking.",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "probe",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ready",
+                "tool_call_id": "call_1",
+                "correlation_id": "corr-call_1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "check x"
+            },
+            {
+              "role": "assistant",
+              "content": "Checking.",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "probe",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "ready",
+              "tool_call_id": "call_1",
+              "correlation_id": "corr-call_1"
+            },
+            {
+              "role": "assistant",
+              "content": "It is ready."
+            }
+          ]
+        }
+      ],
+      "speculative_tools": true
+    },
+    {
+      "name": "speculative_skips_gated",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "delete_all",
+              "args": "{}"
+            },
+            {
+              "id": "call_2",
+              "name": "probe",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 6,
+            "total_tokens": 26
+          },
+          "await_tool": "probe"
+        },
+        {
+          "content": "Probed; delete needs approval.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 6,
+            "total_tokens": 46
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete_all",
+          "result": "deleted",
+          "requires_confirmation": true
+        },
+        {
+          "name": "probe",
+          "result": "ready"
+        }
+      ],
+      "inputs": [
+        "probe, then wipe"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "delete_all",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "probe",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 6,
+                  "total_tokens": 26
+                }
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "call_1",
+                "tool": "delete_all",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Reusing speculative result for probe."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
+                "name": "probe",
+                "args": "{\"q\":\"x\"}",
+                "reused": true
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Probed; delete needs approval."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 6,
+                  "total_tokens": 46
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "probe, then wipe"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "probe, then wipe"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_1",
+                    "name": "delete_all",
+                    "arguments": "{}"
+                  },
+                  {
+                    "id": "call_2",
+                    "name": "probe",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: tool \"delete_all\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+                "tool_call_id": "call_1",
+                "is_error": true
+              },
+              {
+                "role": "tool",
+                "content": "ready",
+                "tool_call_id": "call_2",
+                "correlation_id": "corr-call_2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "probe, then wipe"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "delete_all",
+                  "arguments": "{}"
+                },
+                {
+                  "id": "call_2",
+                  "name": "probe",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: tool \"delete_all\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+              "tool_call_id": "call_1",
+              "is_error": true
+            },
+            {
+              "role": "tool",
+              "content": "ready",
+              "tool_call_id": "call_2",
+              "correlation_id": "corr-call_2"
+            },
+            {
+              "role": "assistant",
+              "content": "Probed; delete needs approval."
+            }
+          ]
+        }
+      ],
+      "speculative_tools": true,
+      "unordered_waves": true
+    }
+  ]
+}

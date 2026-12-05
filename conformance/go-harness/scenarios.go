@@ -19,6 +19,7 @@ func scenarios() []scenario {
 		{Dir: "llm", Name: "router", Kind: "llm.router", Run: llmRouter},
 		{Dir: "anthropic", Name: "provider", Kind: "anthropic.provider", Run: anthropicProvider},
 		{Dir: "agent", Name: "loop", Kind: "agent.loop", Run: agentLoop},
+		{Dir: "agent", Name: "tools", Kind: "agent.tools", Run: agentTools},
 	}
 }
 

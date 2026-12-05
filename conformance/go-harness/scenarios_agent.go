@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/hung12ct/gopheragent/pkg/agent"
 	"github.com/hung12ct/gopheragent/pkg/history"
@@ -25,6 +28,18 @@ type agentCase struct {
 	SaveError string            `json:"save_error,omitempty"`
 	Inputs    []string          `json:"inputs"`
 	Runs      []agentRun        `json:"runs"`
+
+	// Tool-execution knobs (Phase 4b). Zero values keep Go's defaults;
+	// MaxParallelToolCalls is a pointer because 0 means unlimited.
+	MaxToolCallsPerTurn    int  `json:"max_tool_calls_per_turn,omitempty"`
+	MaxParallelToolCalls   *int `json:"max_parallel_tool_calls,omitempty"`
+	MaxToolCallsPerSession int  `json:"max_tool_calls_per_session,omitempty"`
+	SpeculativeTools       bool `json:"speculative_tools,omitempty"`
+	// UnorderedWaves marks cases whose tool waves run calls concurrently:
+	// Go's event order inside a wave then depends on goroutine scheduling,
+	// so each contiguous run of wave events is sorted (see sortWaveEvents)
+	// here and in the Rust runner. History order is still exact.
+	UnorderedWaves bool `json:"unordered_waves,omitempty"`
 }
 
 // turnSpec is one scripted model reply.
@@ -33,6 +48,10 @@ type turnSpec struct {
 	ToolCalls []toolCallRecord  `json:"tool_calls,omitempty"`
 	Usage     *agent.TokenUsage `json:"usage,omitempty"`
 	Error     string            `json:"error,omitempty"`
+	// AwaitTool holds the response open until a call to this tool has
+	// started, proving it ran while the model was still streaming. The
+	// turn fails if it does not start within syncTimeout.
+	AwaitTool string `json:"await_tool,omitempty"`
 }
 
 // toolSpec is one stub tool: a fixed result or a fixed error.
@@ -42,7 +61,22 @@ type toolSpec struct {
 	Error                string `json:"error,omitempty"`
 	Inline               bool   `json:"inline,omitempty"`
 	RequiresConfirmation bool   `json:"requires_confirmation,omitempty"`
+	// Rendezvous makes each call wait until this many calls of the tool
+	// are running at once; a call that waits longer than syncTimeout fails.
+	// It proves calls in one wave run concurrently.
+	Rendezvous int `json:"rendezvous,omitempty"`
+	// DelayMs keeps each call running this long and counts it in the
+	// run's peak of concurrent calls.
+	DelayMs int `json:"delay_ms,omitempty"`
+	// Echo appends ":" and the call's arguments to the result, so calls in
+	// one wave answer differently and the anti-loop detector (Phase 4d)
+	// stays quiet.
+	Echo bool `json:"echo,omitempty"`
 }
+
+// syncTimeout bounds every wait a scenario sets up, so a loop that does
+// not run tools concurrently fails the scenario instead of hanging it.
+const syncTimeout = 5 * time.Second
 
 // agentRun is what one Run produced: its events (correlation IDs
 // normalized), every message list the model was sent, and the stored
@@ -51,24 +85,138 @@ type agentRun struct {
 	Events   []json.RawMessage   `json:"events"`
 	Requests [][]history.Message `json:"requests"`
 	History  []history.Message   `json:"history"`
+	// PeakInFlight is the most delayed tool calls that ran at once.
+	PeakInFlight int `json:"peak_in_flight,omitempty"`
 }
 
-func (t turnSpec) toTurn() llmfake.Turn {
-	turn := llmfake.Turn{Content: t.Content}
-	for _, c := range t.ToolCalls {
-		turn.ToolCalls = append(turn.ToolCalls, agent.PendingToolCall{ID: c.ID, Name: c.Name, ArgsJSON: c.Args})
-	}
-	if t.Usage != nil {
-		turn.Usage = *t.Usage
-	}
+// toTurn plays t the way a streaming provider does: text first, then one
+// tool_call_ready per call as its arguments complete, then the result.
+// The Anthropic adapter is the Go provider that announces ready calls; the
+// stock llmfake turn does not, so speculation could not be recorded.
+func (t turnSpec) toTurn(st *caseState) llmfake.Turn {
 	if t.Error != "" {
-		turn.Err = errors.New(t.Error)
+		return llmfake.Turn{Err: errors.New(t.Error)}
 	}
-	return turn
+	return llmfake.Turn{Func: func(ctx context.Context, _ []history.Message, _ *tools.Registry, stream chan<- agent.StreamEvent) (agent.LLMResult, error) {
+		res := agent.LLMResult{Content: t.Content}
+		if t.Content != "" {
+			stream <- agent.Event(agent.ContentEvent{Text: t.Content})
+		}
+		for _, c := range t.ToolCalls {
+			stream <- agent.Event(agent.ToolCallReadyEvent{ID: c.ID, Name: c.Name, ArgsJSON: c.Args})
+			res.ToolCalls = append(res.ToolCalls, agent.PendingToolCall{ID: c.ID, Name: c.Name, ArgsJSON: c.Args})
+		}
+		if t.AwaitTool != "" {
+			select {
+			case <-st.started(t.AwaitTool):
+			case <-time.After(syncTimeout):
+				return agent.LLMResult{}, fmt.Errorf("tool %s did not start while the response streamed", t.AwaitTool)
+			case <-ctx.Done():
+				return agent.LLMResult{}, ctx.Err()
+			}
+		}
+		if t.Usage != nil {
+			res.Usage = *t.Usage
+		}
+		return res, nil
+	}}
+}
+
+// caseState is what a case's tools and turns share: start signals,
+// rendezvous points and the concurrency peak.
+type caseState struct {
+	mu       sync.Mutex
+	signals  map[string]chan struct{}
+	meetings map[string]*meeting
+	inFlight int
+	peak     int
+}
+
+// meeting releases its callers once n of them have arrived.
+type meeting struct {
+	n, arrived int
+	all        chan struct{}
+}
+
+func newCaseState() *caseState {
+	return &caseState{signals: map[string]chan struct{}{}, meetings: map[string]*meeting{}}
+}
+
+// started is closed once a call to tool has begun.
+func (s *caseState) started(tool string) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch, ok := s.signals[tool]
+	if !ok {
+		ch = make(chan struct{})
+		s.signals[tool] = ch
+	}
+	return ch
+}
+
+func (s *caseState) markStarted(tool string) {
+	ch := s.started(tool)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
+// meet blocks until n calls of tool have arrived.
+func (s *caseState) meet(ctx context.Context, tool string, n int) error {
+	s.mu.Lock()
+	m, ok := s.meetings[tool]
+	if !ok {
+		m = &meeting{n: n, all: make(chan struct{})}
+		s.meetings[tool] = m
+	}
+	m.arrived++
+	if m.arrived == m.n {
+		close(m.all)
+	}
+	s.mu.Unlock()
+	select {
+	case <-m.all:
+		return nil
+	case <-time.After(syncTimeout):
+		return errors.New("rendezvous timed out: the calls did not run concurrently")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// hold counts a call as in flight for d.
+func (s *caseState) hold(ctx context.Context, d time.Duration) {
+	s.mu.Lock()
+	s.inFlight++
+	s.peak = max(s.peak, s.inFlight)
+	s.mu.Unlock()
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	s.inFlight--
+	s.mu.Unlock()
+}
+
+// takePeak returns the peak since the last call and resets it.
+func (s *caseState) takePeak() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.peak
+	s.peak = 0
+	return p
 }
 
 // stubTool answers every call with its spec's result or error.
-type stubTool struct{ spec toolSpec }
+type stubTool struct {
+	spec toolSpec
+	st   *caseState
+}
 
 func (t stubTool) Descriptor() tools.ToolDescriptor {
 	return tools.ToolDescriptor{
@@ -81,9 +229,21 @@ func (t stubTool) Descriptor() tools.ToolDescriptor {
 	}
 }
 
-func (t stubTool) Execute(context.Context, string) (tools.Result, error) {
+func (t stubTool) Execute(ctx context.Context, args string) (tools.Result, error) {
+	t.st.markStarted(t.spec.Name)
+	if t.spec.Rendezvous > 0 {
+		if err := t.st.meet(ctx, t.spec.Name, t.spec.Rendezvous); err != nil {
+			return tools.Result{}, err
+		}
+	}
+	if t.spec.DelayMs > 0 {
+		t.st.hold(ctx, time.Duration(t.spec.DelayMs)*time.Millisecond)
+	}
 	if t.spec.Error != "" {
 		return tools.Result{}, errors.New(t.spec.Error)
+	}
+	if t.spec.Echo {
+		return tools.Text(t.spec.Result + ":" + args), nil
 	}
 	return tools.Text(t.spec.Result), nil
 }
@@ -116,18 +276,19 @@ func (p *recordingProvider) take() [][]history.Message {
 const agentSessionKey = "s-1"
 
 // runAgentCase plays every input of c against a fresh loop and records it.
-// Only the 4a surface is switched on: tool-chaining hints and the automatic
-// system cache breakpoint are off, everything else is at its default.
+// Tool-chaining hints and the automatic system cache breakpoint are off;
+// everything else is at its default unless the case sets it.
 func runAgentCase(c agentCase) (agentCase, error) {
+	st := newCaseState()
 	scripted := &llmfake.ScriptedProvider{}
 	for _, t := range c.Script {
-		scripted.Turns = append(scripted.Turns, t.toTurn())
+		scripted.Turns = append(scripted.Turns, t.toTurn(st))
 	}
 	llm := &recordingProvider{inner: scripted}
 
 	reg := tools.NewRegistry()
 	for _, spec := range c.Tools {
-		if err := reg.Register(stubTool{spec}); err != nil {
+		if err := reg.Register(stubTool{spec: spec, st: st}); err != nil {
 			return c, err
 		}
 	}
@@ -144,60 +305,113 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	loop.MaxIters = c.MaxIters
 	loop.AutoCacheSystem = false
 	loop.DisableToolChainingHint = true
+	loop.MaxToolCallsPerTurn = c.MaxToolCallsPerTurn
+	if c.MaxParallelToolCalls != nil {
+		loop.MaxParallelToolCalls = *c.MaxParallelToolCalls
+	}
+	loop.MaxToolCallsPerSession = c.MaxToolCallsPerSession
+	loop.SpeculativeTools = c.SpeculativeTools
 
-	ids := map[string]string{}
+	labels := map[string]string{}
 	for _, input := range c.Inputs {
-		run := agentRun{Events: []json.RawMessage{}}
+		var events []agent.StreamEvent
 		for ev := range loop.RunText(context.Background(), agentSessionKey, input) {
-			normalizeCorrelation(&ev, ids)
+			events = append(events, ev)
+		}
+		msgs, err := sessions.History(context.Background(), agentSessionKey)
+		if err != nil {
+			return c, err
+		}
+		learnCorrelation(msgs, labels)
+		run := agentRun{Events: make([]json.RawMessage, 0, len(events)), PeakInFlight: st.takePeak()}
+		for _, ev := range events {
+			normalizeCorrelation(&ev, labels)
 			raw, err := json.Marshal(ev)
 			if err != nil {
 				return c, err
 			}
 			run.Events = append(run.Events, raw)
 		}
+		if c.UnorderedWaves {
+			sortWaveEvents(run.Events)
+		}
 		run.Requests = llm.take()
 		for _, req := range run.Requests {
-			normalizeHistory(req, ids)
+			normalizeHistory(req, labels)
 		}
-		msgs, err := sessions.History(context.Background(), agentSessionKey)
-		if err != nil {
-			return c, err
-		}
-		normalizeHistory(msgs, ids)
+		normalizeHistory(msgs, labels)
 		run.History = msgs
 		c.Runs = append(c.Runs, run)
 	}
 	return c, nil
 }
 
-// normalizeHistory rewrites stored correlation IDs the way
-// normalizeCorrelation rewrote them in the events.
-func normalizeHistory(msgs []history.Message, ids map[string]string) {
-	for i := range msgs {
-		if id := msgs[i].CorrelationID; id != "" {
-			msgs[i].CorrelationID = ids[id]
+// waveEventTypes are the events a tool wave emits per call.
+var waveEventTypes = map[string]bool{"tool_call": true, "thought": true, "action_required": true, "tool_progress": true}
+
+// sortWaveEvents sorts each maximal run of wave events by their JSON, so
+// a fixture does not depend on which goroutine of a wave emitted first.
+func sortWaveEvents(events []json.RawMessage) {
+	isWave := func(raw json.RawMessage) bool {
+		var head struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		return waveEventTypes[head.Type]
+	}
+	for i := 0; i < len(events); {
+		j := i
+		for j < len(events) && isWave(events[j]) {
+			j++
+		}
+		if j > i {
+			slices.SortFunc(events[i:j], func(a, b json.RawMessage) int { return bytes.Compare(a, b) })
+			i = j
+			continue
+		}
+		i++
+	}
+}
+
+// learnCorrelation labels each stored correlation ID after the tool call
+// it answered: corr-<tool_call_id>. Labelling by call rather than by order
+// of appearance keeps the fixture stable when a wave's calls start in a
+// different order on each run.
+func learnCorrelation(msgs []history.Message, labels map[string]string) {
+	for _, m := range msgs {
+		if m.CorrelationID != "" && m.ToolCallID != "" {
+			labels[m.CorrelationID] = "corr-" + m.ToolCallID
 		}
 	}
 }
 
-// normalizeCorrelation replaces the random per-dispatch IDs with corr-1,
-// corr-2, … in order of first appearance.
-func normalizeCorrelation(ev *agent.StreamEvent, ids map[string]string) {
-	stable := func(id string) string {
-		if s, ok := ids[id]; ok {
-			return s
-		}
-		s := fmt.Sprintf("corr-%d", len(ids)+1)
-		ids[id] = s
+// label maps a correlation ID to its stable label; one that never reached
+// history (a run cut off mid-call) gets a fixed placeholder.
+func label(id string, labels map[string]string) string {
+	if s, ok := labels[id]; ok {
 		return s
 	}
+	return "corr-unrecorded"
+}
+
+// normalizeHistory rewrites stored correlation IDs to their labels.
+func normalizeHistory(msgs []history.Message, labels map[string]string) {
+	for i := range msgs {
+		if id := msgs[i].CorrelationID; id != "" {
+			msgs[i].CorrelationID = label(id, labels)
+		}
+	}
+}
+
+// normalizeCorrelation replaces the random per-dispatch IDs in events with
+// their labels.
+func normalizeCorrelation(ev *agent.StreamEvent, labels map[string]string) {
 	switch p := ev.Payload.(type) {
 	case agent.ToolCallEvent:
-		p.ID = stable(p.ID)
+		p.ID = label(p.ID, labels)
 		ev.Payload = p
 	case agent.ToolProgressEvent:
-		p.ToolCallID = stable(p.ToolCallID)
+		p.ToolCallID = label(p.ToolCallID, labels)
 		ev.Payload = p
 	}
 }
@@ -318,6 +532,117 @@ func agentLoop() (any, error) {
 			},
 			Script: []turnSpec{{Content: "b was interrupted."}},
 			Inputs: []string{"what happened?"},
+		},
+	}
+	out := make([]agentCase, 0, len(cases))
+	for _, c := range cases {
+		rec, err := runAgentCase(c)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c.Name, err)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// agentTools records Phase 4b tool execution: concurrent waves, the
+// parallelism cap, the per-turn and per-session call caps, and speculative
+// execution while the model streams.
+func agentTools() (any, error) {
+	two := 2
+	cases := []agentCase{
+		{
+			Name: "parallel_wave", MaxIters: 15, Seed: systemSeed, UnorderedWaves: true,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("call_1", "meet", `{"n":1}`),
+					call("call_2", "meet", `{"n":2}`),
+					call("call_3", "meet", `{"n":3}`),
+				}, Usage: usage(20, 6)},
+				{Content: "All three met.", Usage: usage(40, 4)},
+			},
+			Tools:  []toolSpec{{Name: "meet", Result: "met", Rendezvous: 3, Echo: true}},
+			Inputs: []string{"meet up"},
+		},
+		{
+			Name: "parallel_cap", MaxIters: 15, Seed: systemSeed, UnorderedWaves: true,
+			MaxParallelToolCalls: &two,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("call_1", "slow", `{"n":1}`),
+					call("call_2", "slow", `{"n":2}`),
+					call("call_3", "slow", `{"n":3}`),
+					call("call_4", "slow", `{"n":4}`),
+				}, Usage: usage(20, 8)},
+				{Content: "Done.", Usage: usage(50, 2)},
+			},
+			Tools:  []toolSpec{{Name: "slow", Result: "ok", DelayMs: 40, Echo: true}},
+			Inputs: []string{"run them all"},
+		},
+		{
+			Name: "per_turn_cap", MaxIters: 15, Seed: systemSeed, UnorderedWaves: true,
+			MaxToolCallsPerTurn: 2,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("call_1", "lookup", `{"q":"a"}`),
+					call("call_2", "lookup", `{"q":"b"}`),
+					call("call_3", "lookup", `{"q":"c"}`),
+				}, Usage: usage(20, 6)},
+				{Content: "a and b; c was dropped.", Usage: usage(40, 6)},
+			},
+			Tools:  []toolSpec{{Name: "lookup", Result: "found", Echo: true}},
+			Inputs: []string{"look up a, b and c"},
+		},
+		{
+			Name: "session_cap", MaxIters: 15, Seed: systemSeed,
+			MaxToolCallsPerSession: 2,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{call("call_1", "lookup", `{"q":"a"}`)}, Usage: usage(20, 3)},
+				{ToolCalls: []toolCallRecord{call("call_2", "lookup", `{"q":"b"}`)}, Usage: usage(30, 3)},
+				{Content: "never reached"},
+			},
+			Tools:  []toolSpec{{Name: "lookup", Result: "found"}},
+			Inputs: []string{"look up a then b"},
+		},
+		{
+			Name: "session_cap_overshoot", MaxIters: 15, Seed: systemSeed, UnorderedWaves: true,
+			MaxToolCallsPerSession: 2,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("call_1", "lookup", `{"q":"a"}`),
+					call("call_2", "lookup", `{"q":"b"}`),
+					call("call_3", "lookup", `{"q":"c"}`),
+				}, Usage: usage(20, 6)},
+				{Content: "never reached"},
+			},
+			Tools:  []toolSpec{{Name: "lookup", Result: "found", Echo: true}},
+			Inputs: []string{"look up a, b and c"},
+		},
+		{
+			Name: "speculative_reuse", MaxIters: 15, Seed: systemSeed, SpeculativeTools: true,
+			Script: []turnSpec{
+				{Content: "Checking.", ToolCalls: []toolCallRecord{call("call_1", "probe", `{"q":"x"}`)},
+					AwaitTool: "probe", Usage: usage(20, 5)},
+				{Content: "It is ready.", Usage: usage(30, 4)},
+			},
+			Tools:  []toolSpec{{Name: "probe", Result: "ready"}},
+			Inputs: []string{"check x"},
+		},
+		{
+			Name: "speculative_skips_gated", MaxIters: 15, Seed: systemSeed, SpeculativeTools: true,
+			UnorderedWaves: true,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("call_1", "delete_all", `{}`),
+					call("call_2", "probe", `{"q":"x"}`),
+				}, AwaitTool: "probe", Usage: usage(20, 6)},
+				{Content: "Probed; delete needs approval.", Usage: usage(40, 6)},
+			},
+			Tools: []toolSpec{
+				{Name: "delete_all", Result: "deleted", RequiresConfirmation: true},
+				{Name: "probe", Result: "ready"},
+			},
+			Inputs: []string{"probe, then wipe"},
 		},
 	}
 	out := make([]agentCase, 0, len(cases))

@@ -148,7 +148,9 @@ pub struct ReflectedEvent {
     pub score: Option<f64>,
 }
 
-/// A tool call fully parsed mid-stream, eligible for speculative execution.
+/// The model finished streaming a tool call. Emitted once per call as soon
+/// as the provider yields it (mid-response for providers that stream calls),
+/// before the call runs; an agent with speculative tools may start it now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallReadyEvent {
     /// Provider call ID.

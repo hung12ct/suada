@@ -13,7 +13,7 @@ suada-core.workspace = true
 suada-tools.workspace = true
 fastrand.workspace = true
 futures-core.workspace = true
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

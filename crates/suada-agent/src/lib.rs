@@ -4,6 +4,13 @@
 //! calls (`ReAct`) until the model gives a final answer or the iteration
 //! cap is reached. It saves the session after every step.
 //!
+//! The tool calls of one model turn run concurrently, up to
+//! [`AgentBuilder::max_parallel_tool_calls`] at a time, inside the run's own
+//! future: nothing is spawned, so dropping a run cancels its calls. Results
+//! are stored in call order as each one finishes. With
+//! [`AgentBuilder::speculative_tools`], safe calls start while the model is
+//! still streaming.
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
@@ -27,5 +34,15 @@ mod tests {
         check::<crate::Agent>();
         check::<crate::AgentError>();
         check_send::<crate::RunStream>();
+    }
+
+    #[test]
+    fn answer_future_is_send() {
+        // Compile-time: the wave's in-flight calls live in this future.
+        fn check<T: Send>(_: &T) {}
+        let llm = std::sync::Arc::new(suada_llm::fake::ScriptedProvider::new([]));
+        let sessions = std::sync::Arc::new(suada_history::InMemorySessions::new());
+        let agent = crate::Agent::builder(llm, sessions).build();
+        check(&agent.answer("s", suada_core::Message::user("hi")));
     }
 }

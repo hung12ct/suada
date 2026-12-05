@@ -27,4 +27,13 @@ pub enum AgentError {
         /// The configured cap.
         limit: u32,
     },
+    /// The run's tool calls reached the cap set by
+    /// [`AgentBuilder::max_tool_calls_per_run`](crate::AgentBuilder::max_tool_calls_per_run).
+    #[error("agent: cumulative tool-call cap exceeded: {used}/{limit}")]
+    ToolCallsExhausted {
+        /// Calls the run made, counting the whole turn that crossed the cap.
+        used: u32,
+        /// The configured cap.
+        limit: u32,
+    },
 }

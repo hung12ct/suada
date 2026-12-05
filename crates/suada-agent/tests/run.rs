@@ -1,14 +1,16 @@
 //! Behavior the Go fixtures cannot show: cancellation by drop, progress
-//! from other tasks, the blocking API, and concurrent sessions.
+//! from other tasks, the blocking API, concurrent sessions, and where
+//! speculative tool calls deliberately depart from Go.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used)]
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
-use futures_util::{FutureExt as _, StreamExt as _};
+use futures_util::{FutureExt as _, StreamExt as _, stream};
 use serde_json::value::RawValue;
 use suada_agent::{Agent, AgentError};
 use suada_core::event::{Event, EventKind};
@@ -349,4 +351,110 @@ async fn one_agent_serves_concurrent_sessions() {
         let history = sessions.history(&format!("s{i}")).await.unwrap();
         assert_eq!(history.len(), 4, "s{i}");
     }
+}
+
+/// A tool that counts its calls and tracks how many run at once.
+fn counting(name: &str, calls: &Arc<AtomicUsize>, peak: &Arc<AtomicUsize>) -> impl Tool + 'static {
+    let (calls, peak) = (Arc::clone(calls), Arc::clone(peak));
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    TestTool::new(name, move |_| {
+        let (calls, peak, in_flight) = (calls.clone(), peak.clone(), in_flight.clone());
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok(ToolOutput::text("counted"))
+        })
+    })
+}
+
+// Go speculates every eligible call and discards the ones the per-turn cap
+// then drops, after their side effects have happened.
+#[tokio::test(start_paused = true)]
+async fn speculation_never_runs_a_call_the_per_turn_cap_drops() {
+    let (calls, peak) = (Arc::default(), Arc::default());
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("c1", "count", "{}"),
+            ToolCall::new("c2", "count", "{}"),
+        ]),
+        Turn::text("done"),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry(counting("count", &calls, &peak)))
+        .speculative_tools(true)
+        .max_tool_calls_per_turn(NonZeroUsize::MIN)
+        .build();
+    assert_eq!(
+        agent.answer("s", Message::user("go")).await.unwrap(),
+        "done"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let stored = sessions.history("s").await.unwrap();
+    let dropped = stored
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("c2"));
+    assert!(dropped.is_some_and(|m| m.is_error));
+}
+
+#[tokio::test(start_paused = true)]
+async fn speculative_calls_count_toward_the_parallel_cap() {
+    let (calls, peak) = (Arc::default(), Arc::default());
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("c1", "count", r#"{"n":1}"#),
+            ToolCall::new("c2", "count", r#"{"n":2}"#),
+            ToolCall::new("c3", "count", r#"{"n":3}"#),
+        ]),
+        Turn::text("done"),
+    ]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry(counting("count", &calls, &peak)))
+        .speculative_tools(true)
+        .max_parallel_tool_calls(NonZeroUsize::new(2))
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("go")).collect().await;
+    assert_eq!(kinds(&events).last(), Some(&"done"));
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(peak.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_failed_response_cancels_its_speculative_calls() {
+    let started = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (s, d) = (started.clone(), dropped.clone());
+    let hang = TestTool::new("hang", move |_| {
+        let (s, d) = (s.clone(), d.clone());
+        Box::pin(async move {
+            s.store(true, Ordering::SeqCst);
+            let _flag = DropFlag(d);
+            std::future::pending::<()>().await;
+            Ok(ToolOutput::default())
+        })
+    });
+    // The call completes, the stream stalls once (so the speculation gets
+    // polled), then the response fails.
+    let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {
+        let call = stream::iter([Ok(Delta::ToolCall(ToolCall::new("c1", "hang", "{}")))]);
+        let fail = stream::once(async {
+            tokio::task::yield_now().await;
+            Err(LlmError::Transport {
+                provider: "test",
+                source: "connection reset".into(),
+            })
+        });
+        Box::pin(call.chain(fail))
+    })]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .tools(registry(hang))
+        .speculative_tools(true)
+        .build();
+    let err = agent.answer("s", Message::user("go")).await.unwrap_err();
+    assert!(matches!(err, AgentError::Llm(_)), "{err:?}");
+    assert!(started.load(Ordering::SeqCst), "the call started early");
+    assert!(dropped.load(Ordering::SeqCst), "and was cancelled");
 }

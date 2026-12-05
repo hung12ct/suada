@@ -44,3 +44,23 @@ pub(crate) fn tool_error_hint(tool: &str, error: impl Display) -> String {
         "[TOOL_ERROR] The tool `{tool}` failed:\n{error}\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user."
     )
 }
+
+/// Thought announcing that the per-turn cap dropped calls.
+pub(crate) fn turn_budget_exceeded(limit: usize, total: usize) -> String {
+    format!(
+        "Tool-call budget exceeded: executing first {limit} of {total}; dropping {}.",
+        total.saturating_sub(limit)
+    )
+}
+
+/// The result for a call dropped by the per-turn cap.
+pub(crate) fn dropped_by_turn_budget(limit: usize) -> String {
+    format!(
+        "tools: dropped by per-turn tool-call budget (max={limit}); retry fewer calls next turn."
+    )
+}
+
+/// Thought announcing that a call's result comes from its speculative run.
+pub(crate) fn reusing_speculative(tool: &str) -> String {
+    format!("Reusing speculative result for {tool}.")
+}

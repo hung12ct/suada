@@ -22,7 +22,7 @@ suada-anthropic.workspace = true
 futures-executor.workspace = true
 futures-util.workspace = true
 schemars.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "time", "test-util"] }
 
 [lints]
 workspace = true

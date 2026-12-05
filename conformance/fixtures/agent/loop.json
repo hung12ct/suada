@@ -198,6 +198,14 @@
               }
             },
             {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
               "type": "usage",
               "payload": {
                 "usage": {
@@ -210,7 +218,7 @@
             {
               "type": "tool_call",
               "payload": {
-                "id": "corr-1",
+                "id": "corr-call_1",
                 "name": "lookup",
                 "args": "{\"q\":\"x\"}"
               }
@@ -271,7 +279,7 @@
                 "role": "tool",
                 "content": "42",
                 "tool_call_id": "call_1",
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               }
             ]
           ],
@@ -299,7 +307,7 @@
               "role": "tool",
               "content": "42",
               "tool_call_id": "call_1",
-              "correlation_id": "corr-1"
+              "correlation_id": "corr-call_1"
             },
             {
               "role": "assistant",
@@ -360,9 +368,9 @@
               }
             },
             {
-              "type": "tool_call",
+              "type": "tool_call_ready",
               "payload": {
-                "id": "corr-1",
+                "id": "call_1",
                 "name": "lookup",
                 "args": "{\"q\":\"a\"}"
               }
@@ -370,7 +378,23 @@
             {
               "type": "tool_call",
               "payload": {
-                "id": "corr-2",
+                "id": "corr-call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_2",
                 "name": "lookup",
                 "args": "{\"q\":\"b\"}"
               }
@@ -421,7 +445,7 @@
                 "role": "tool",
                 "content": "found",
                 "tool_call_id": "call_1",
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               }
             ],
             [
@@ -448,7 +472,7 @@
                 "role": "tool",
                 "content": "found",
                 "tool_call_id": "call_1",
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               },
               {
                 "role": "assistant",
@@ -465,7 +489,7 @@
                 "role": "tool",
                 "content": "found",
                 "tool_call_id": "call_2",
-                "correlation_id": "corr-2"
+                "correlation_id": "corr-call_2"
               }
             ]
           ],
@@ -493,7 +517,7 @@
               "role": "tool",
               "content": "found",
               "tool_call_id": "call_1",
-              "correlation_id": "corr-1"
+              "correlation_id": "corr-call_1"
             },
             {
               "role": "assistant",
@@ -510,7 +534,7 @@
               "role": "tool",
               "content": "found",
               "tool_call_id": "call_2",
-              "correlation_id": "corr-2"
+              "correlation_id": "corr-call_2"
             },
             {
               "role": "assistant",
@@ -689,9 +713,17 @@
               }
             },
             {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "write",
+                "args": "{\"path\":\"/x\"}"
+              }
+            },
+            {
               "type": "tool_call",
               "payload": {
-                "id": "corr-1",
+                "id": "corr-call_1",
                 "name": "write",
                 "args": "{\"path\":\"/x\"}"
               }
@@ -743,7 +775,7 @@
                 "content": "[TOOL_ERROR] The tool `write` failed:\ndisk full\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
                 "tool_call_id": "call_1",
                 "is_error": true,
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               }
             ]
           ],
@@ -772,7 +804,7 @@
               "content": "[TOOL_ERROR] The tool `write` failed:\ndisk full\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
               "tool_call_id": "call_1",
               "is_error": true,
-              "correlation_id": "corr-1"
+              "correlation_id": "corr-call_1"
             },
             {
               "role": "assistant",
@@ -816,6 +848,14 @@
               "type": "session_created",
               "payload": {
                 "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "missing",
+                "args": "{}"
               }
             },
             {
@@ -951,9 +991,17 @@
               }
             },
             {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "draw",
+                "args": "{\"prompt\":\"cat\"}"
+              }
+            },
+            {
               "type": "tool_call",
               "payload": {
-                "id": "corr-1",
+                "id": "corr-call_1",
                 "name": "draw",
                 "args": "{\"prompt\":\"cat\"}"
               }
@@ -1011,7 +1059,7 @@
                 "content": "![cat](https://img/cat.png)",
                 "tool_call_id": "call_1",
                 "is_inline_result": true,
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               }
             ]
           ],
@@ -1040,7 +1088,7 @@
               "content": "![cat](https://img/cat.png)",
               "tool_call_id": "call_1",
               "is_inline_result": true,
-              "correlation_id": "corr-1"
+              "correlation_id": "corr-call_1"
             },
             {
               "role": "assistant",
@@ -1090,6 +1138,14 @@
               "type": "session_created",
               "payload": {
                 "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "delete_all",
+                "args": "{}"
               }
             },
             {
@@ -1247,9 +1303,17 @@
               }
             },
             {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_1",
+                "name": "lookup",
+                "args": "{\"q\":\"1\"}"
+              }
+            },
+            {
               "type": "tool_call",
               "payload": {
-                "id": "corr-1",
+                "id": "corr-call_1",
                 "name": "lookup",
                 "args": "{\"q\":\"1\"}"
               }
@@ -1261,9 +1325,9 @@
               }
             },
             {
-              "type": "tool_call",
+              "type": "tool_call_ready",
               "payload": {
-                "id": "corr-2",
+                "id": "call_2",
                 "name": "lookup",
                 "args": "{\"q\":\"2\"}"
               }
@@ -1271,7 +1335,23 @@
             {
               "type": "tool_call",
               "payload": {
-                "id": "corr-3",
+                "id": "corr-call_2",
+                "name": "lookup",
+                "args": "{\"q\":\"2\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "call_3",
+                "name": "lookup",
+                "args": "{\"q\":\"3\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-call_3",
                 "name": "lookup",
                 "args": "{\"q\":\"3\"}"
               }
@@ -1332,7 +1412,7 @@
                 "role": "tool",
                 "content": "nothing yet",
                 "tool_call_id": "call_1",
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               },
               {
                 "role": "system",
@@ -1363,7 +1443,7 @@
                 "role": "tool",
                 "content": "nothing yet",
                 "tool_call_id": "call_1",
-                "correlation_id": "corr-1"
+                "correlation_id": "corr-call_1"
               },
               {
                 "role": "assistant",
@@ -1380,7 +1460,7 @@
                 "role": "tool",
                 "content": "nothing yet",
                 "tool_call_id": "call_2",
-                "correlation_id": "corr-2"
+                "correlation_id": "corr-call_2"
               },
               {
                 "role": "system",
@@ -1412,7 +1492,7 @@
               "role": "tool",
               "content": "nothing yet",
               "tool_call_id": "call_1",
-              "correlation_id": "corr-1"
+              "correlation_id": "corr-call_1"
             },
             {
               "role": "assistant",
@@ -1429,7 +1509,7 @@
               "role": "tool",
               "content": "nothing yet",
               "tool_call_id": "call_2",
-              "correlation_id": "corr-2"
+              "correlation_id": "corr-call_2"
             },
             {
               "role": "assistant",
@@ -1446,7 +1526,7 @@
               "role": "tool",
               "content": "nothing yet",
               "tool_call_id": "call_3",
-              "correlation_id": "corr-3"
+              "correlation_id": "corr-call_3"
             }
           ]
         }

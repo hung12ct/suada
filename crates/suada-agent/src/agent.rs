@@ -1,7 +1,7 @@
 //! [`Agent`]: the configured loop, shared across sessions.
 
 use std::fmt;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -15,6 +15,10 @@ use crate::turn::Turn;
 
 /// Iterations a run may take when the builder does not set a cap.
 const DEFAULT_MAX_ITERS: NonZeroU32 = NonZeroU32::MIN.saturating_add(14);
+
+/// Tool calls of one wave that run at once when the builder does not set a
+/// cap. Waves are usually smaller, so the cap only bites on wide fan-outs.
+const DEFAULT_MAX_PARALLEL_TOOL_CALLS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
 
 /// An agent: a model, its tools and a session store, driven as a `ReAct`
 /// loop. Cheap to clone and safe to share; one `Agent` serves any number of
@@ -49,6 +53,7 @@ pub(crate) struct Inner {
     pub(crate) sessions: Arc<dyn SessionManager>,
     pub(crate) tools: Registry,
     pub(crate) max_iters: NonZeroU32,
+    pub(crate) limits: ToolLimits,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -62,6 +67,7 @@ impl Agent {
             sessions,
             tools: Registry::default(),
             max_iters: DEFAULT_MAX_ITERS,
+            limits: ToolLimits::default(),
             emit_thoughts: true,
         }
     }
@@ -133,6 +139,7 @@ impl fmt::Debug for Agent {
         f.debug_struct("Agent")
             .field("tools", &self.inner.tools)
             .field("max_iters", &self.inner.max_iters)
+            .field("limits", &self.inner.limits)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -145,7 +152,32 @@ pub struct AgentBuilder {
     sessions: Arc<dyn SessionManager>,
     tools: Registry,
     max_iters: NonZeroU32,
+    limits: ToolLimits,
     emit_thoughts: bool,
+}
+
+/// How a run executes tool calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ToolLimits {
+    /// Calls of one turn that run at once; `None` is unlimited.
+    pub(crate) parallel: Option<NonZeroUsize>,
+    /// Calls of one turn that run at all; `None` is unlimited.
+    pub(crate) per_turn: Option<NonZeroUsize>,
+    /// Calls of one run before it stops; `None` is unlimited.
+    pub(crate) per_run: Option<NonZeroU32>,
+    /// Start safe calls while the model is still streaming.
+    pub(crate) speculative: bool,
+}
+
+impl Default for ToolLimits {
+    fn default() -> Self {
+        Self {
+            parallel: Some(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
+            per_turn: None,
+            per_run: None,
+            speculative: false,
+        }
+    }
 }
 
 impl AgentBuilder {
@@ -159,6 +191,54 @@ impl AgentBuilder {
     /// cap ends with [`AgentError::MaxIterations`]. Default 15.
     pub const fn max_iters(mut self, max_iters: NonZeroU32) -> Self {
         self.max_iters = max_iters;
+        self
+    }
+
+    /// Caps how many tool calls of one model turn run at the same time;
+    /// the rest wait for a free slot, so the turn's results are the same
+    /// either way. `None` lifts the cap. Default 8.
+    ///
+    /// ```
+    /// # use std::{num::NonZeroUsize, sync::Arc};
+    /// # use suada_agent::Agent;
+    /// # use suada_history::InMemorySessions;
+    /// # use suada_llm::fake::ScriptedProvider;
+    /// # let llm = Arc::new(ScriptedProvider::new([]));
+    /// # let sessions = Arc::new(InMemorySessions::new());
+    /// let agent = Agent::builder(llm, sessions)
+    ///     .max_parallel_tool_calls(NonZeroUsize::new(4))
+    ///     .build();
+    /// ```
+    pub const fn max_parallel_tool_calls(mut self, limit: Option<NonZeroUsize>) -> Self {
+        self.limits.parallel = limit;
+        self
+    }
+
+    /// Caps how many tool calls of one model turn run at all. Calls past
+    /// the cap do not run; each is answered with an error result telling
+    /// the model to ask for fewer. Unlimited by default.
+    pub const fn max_tool_calls_per_turn(mut self, limit: NonZeroUsize) -> Self {
+        self.limits.per_turn = Some(limit);
+        self
+    }
+
+    /// Caps the tool calls of one run. The turn that reaches the cap still
+    /// runs all its calls; the run then ends with
+    /// [`AgentError::ToolCallsExhausted`] instead of asking the model
+    /// again. Unlimited by default.
+    pub const fn max_tool_calls_per_run(mut self, limit: NonZeroU32) -> Self {
+        self.limits.per_run = Some(limit);
+        self
+    }
+
+    /// Starts each tool call as soon as the model has finished streaming
+    /// its arguments, while the rest of the response is still arriving.
+    /// Only calls that could run without asking are started early: the
+    /// tool exists, needs no confirmation, and the call is within the
+    /// per-turn and parallel caps. A response that then fails cancels them.
+    /// Off by default.
+    pub const fn speculative_tools(mut self, enable: bool) -> Self {
+        self.limits.speculative = enable;
         self
     }
 
@@ -178,6 +258,7 @@ impl AgentBuilder {
                 sessions: self.sessions,
                 tools: self.tools,
                 max_iters: self.max_iters,
+                limits: self.limits,
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -190,6 +271,7 @@ impl fmt::Debug for AgentBuilder {
         f.debug_struct("AgentBuilder")
             .field("tools", &self.tools)
             .field("max_iters", &self.max_iters)
+            .field("limits", &self.limits)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

@@ -1,9 +1,16 @@
-//! Phase 4a gate: the agent loop streams the same events, sends the same
-//! requests and stores the same history as the Go reference's `AgentLoop`.
+//! Phase 4a/4b gate: the agent loop streams the same events, sends the
+//! same requests and stores the same history as the Go reference's
+//! `AgentLoop`, including concurrent tool waves, call caps and speculative
+//! tool execution.
 //!
-//! Each fixture case is data (script, tools, seed, inputs), so this test
-//! builds the Rust setup from it rather than restating it. Two documented
-//! departures are mapped before comparing:
+//! Each fixture case is data (script, tools, seed, inputs, knobs), so this
+//! test builds the Rust setup from it rather than restating it. It runs on
+//! a paused tokio clock: tools that wait for each other or sleep do so in
+//! virtual time, and a wait that would deadlock times out and fails the
+//! case. Correlation IDs are labelled after the call they answered
+//! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
+//! wave events is sorted, as the harness does. Two documented departures
+//! are mapped before comparing:
 //! - Go reports an unknown tool with a non-terminal `error` event; Rust
 //!   keeps `error` terminal and reports it as a `thought` with the same text.
 //! - Error messages carry the whole chain in both, but the provider and
@@ -11,16 +18,17 @@
 //!   Go's agent layer at the start and Go's root cause at the end.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
-#![expect(clippy::unwrap_used)]
+#![expect(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::HashMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use futures_executor::block_on;
-use futures_util::StreamExt as _;
+use futures_util::{StreamExt as _, stream};
 use serde::Deserialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
 use suada_agent::Agent;
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
@@ -29,10 +37,17 @@ use suada_core::{
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
-use suada_tools::fake::FakeTool;
-use suada_tools::{Registry, ToolError};
+use suada_tools::{Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema};
+use tokio::sync::watch;
 
 const SESSION: &str = "s-1";
+
+/// Bounds every wait a case sets up, like the harness's `syncTimeout`.
+const SYNC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The events a tool wave emits per call; runs of them are sorted in
+/// cases with concurrent waves.
+const WAVE_EVENTS: [&str; 4] = ["tool_call", "thought", "action_required", "tool_progress"];
 
 #[derive(Debug, Deserialize)]
 struct Case {
@@ -44,6 +59,15 @@ struct Case {
     save_error: Option<String>,
     inputs: Vec<String>,
     runs: Vec<Run>,
+    #[serde(default)]
+    max_tool_calls_per_turn: usize,
+    max_parallel_tool_calls: Option<usize>,
+    #[serde(default)]
+    max_tool_calls_per_session: u32,
+    #[serde(default)]
+    speculative_tools: bool,
+    #[serde(default)]
+    unordered_waves: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -53,6 +77,7 @@ struct TurnSpec {
     tool_calls: Vec<CallSpec>,
     usage: Option<TokenUsage>,
     error: String,
+    await_tool: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,7 +87,7 @@ struct CallSpec {
     args: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ToolSpec {
     name: String,
     #[serde(default)]
@@ -73,6 +98,12 @@ struct ToolSpec {
     inline: bool,
     #[serde(default)]
     requires_confirmation: bool,
+    #[serde(default)]
+    rendezvous: usize,
+    #[serde(default)]
+    delay_ms: u64,
+    #[serde(default)]
+    echo: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,43 +111,163 @@ struct Run {
     events: Vec<Value>,
     requests: Vec<Vec<Value>>,
     history: Vec<Value>,
+    #[serde(default)]
+    peak_in_flight: usize,
 }
 
 impl TurnSpec {
-    fn to_turn(&self) -> Turn {
+    /// Plays the turn as a streaming provider does: text, then each tool
+    /// call as it completes, then (once `await_tool` has started, if set)
+    /// the usage.
+    fn to_turn(&self, state: &Arc<CaseState>) -> Turn {
         if !self.error.is_empty() {
             let text = self.error.clone();
-            return Turn::fail(move || LlmError::Transport {
-                provider: "llmfake",
-                source: text.clone().into(),
-            });
+            return Turn::fail(move || transport(text.clone()));
         }
-        let mut deltas = Vec::new();
+        let mut head = Vec::new();
         if !self.content.is_empty() {
-            deltas.push(Delta::Text(self.content.clone()));
+            head.push(Delta::Text(self.content.clone()));
         }
-        deltas.extend(
+        head.extend(
             self.tool_calls
                 .iter()
                 .map(|c| Delta::ToolCall(ToolCall::new(&c.id, &c.name, &c.args))),
         );
-        deltas.extend(self.usage.map(Delta::Usage));
-        Turn::deltas(deltas)
+        let usage = self.usage;
+        if self.await_tool.is_empty() {
+            head.extend(usage.map(Delta::Usage));
+            return Turn::deltas(head);
+        }
+        let await_tool = self.await_tool.clone();
+        let state = Arc::clone(state);
+        Turn::func(move |_| {
+            let mut started = state.signal(&await_tool).subscribe();
+            let tool = await_tool.clone();
+            let wait = async move {
+                let waited = tokio::time::timeout(SYNC_TIMEOUT, started.wait_for(|s| *s)).await;
+                match waited {
+                    Ok(Ok(_)) => None,
+                    _ => Some(Err(transport(format!(
+                        "tool {tool} did not start while the response streamed"
+                    )))),
+                }
+            };
+            let head = stream::iter(head.clone().into_iter().map(Ok));
+            let wait = stream::once(wait).filter_map(std::future::ready);
+            let tail = stream::iter(usage.map(|u| Ok(Delta::Usage(u))));
+            Box::pin(head.chain(wait).chain(tail))
+        })
     }
 }
 
-impl ToolSpec {
-    fn to_tool(&self) -> FakeTool {
-        let tool = FakeTool::new(&self.name).with_descriptor(|d| {
-            d.with_inline(self.inline)
-                .with_confirmation(self.requires_confirmation)
-        });
-        if self.error.is_empty() {
-            tool.with_result(&self.result)
-        } else {
-            let text = self.error.clone();
-            tool.with_error(move || ToolError::other(text.clone()))
+fn transport(text: String) -> LlmError {
+    LlmError::Transport {
+        provider: "llmfake",
+        source: text.into(),
+    }
+}
+
+/// What a case's tools and turns share, like the harness's `caseState`.
+#[derive(Default)]
+struct CaseState {
+    signals: Mutex<HashMap<String, Arc<watch::Sender<bool>>>>,
+    meetings: Mutex<HashMap<String, Arc<watch::Sender<usize>>>>,
+    /// Calls in flight and the peak since the last take.
+    flight: Mutex<(usize, usize)>,
+}
+
+impl CaseState {
+    fn signal(&self, tool: &str) -> Arc<watch::Sender<bool>> {
+        let mut signals = self.signals.lock().unwrap();
+        let tx = signals
+            .entry(tool.to_owned())
+            .or_insert_with(|| Arc::new(watch::Sender::new(false)));
+        Arc::clone(tx)
+    }
+
+    async fn meet(&self, tool: &str, n: usize) -> Result<(), ToolError> {
+        let tx = {
+            let mut meetings = self.meetings.lock().unwrap();
+            let tx = meetings
+                .entry(tool.to_owned())
+                .or_insert_with(|| Arc::new(watch::Sender::new(0)));
+            Arc::clone(tx)
+        };
+        tx.send_modify(|arrived| *arrived += 1);
+        let mut rx = tx.subscribe();
+        match tokio::time::timeout(SYNC_TIMEOUT, rx.wait_for(|&a| a >= n)).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(ToolError::other(
+                "rendezvous timed out: the calls did not run concurrently",
+            )),
         }
+    }
+
+    async fn hold(&self, delay: Duration) {
+        {
+            let mut flight = self.flight.lock().unwrap();
+            flight.0 += 1;
+            flight.1 = flight.1.max(flight.0);
+        }
+        tokio::time::sleep(delay).await;
+        self.flight.lock().unwrap().0 -= 1;
+    }
+
+    fn take_peak(&self) -> usize {
+        std::mem::take(&mut self.flight.lock().unwrap().1)
+    }
+}
+
+/// The harness's stub tool: fixed result or error, optionally echoing its
+/// arguments, meeting its siblings or sleeping first.
+struct StubTool {
+    spec: ToolSpec,
+    descriptor: ToolDescriptor,
+    state: Arc<CaseState>,
+}
+
+impl StubTool {
+    fn new(spec: &ToolSpec, state: &Arc<CaseState>) -> Self {
+        let descriptor = ToolDescriptor::new(&spec.name, "stub tool", ToolSchema::object())
+            .with_inline(spec.inline)
+            .with_confirmation(spec.requires_confirmation);
+        Self {
+            spec: spec.clone(),
+            descriptor,
+            state: Arc::clone(state),
+        }
+    }
+
+    async fn execute(&self, args: &str) -> Result<ToolOutput, ToolError> {
+        let spec = &self.spec;
+        self.state.signal(&spec.name).send_replace(true);
+        if spec.rendezvous > 0 {
+            self.state.meet(&spec.name, spec.rendezvous).await?;
+        }
+        if spec.delay_ms > 0 {
+            self.state.hold(Duration::from_millis(spec.delay_ms)).await;
+        }
+        if !spec.error.is_empty() {
+            return Err(ToolError::other(spec.error.clone()));
+        }
+        if spec.echo {
+            return Ok(ToolOutput::text(format!("{}:{args}", spec.result)));
+        }
+        Ok(ToolOutput::text(spec.result.clone()))
+    }
+}
+
+impl Tool for StubTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    fn call<'a>(
+        &'a self,
+        args: &'a RawValue,
+        _: &'a ToolCx,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(self.execute(args.get()))
     }
 }
 
@@ -161,37 +312,60 @@ impl SessionManager for FailingSaves {
     }
 }
 
-/// Maps random correlation IDs to `corr-1`, `corr-2`, … by first
-/// appearance, as the harness does.
+/// Labels each correlation ID after the call it answered,
+/// `corr-<tool_call_id>`, as the harness does; an ID that never reached
+/// history becomes `corr-unrecorded`.
 #[derive(Default)]
 struct Correlation(HashMap<String, String>);
 
 impl Correlation {
-    fn stable(&mut self, id: &mut Value) {
-        let Some(raw) = id.as_str() else { return };
-        let next = self.0.len() + 1;
-        let stable = self
-            .0
-            .entry(raw.to_owned())
-            .or_insert_with(|| format!("corr-{next}"));
-        *id = Value::String(stable.clone());
+    fn learn(&mut self, history: &[Value]) {
+        for msg in history {
+            if let (Some(corr), Some(call)) =
+                (msg["correlation_id"].as_str(), msg["tool_call_id"].as_str())
+            {
+                self.0.insert(corr.to_owned(), format!("corr-{call}"));
+            }
+        }
     }
 
-    fn event(&mut self, ev: &mut Value) {
+    fn label(&self, id: &mut Value) {
+        let Some(raw) = id.as_str() else { return };
+        let label = self
+            .0
+            .get(raw)
+            .cloned()
+            .unwrap_or_else(|| "corr-unrecorded".to_owned());
+        *id = Value::String(label);
+    }
+
+    fn event(&self, ev: &mut Value) {
         let key = match ev["type"].as_str() {
             Some("tool_call") => "id",
             Some("tool_progress") => "tool_call_id",
             _ => return,
         };
-        self.stable(&mut ev["payload"][key]);
+        self.label(&mut ev["payload"][key]);
     }
 
-    fn history(&mut self, msgs: &mut [Value]) {
+    fn history(&self, msgs: &mut [Value]) {
         for msg in msgs {
             if let Some(id) = msg.get_mut("correlation_id") {
-                self.stable(id);
+                self.label(id);
             }
         }
+    }
+}
+
+/// Sorts each maximal run of wave events, so concurrent calls compare
+/// whatever order they announced and finished in.
+fn sort_wave_events(events: &mut [Value]) {
+    let is_wave = |e: &Value| e["type"].as_str().is_some_and(|t| WAVE_EVENTS.contains(&t));
+    let mut i = 0;
+    while i < events.len() {
+        let len = events[i..].iter().take_while(|e| is_wave(e)).count();
+        events[i..i + len].sort_by_cached_key(Value::to_string);
+        i += len.max(1);
     }
 }
 
@@ -254,14 +428,16 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
     }
 }
 
-fn replay(case: &Case) {
+async fn replay(case: &Case) {
+    let state = Arc::new(CaseState::default());
+    let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
     let llm = Arc::new(Recording {
-        inner: ScriptedProvider::new(case.script.iter().flatten().map(TurnSpec::to_turn)),
+        inner: ScriptedProvider::new(script),
         sent: Mutex::new(Vec::new()),
     });
     let store = InMemorySessions::new();
     if let Some(seed) = &case.seed {
-        block_on(store.save_history(SESSION, seed)).unwrap();
+        store.save_history(SESSION, seed).await.unwrap();
     }
     let sessions: Arc<dyn SessionManager> = match &case.save_error {
         Some(error) => Arc::new(FailingSaves {
@@ -270,20 +446,17 @@ fn replay(case: &Case) {
         }),
         None => Arc::new(store),
     };
-    let mut tools = Registry::builder();
-    for spec in case.tools.iter().flatten() {
-        tools.register(spec.to_tool()).unwrap();
-    }
-    let agent = Agent::builder(llm.clone(), Arc::clone(&sessions))
-        .tools(tools.build().unwrap())
-        .max_iters(NonZeroU32::new(case.max_iters).unwrap())
-        .build();
+    let agent = build_agent(case, &state, llm.clone(), Arc::clone(&sessions));
 
     assert_eq!(case.inputs.len(), case.runs.len(), "{}", case.name);
     let mut ids = Correlation::default();
     for (n, (input, want)) in case.inputs.iter().zip(&case.runs).enumerate() {
         let label = format!("{}[{n}]", case.name);
-        let events = block_on(agent.run(SESSION, Message::user(input)).collect::<Vec<_>>());
+        let events: Vec<_> = agent.run(SESSION, Message::user(input)).collect().await;
+        let mut history = values(&sessions.history(SESSION).await.unwrap());
+        ids.learn(&history);
+        ids.history(&mut history);
+
         let mut got_events: Vec<Value> = events
             .iter()
             .map(|e| serde_json::to_value(e).unwrap())
@@ -291,10 +464,17 @@ fn replay(case: &Case) {
         for ev in &mut got_events {
             ids.event(ev);
         }
-        assert_events(
-            &normalized(want.events.clone()),
-            &normalized(got_events),
-            &label,
+        let mut want_events = normalized(want.events.clone());
+        let mut got_events = normalized(got_events);
+        if case.unordered_waves {
+            sort_wave_events(&mut want_events);
+            sort_wave_events(&mut got_events);
+        }
+        assert_events(&want_events, &got_events, &label);
+        assert_eq!(
+            state.take_peak(),
+            want.peak_in_flight,
+            "{label}: peak in flight"
         );
 
         let sent = std::mem::take(&mut *llm.sent.lock().unwrap());
@@ -304,9 +484,6 @@ fn replay(case: &Case) {
             ids.history(&mut got);
             assert_eq!(got, normalized(want_req.clone()), "{label}: request {i}");
         }
-
-        let mut history = values(&block_on(sessions.history(SESSION)).unwrap());
-        ids.history(&mut history);
         assert_eq!(
             history,
             normalized(want.history.clone()),
@@ -315,16 +492,56 @@ fn replay(case: &Case) {
     }
 }
 
-#[test]
-fn agent_loop_matches_go() {
+fn build_agent(
+    case: &Case,
+    state: &Arc<CaseState>,
+    llm: Arc<Recording>,
+    sessions: Arc<dyn SessionManager>,
+) -> Agent {
+    let mut tools = Registry::builder();
+    for spec in case.tools.iter().flatten() {
+        tools.register(StubTool::new(spec, state)).unwrap();
+    }
+    let mut builder = Agent::builder(llm, sessions)
+        .tools(tools.build().unwrap())
+        .max_iters(NonZeroU32::new(case.max_iters).unwrap())
+        .speculative_tools(case.speculative_tools);
+    if let Some(parallel) = case.max_parallel_tool_calls {
+        // Go: 0 means unlimited.
+        builder = builder.max_parallel_tool_calls(NonZeroUsize::new(parallel));
+    }
+    if let Some(cap) = NonZeroUsize::new(case.max_tool_calls_per_turn) {
+        builder = builder.max_tool_calls_per_turn(cap);
+    }
+    if let Some(cap) = NonZeroU32::new(case.max_tool_calls_per_session) {
+        builder = builder.max_tool_calls_per_run(cap);
+    }
+    builder.build()
+}
+
+fn load_cases(kind: &str) -> Vec<Case> {
     let fixture = load_dir(&fixtures_root().join("agent"))
         .unwrap()
         .into_iter()
-        .find(|f| f.kind == "agent.loop")
-        .unwrap_or_else(|| panic!("no agent.loop fixture; run the Go harness"));
-    let cases: Vec<Case> = serde_json::from_value(fixture.payload).unwrap();
+        .find(|f| f.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind} fixture; run the Go harness"));
+    serde_json::from_value(fixture.payload).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_loop_matches_go() {
+    let cases = load_cases("agent.loop");
     assert!(cases.len() >= 13, "fixture lost cases");
     for case in &cases {
-        replay(case);
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_tool_execution_matches_go() {
+    let cases = load_cases("agent.tools");
+    assert!(cases.len() >= 7, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
     }
 }

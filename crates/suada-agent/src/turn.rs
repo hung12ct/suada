@@ -2,25 +2,28 @@
 //! final answer or the iteration cap, saving after every step.
 //!
 //! Each step is its own `async fn` on [`Turn`]; the loop in
-//! [`Turn::iterate`] sequences them. Cancellation is a drop: the history
-//! lives in the run's future and is saved whole after each step, so any
-//! await point leaves the stored session at the last completed step.
+//! [`Turn::iterate`] sequences them, and [`wave`] runs a turn's tool calls.
+//! Cancellation is a drop: the history lives in the run's future and is
+//! saved whole after each step, so any await point leaves the stored
+//! session at the last completed step.
 
-use futures_util::StreamExt as _;
-use serde_json::value::RawValue;
+mod wave;
+
+use std::num::NonZeroU32;
+
 use suada_core::event::{
     ActionRequiredEvent, ContentEvent, DoneEvent, LimitExhaustedEvent, LimitKind,
-    MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallEvent, UsageEvent,
+    MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent, UsageEvent,
 };
 use suada_core::{
     Delta, GenerateRequest, LlmResult, Message, Role, ToolCall, patch_dangling_tool_calls,
 };
-use suada_tools::{ToolCx, ToolError};
 
 use crate::agent::Inner;
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
+use wave::Dispatch;
 
 /// The state one run threads through its steps.
 pub(crate) struct Turn<'a, S> {
@@ -61,15 +64,19 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(history)
     }
 
-    /// Alternates model and tool calls until an answer or the cap.
+    /// Alternates model and tool calls until an answer or a cap.
     async fn iterate(&mut self, history: &mut Vec<Message>) -> Result<(), AgentError> {
         let limit = self.inner.max_iters.get();
+        let mut tool_calls: u32 = 0;
         for iteration in 0..limit {
-            let reply = self.call_model(history, iteration).await?;
+            let mut dispatch = Dispatch::default();
+            let reply = self.call_model(history, iteration, &mut dispatch).await?;
             if reply.tool_calls.is_empty() {
                 return self.finish(history, reply).await;
             }
-            self.run_tools(history, reply).await?;
+            let ran = self.run_tools(history, reply, &mut dispatch).await?;
+            tool_calls = tool_calls.saturating_add(u32::try_from(ran).unwrap_or(u32::MAX));
+            self.check_tool_call_cap(tool_calls).await?;
         }
         self.sink.emit(MaxItersReachedEvent { limit }.into()).await;
         let used = u64::from(limit);
@@ -78,12 +85,31 @@ impl<'a, S: Sink> Turn<'a, S> {
         Err(AgentError::MaxIterations { limit })
     }
 
+    /// Ends the run once its tool calls reach the per-run cap. Checked
+    /// after a turn's wave, so the turn that crosses the cap runs whole.
+    async fn check_tool_call_cap(&mut self, used: u32) -> Result<(), AgentError> {
+        let Some(limit) = self.inner.limits.per_run.map(NonZeroU32::get) else {
+            return Ok(());
+        };
+        if used < limit {
+            return Ok(());
+        }
+        let cap = LimitExhaustedEvent::new(
+            LimitKind::MaxToolCallsPerSession,
+            u64::from(limit),
+            u64::from(used),
+        );
+        self.sink.emit(cap.into()).await;
+        Err(AgentError::ToolCallsExhausted { used, limit })
+    }
+
     /// One model call. Near the cap, the request carries the soft-landing
     /// hint; it rides on `history` only for the call and is never saved.
     async fn call_model(
         &mut self,
         history: &mut Vec<Message>,
         iteration: u32,
+        dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
         let landing_from = self
             .inner
@@ -103,22 +129,28 @@ impl<'a, S: Sink> Turn<'a, S> {
         if landing {
             history.push(Message::system(text::SOFT_LANDING_HINT));
         }
-        let reply = self.stream_reply(history).await;
+        let reply = self.stream_reply(history, dispatch).await;
         if landing {
             history.pop();
         }
         reply
     }
 
-    /// Streams one response, forwarding text and thoughts as they arrive.
-    /// Usage is reported even when the call fails: those tokens were billed.
-    async fn stream_reply(&mut self, messages: &[Message]) -> Result<LlmResult, AgentError> {
+    /// Streams one response, forwarding text and thoughts as they arrive
+    /// and announcing each tool call as it completes (starting it early
+    /// when speculation is on). Usage is reported even when the call fails:
+    /// those tokens were billed.
+    async fn stream_reply(
+        &mut self,
+        messages: &[Message],
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<LlmResult, AgentError> {
         let inner = self.inner;
         let req = GenerateRequest::new(messages).with_tools(inner.tools.specs());
         let mut stream = inner.llm.stream(&req);
         let mut reply = LlmResult::default();
         let mut failure = None;
-        while let Some(item) = stream.next().await {
+        while let Some(item) = dispatch.next_delta(&mut stream).await {
             match item {
                 Ok(Delta::Text(text)) => {
                     reply.content.push_str(&text);
@@ -126,6 +158,16 @@ impl<'a, S: Sink> Turn<'a, S> {
                 }
                 Ok(Delta::Thought(message)) => {
                     self.sink.emit(ThoughtEvent { message }.into()).await;
+                }
+                Ok(Delta::ToolCall(call)) => {
+                    let ready = ToolCallReadyEvent {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        args: call.arguments.clone(),
+                    };
+                    self.sink.emit(ready.into()).await;
+                    self.speculate(dispatch, reply.tool_calls.len(), &call);
+                    reply.tool_calls.push(call);
                 }
                 Ok(delta) => reply.extend([delta]),
                 Err(err) => {
@@ -155,83 +197,6 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.save(history).await?;
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
-    }
-
-    /// Records the model's tool request, saves it, then runs each call in
-    /// order and saves after each result. Saving per call means a run cut
-    /// off mid-turn keeps the results of the calls that did run: only the
-    /// unfinished ones are later answered as interrupted, so the model is
-    /// not invited to repeat side effects that already happened.
-    async fn run_tools(
-        &mut self,
-        history: &mut Vec<Message>,
-        reply: LlmResult,
-    ) -> Result<(), AgentError> {
-        let request = history.len();
-        history.push(reply.into_message());
-        self.save(history).await?;
-        let mut next = 0;
-        while let Some(call) = history.get(request).and_then(|m| m.tool_calls.get(next)) {
-            let result = self.run_tool(call).await;
-            history.push(result);
-            self.save(history).await?;
-            next += 1;
-        }
-        Ok(())
-    }
-
-    /// Runs one call and returns its result message. Every failure becomes
-    /// an error result the model reads; none ends the run.
-    async fn run_tool(&mut self, call: &ToolCall) -> Message {
-        let Some(tool) = self.inner.tools.get(&call.name) else {
-            let message = text::tool_not_found(&call.name);
-            self.sink
-                .emit(
-                    ThoughtEvent {
-                        message: message.clone(),
-                    }
-                    .into(),
-                )
-                .await;
-            return Message::tool_error(call.id.clone(), message);
-        };
-        let descriptor = tool.descriptor();
-        if descriptor.requires_confirmation {
-            return self.refuse_unconfirmed(call).await;
-        }
-
-        let correlation_id = new_correlation_id();
-        let announce = ToolCallEvent {
-            id: correlation_id.clone(),
-            name: call.name.clone(),
-            args: call.arguments.clone(),
-            reused: false,
-        };
-        self.sink.emit(announce.into()).await;
-
-        let mut cx = ToolCx::new(correlation_id.as_str());
-        if let Some(progress) = self.sink.progress(&call.name) {
-            cx = cx.with_progress(progress);
-        }
-        let outcome = match parse_arguments(&call.arguments) {
-            Ok(args) => tool.call(args, &cx).await,
-            Err(err) => Err(err),
-        };
-        let mut result = match outcome {
-            Ok(output) if descriptor.inline => {
-                let text = format!("\n\n{}\n\n", output.text);
-                self.sink.emit(ContentEvent { text }.into()).await;
-                let mut msg = Message::tool_result(call.id.clone(), output.text);
-                msg.is_inline_result = true;
-                msg
-            }
-            Ok(output) => Message::tool_result(call.id.clone(), output.text),
-            Err(err) => {
-                Message::tool_error(call.id.clone(), text::tool_error_hint(&call.name, &err))
-            }
-        };
-        result.correlation_id = Some(correlation_id);
-        result
     }
 
     /// The approval gate with nothing to approve: fail closed and tell the
@@ -277,25 +242,6 @@ fn is_fresh(history: &[Message]) -> bool {
     }
 }
 
-/// The arguments as a JSON value. Empty text means no arguments: some
-/// providers stream `""` for a parameterless call. A parse error is shown
-/// to the model in full, since it is the model's to fix.
-fn parse_arguments(arguments: &str) -> Result<&RawValue, ToolError> {
-    let text = if arguments.trim().is_empty() {
-        "{}"
-    } else {
-        arguments
-    };
-    serde_json::from_str(text)
-        .map_err(|err| ToolError::user(format!("arguments are not valid JSON: {err}")))
-}
-
-/// A per-dispatch correlation ID: 16 hex digits, unique even when a
-/// provider reuses call IDs.
-fn new_correlation_id() -> String {
-    format!("{:016x}", fastrand::u64(..))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,23 +252,5 @@ mod tests {
         assert!(is_fresh(&[Message::system("s")]));
         assert!(!is_fresh(&[Message::user("u")]));
         assert!(!is_fresh(&[Message::system("s"), Message::user("u")]));
-    }
-
-    #[test]
-    fn empty_arguments_read_as_an_empty_object() {
-        assert_eq!(parse_arguments(" ").unwrap().get(), "{}");
-        assert_eq!(parse_arguments(r#"{"a":1}"#).unwrap().get(), r#"{"a":1}"#);
-        let err = parse_arguments("{oops").unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "arguments are not valid JSON: key must be a string at line 1 column 2"
-        );
-    }
-
-    #[test]
-    fn correlation_ids_are_sixteen_hex_digits() {
-        let id = new_correlation_id();
-        assert_eq!(id.len(), 16);
-        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 }
