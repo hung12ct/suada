@@ -50,7 +50,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_agent::{
-    Agent, Candidate, Compactor, Reflection, RetryPolicy, ScoreError, ToolErrorContext,
+    Agent, Candidate, Compactor, PromptCache, Reflection, RetryPolicy, ScoreError, ToolErrorContext,
 };
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
@@ -808,7 +808,12 @@ fn build_agent(
         .max_iters(NonZeroU32::new(case.max_iters).unwrap())
         .speculative_tools(case.speculative_tools)
         .tool_chaining_hint(case.resilience.chaining_hint)
-        .auto_cache_system(case.context.auto_cache_system);
+        // Go marks the system prompt only, and only when asked.
+        .prompt_cache(if case.context.auto_cache_system {
+            PromptCache::SystemPrompt
+        } else {
+            PromptCache::Off
+        });
     builder = context_knobs(builder, &case.context, summarizer);
     if let Some(retry) = &case.resilience.retry {
         let policy = RetryPolicy::new(retry.max_retries)

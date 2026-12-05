@@ -33,8 +33,9 @@ pub(crate) struct Request<'h> {
     prepended: bool,
     /// A hint was merged into this message, whose text had this length.
     merged: Option<(usize, usize)>,
-    /// The cache breakpoint was set on this message.
+    /// The cache breakpoints were set on these messages.
     stamped: Option<usize>,
+    stamped_tail: Option<usize>,
 }
 
 /// What deriving a request reported: budget notices, and the trace when
@@ -148,6 +149,7 @@ impl<'h> Request<'h> {
             prepended: false,
             merged: None,
             stamped: None,
+            stamped_tail: None,
         }
     }
 
@@ -211,6 +213,24 @@ impl<'h> Request<'h> {
             self.stamped = Some(at);
         }
     }
+
+    /// Asks for a prompt-cache breakpoint on the request's last stored
+    /// message, before anything [`append`](Self::append)ed: the next call
+    /// reads everything up to here from the cache.
+    pub(crate) fn stamp_tail(&mut self) {
+        let Some(at) = (self.len + usize::from(self.prepended)).checked_sub(1) else {
+            return;
+        };
+        if at < self.offset {
+            return;
+        }
+        if let Some(last) = self.history.get_mut(at)
+            && !last.cache_hint
+        {
+            last.cache_hint = true;
+            self.stamped_tail = Some(at);
+        }
+    }
 }
 
 /// Puts the compaction summary of `layout` into the request's first
@@ -255,8 +275,10 @@ impl Deref for Request<'_> {
 impl Drop for Request<'_> {
     fn drop(&mut self) {
         let history = &mut *self.history;
-        if let Some(message) = self.stamped.and_then(|at| history.get_mut(at)) {
-            message.cache_hint = false;
+        for at in [self.stamped, self.stamped_tail].into_iter().flatten() {
+            if let Some(message) = history.get_mut(at) {
+                message.cache_hint = false;
+            }
         }
         history.truncate(self.len + usize::from(self.prepended));
         if self.prepended && self.offset < history.len() {

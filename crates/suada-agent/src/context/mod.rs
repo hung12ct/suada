@@ -24,6 +24,29 @@ pub(crate) use layout::Layout;
 pub(crate) use layout::snap_to_user;
 pub(crate) use request::{Report, Request};
 
+/// Where each request asks the provider for prompt-cache breakpoints
+/// ([`Message::cache_hint`]), set with
+/// [`AgentBuilder::prompt_cache`](crate::AgentBuilder::prompt_cache).
+/// Breakpoints go on the request only; the stored history is not marked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PromptCache {
+    /// No breakpoints from the agent; those the stored messages carry
+    /// still go out.
+    Off,
+    /// After the system prompt: repeat requests read the prompt (and, on
+    /// Anthropic, the tools ahead of it) from the cache.
+    SystemPrompt,
+    /// After the system prompt and after the last stored message of each
+    /// request: every model call of a tool loop, and every turn, reads
+    /// the conversation so far from the cache and writes only what is new.
+    /// The dynamic context and hints come after the breakpoint, so they
+    /// never break the cached prefix. The Go reference marks the system
+    /// prompt only.
+    #[default]
+    Conversation,
+}
+
 /// The window a compactor applies when none is configured, so configuring
 /// a compactor alone is never a silent no-op.
 pub(crate) const DEFAULT_COMPACTION_WINDOW: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99);

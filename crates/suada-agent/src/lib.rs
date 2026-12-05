@@ -52,6 +52,7 @@ mod turn;
 pub use agent::{Agent, AgentBuilder};
 pub use anti_loop::LoopPolicy;
 pub use compaction::Compactor;
+pub use context::PromptCache;
 pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};

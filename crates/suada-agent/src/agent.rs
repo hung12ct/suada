@@ -11,7 +11,7 @@ use suada_tools::Registry;
 
 use crate::anti_loop::LoopPolicy;
 use crate::compaction::Compactor;
-use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy};
+use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache};
 use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
@@ -98,7 +98,7 @@ impl Agent {
             loop_policy: LoopPolicy::new(),
             history_window: None,
             token_budget: None,
-            auto_cache_system: true,
+            prompt_cache: PromptCache::Conversation,
             dynamic: None,
             compactor: None,
             emit_thoughts: true,
@@ -204,7 +204,7 @@ pub struct AgentBuilder {
     loop_policy: LoopPolicy,
     history_window: Option<NonZeroUsize>,
     token_budget: Option<NonZeroU64>,
-    auto_cache_system: bool,
+    prompt_cache: PromptCache,
     dynamic: Option<Box<dyn DynamicContext>>,
     compactor: Option<Compactor>,
     emit_thoughts: bool,
@@ -215,7 +215,7 @@ pub(crate) struct ContextConfig {
     pub(crate) policy: Policy,
     /// Requests ask for a prompt-cache breakpoint after their system
     /// prompt.
-    pub(crate) auto_cache_system: bool,
+    pub(crate) prompt_cache: PromptCache,
     pub(crate) dynamic: Option<Box<dyn DynamicContext>>,
     pub(crate) compactor: Option<Compactor>,
 }
@@ -225,7 +225,7 @@ impl fmt::Debug for ContextConfig {
         // Hand-written: the dynamic context is a trait object.
         f.debug_struct("ContextConfig")
             .field("policy", &self.policy)
-            .field("auto_cache_system", &self.auto_cache_system)
+            .field("prompt_cache", &self.prompt_cache)
             .field("dynamic_context", &self.dynamic.is_some())
             .field("compactor", &self.compactor)
             .finish()
@@ -420,14 +420,11 @@ impl AgentBuilder {
         self
     }
 
-    /// Whether each request asks for a prompt-cache breakpoint after its
-    /// system prompt ([`Message::cache_hint`] on its first message, when
-    /// that is a system message). Default on: on providers with a prompt
-    /// cache, repeat turns then pay a fraction of the input price for the
-    /// system prompt. Providers without one ignore it. The stored history
-    /// is not marked.
-    pub const fn auto_cache_system(mut self, enable: bool) -> Self {
-        self.auto_cache_system = enable;
+    /// Where each request asks for prompt-cache breakpoints; see
+    /// [`PromptCache`]. Default [`PromptCache::Conversation`]. Providers
+    /// without a prompt cache ignore it; the stored history is not marked.
+    pub const fn prompt_cache(mut self, cache: PromptCache) -> Self {
+        self.prompt_cache = cache;
         self
     }
 
@@ -462,7 +459,7 @@ impl AgentBuilder {
                             .or_else(|| self.compactor.as_ref().map(|_| DEFAULT_COMPACTION_WINDOW)),
                         token_budget: self.token_budget,
                     },
-                    auto_cache_system: self.auto_cache_system,
+                    prompt_cache: self.prompt_cache,
                     dynamic: self.dynamic,
                     compactor: self.compactor,
                 },
@@ -486,7 +483,7 @@ impl fmt::Debug for AgentBuilder {
             .field("loop_policy", &self.loop_policy)
             .field("history_window", &self.history_window)
             .field("token_budget", &self.token_budget)
-            .field("auto_cache_system", &self.auto_cache_system)
+            .field("prompt_cache", &self.prompt_cache)
             .field("dynamic_context", &self.dynamic.is_some())
             .field("compactor", &self.compactor)
             .field("emit_thoughts", &self.emit_thoughts)

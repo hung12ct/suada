@@ -81,6 +81,37 @@ fn hints_are_undone_whichever_way_they_went_in() {
 }
 
 #[test]
+fn the_tail_breakpoint_marks_the_last_stored_message_and_is_undone() {
+    let original = vec![
+        Message::user("u"),
+        Message::assistant_tool_calls("", vec![ToolCall::new("c", "t", "{}")]),
+        Message::tool_result("c", "r"),
+    ];
+    let mut history = original.clone();
+    {
+        let (mut req, _) = Request::derive(&mut history, Policy::default(), 0);
+        req.merge_system("hint", "<marker>");
+        req.append(Message::user("dynamic"));
+        req.stamp_cache();
+        req.stamp_tail();
+        let marked: Vec<bool> = req.iter().map(|m| m.cache_hint).collect();
+        // hint (opens the request), u, call, result, dynamic.
+        assert_eq!(marked, [true, false, false, true, false]);
+    }
+    assert_eq!(history, original);
+
+    // A stored breakpoint stays, and is not undone either.
+    let mut marked = original.clone();
+    marked[2].cache_hint = true;
+    let before = marked.clone();
+    {
+        let (mut req, _) = Request::derive(&mut marked, Policy::default(), 0);
+        req.stamp_tail();
+    }
+    assert_eq!(marked, before);
+}
+
+#[test]
 fn a_system_prompt_that_explains_chaining_gets_no_hint() {
     let mut history = vec![Message::system("use <marker> refs"), Message::user("u")];
     let original = history.clone();
@@ -755,7 +786,15 @@ async fn every_request_is_the_derivation_of_the_history_it_was_built_from() {
             Step::Saved(history) => saved = Some(history.clone()),
             Step::Sent(request) => {
                 let mut history = saved.clone().expect("a save precedes every request");
-                let derived = sent(&mut history, policy);
+                // Derived, then closed as every request is: the default
+                // prompt cache marks the system prompt and the last stored
+                // message.
+                let derived = {
+                    let (mut request, _) = Request::derive(&mut history, policy, 0);
+                    request.stamp_cache();
+                    request.stamp_tail();
+                    request.to_vec()
+                };
                 assert_eq!(
                     conversation(request),
                     conversation(&derived),

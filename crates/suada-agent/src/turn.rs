@@ -32,7 +32,7 @@ use suada_core::{
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::compaction;
-use crate::context::{Report, Request};
+use crate::context::{PromptCache, Report, Request};
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
@@ -314,8 +314,8 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 
     /// Appends the dynamic context, after the stored turns so the cached
-    /// prefix holds, and sets the system prompt's cache breakpoint: the last
-    /// steps of every request.
+    /// prefix holds, and sets the cache breakpoints the [`PromptCache`]
+    /// policy asks for: the last steps of every request.
     fn close_request(&self, request: &mut Request<'_>) {
         let config = &self.inner.context;
         if let Some(text) = config.dynamic.as_ref().and_then(|d| d.render(self.key))
@@ -323,8 +323,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         {
             request.append(Message::user(text::dynamic_context(text)));
         }
-        if config.auto_cache_system {
-            request.stamp_cache();
+        match config.prompt_cache {
+            PromptCache::Off => {}
+            PromptCache::SystemPrompt => request.stamp_cache(),
+            PromptCache::Conversation => {
+                request.stamp_cache();
+                request.stamp_tail();
+            }
         }
     }
 
