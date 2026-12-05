@@ -66,11 +66,19 @@ fn unanswered_calls(history: &[Message]) -> Vec<(usize, String)> {
             .position(|m| matches!(m.role, Role::User | Role::Assistant))
             .map_or(history.len(), |p| i + p);
         let results = history.get(i..end).unwrap_or_default();
-        for call in &msg.tool_calls {
-            let answered = results.iter().any(|m| {
-                m.role == Role::Tool && m.tool_call_id.as_deref() == Some(call.id.as_str())
+        for (k, call) in msg.tool_calls.iter().enumerate() {
+            // A provider may reuse an ID within a turn: the n-th call with
+            // it is answered by the n-th result for it.
+            let nth = msg.tool_calls.get(..k).map_or(0, |before| {
+                before.iter().filter(|c| c.id == call.id).count()
             });
-            if !answered {
+            let results_for = results
+                .iter()
+                .filter(|m| {
+                    m.role == Role::Tool && m.tool_call_id.as_deref() == Some(call.id.as_str())
+                })
+                .count();
+            if results_for <= nth {
                 missing.push((end, call.id.clone()));
             }
         }
@@ -102,6 +110,21 @@ mod tests {
                 (role, _) => role.to_string(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_reused_id_needs_a_result_per_call() {
+        let mut history = vec![
+            Message::user("u"),
+            calls(&["x", "x", "y"]),
+            Message::tool_result("x", "r"),
+            Message::tool_result("y", "r"),
+        ];
+        assert_eq!(patch_dangling_tool_calls(&mut history), 1);
+        assert_eq!(
+            shape(&history),
+            ["user", "assistant", "tool:x", "tool:y", "patched:x"]
+        );
     }
 
     #[test]
