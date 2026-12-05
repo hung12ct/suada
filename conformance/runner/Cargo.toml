@@ -15,8 +15,12 @@ thiserror.workspace = true
 [dev-dependencies]
 suada-core.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
+suada-llm = { workspace = true, features = ["fake"] }
+suada-anthropic.workspace = true
+futures-executor.workspace = true
+futures-util.workspace = true
 schemars.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }
 
 [lints]
 workspace = true

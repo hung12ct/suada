@@ -3,8 +3,13 @@
 //! approvals, and token-budget-aware context management.
 //!
 //! This facade crate re-exports the workspace crates: the core types at the
-//! root and the tool layer as [`tools`]. See `PLAN.md` in the repository
-//! for the roadmap.
+//! root, the tool layer as [`tools`], provider-neutral LLM plumbing (router,
+//! SSE) as [`llm`], and each provider behind its cargo feature
+//! (`anthropic`). See `PLAN.md` in the repository for the roadmap.
 
 pub use suada_core::*;
+pub use suada_llm as llm;
 pub use suada_tools as tools;
+
+#[cfg(feature = "anthropic")]
+pub use suada_anthropic as anthropic;

@@ -1,0 +1,198 @@
+{
+  "name": "router",
+  "kind": "llm.router",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "capabilities": [
+      {
+        "members": [
+          "full"
+        ],
+        "want": {
+          "image_input": true,
+          "structured_output": true
+        }
+      },
+      {
+        "members": [
+          "full",
+          "full"
+        ],
+        "want": {
+          "image_input": true,
+          "structured_output": true
+        }
+      },
+      {
+        "members": [
+          "full",
+          "image_only"
+        ],
+        "want": {
+          "image_input": true,
+          "structured_output": false
+        }
+      },
+      {
+        "members": [
+          "image_only",
+          "schema"
+        ],
+        "want": {
+          "image_input": false,
+          "structured_output": false
+        }
+      },
+      {
+        "members": [
+          "full",
+          "silent"
+        ],
+        "want": {
+          "image_input": false,
+          "structured_output": false
+        }
+      },
+      {
+        "members": [
+          "silent"
+        ],
+        "want": {
+          "image_input": false,
+          "structured_output": false
+        }
+      },
+      {
+        "members": [
+          "full",
+          "scripted"
+        ],
+        "want": {
+          "image_input": false,
+          "structured_output": false
+        }
+      }
+    ],
+    "routes": [
+      {
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a SUMMARIZER."
+          },
+          {
+            "role": "user",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "summarizer"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "tl;dr"
+          },
+          {
+            "role": "assistant",
+            "content": "x"
+          },
+          {
+            "role": "user",
+            "content": "Give me the tldr of please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "fast"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Shorten this: please write a detailed essay about the history of coffee in Vietnam"
+          },
+          {
+            "role": "assistant",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "fast"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "tldr please write a detailed essay about the history of coffee in Vietnam"
+          },
+          {
+            "role": "assistant",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          },
+          {
+            "role": "user",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "fallback"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "single"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi there"
+          },
+          {
+            "role": "assistant",
+            "content": "hello"
+          }
+        ],
+        "want": "tiny"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "abc"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "1",
+                "name": "t",
+                "arguments": "{\"query\":\"a long argument string here\"}"
+              }
+            ]
+          }
+        ],
+        "want": "fallback"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          },
+          {
+            "role": "assistant",
+            "content": "please write a detailed essay about the history of coffee in Vietnam"
+          }
+        ],
+        "want": "fallback"
+      },
+      {
+        "messages": [],
+        "want": "single"
+      }
+    ]
+  }
+}

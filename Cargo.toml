@@ -14,8 +14,12 @@ authors = ["Hung Nguyen"]
 base64 = "0.23"
 bytes = { version = "1.10", features = ["serde"] }
 divan = "0.1.21"
+fastrand = "2.3"
 futures-core = "0.3"
 futures-executor = "0.3"
+futures-util = { version = "0.3.31", default-features = false }
+httpdate = "1.0.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["http2"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -25,6 +29,8 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 suada-core = { path = "crates/suada-core", version = "0.0.0" }
 suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
+suada-llm = { path = "crates/suada-llm", version = "0.0.0" }
+suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

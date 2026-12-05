@@ -8,9 +8,17 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# Anthropic Claude provider, as `suada::anthropic`.
+anthropic = ["dep:suada-anthropic"]
+# Scripted fakes for tests: `suada::llm::fake`, `suada::tools::fake`.
+fake = ["suada-llm/fake", "suada-tools/fake"]
+
 [dependencies]
 suada-core.workspace = true
+suada-llm.workspace = true
 suada-tools.workspace = true
+suada-anthropic = { workspace = true, optional = true }
 
 [lints]
 workspace = true

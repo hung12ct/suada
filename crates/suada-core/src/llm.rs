@@ -386,6 +386,13 @@ pub enum LlmError {
         reason: String,
         /// Provider-neutral classification to route on.
         kind: IncompleteKind,
+        /// For [`IncompleteKind::Truncated`]: the output-token cap the
+        /// adapter sent, when it sent one. Raise it to get a full answer.
+        max_tokens: Option<u32>,
+        /// The cut landed inside a tool call. The partial call was dropped,
+        /// not yielded: the model wanted a tool it never finished naming
+        /// the arguments for, so retry with a larger cap.
+        partial_tool_call: bool,
     },
     /// A message part this provider cannot render. Failing beats silently
     /// dropping it: a model that never saw the image still answers.
@@ -394,6 +401,16 @@ pub enum LlmError {
         /// Adapter name.
         provider: &'static str,
         /// Which part and why.
+        detail: String,
+    },
+    /// The conversation cannot be put on this provider's wire as given,
+    /// such as stored tool-call arguments that are not a JSON object. The
+    /// same input fails the same way every time.
+    #[error("{provider}: request cannot be built: {detail}")]
+    InvalidRequest {
+        /// Adapter name.
+        provider: &'static str,
+        /// What is wrong and where.
         detail: String,
     },
     /// The provider answered with an HTTP error status.
@@ -416,6 +433,53 @@ pub enum LlmError {
         /// Underlying error.
         source: Box<dyn StdError + Send + Sync>,
     },
+}
+
+impl LlmError {
+    /// Whether sending the same request again may succeed: a transport
+    /// failure, or an HTTP status that signals a passing condition (408,
+    /// 409, 429, and 5xx, which includes Anthropic's 529 "overloaded").
+    ///
+    /// Everything else fails the same way on every attempt: credentials, a
+    /// malformed request, an unrenderable part, a content-policy stop. A
+    /// truncation is not transient either; the same cap cuts the same
+    /// answer, so the fix is a larger cap, not a retry.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => is_transient_status(*status),
+            Self::Transport { .. } => true,
+            Self::Auth { .. }
+            | Self::Incomplete { .. }
+            | Self::UnrenderablePart { .. }
+            | Self::InvalidRequest { .. } => false,
+        }
+    }
+
+    /// How long the server asked the caller to wait before retrying.
+    pub const fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Status { retry_after, .. } => *retry_after,
+            _ => None,
+        }
+    }
+
+    /// The adapter that failed.
+    pub const fn provider(&self) -> &'static str {
+        match self {
+            Self::Auth { provider, .. }
+            | Self::Incomplete { provider, .. }
+            | Self::UnrenderablePart { provider, .. }
+            | Self::InvalidRequest { provider, .. }
+            | Self::Status { provider, .. }
+            | Self::Transport { provider, .. } => provider,
+        }
+    }
+}
+
+/// HTTP statuses worth retrying unchanged: 408 Request Timeout, 409
+/// Conflict, 429 Too Many Requests, and every 5xx.
+pub const fn is_transient_status(status: u16) -> bool {
+    matches!(status, 408 | 409 | 429) || status >= 500
 }
 
 #[cfg(test)]
@@ -479,6 +543,8 @@ mod tests {
                 provider: "fake",
                 reason: "max_tokens".into(),
                 kind: IncompleteKind::Truncated,
+                max_tokens: Some(1024),
+                partial_tool_call: false,
             }),
         ]);
         let msgs = [Message::user("hi")];
@@ -504,6 +570,30 @@ mod tests {
             StdError::source(&err).map(ToString::to_string).as_deref(),
             Some("connection reset")
         );
+    }
+
+    #[test]
+    fn transient_errors_are_status_and_transport_only() {
+        let status = |status| LlmError::Status {
+            provider: "fake",
+            status,
+            message: String::new(),
+            retry_after: Some(Duration::from_secs(2)),
+        };
+        for code in [408, 409, 429, 500, 503, 529] {
+            assert!(status(code).is_transient(), "{code}");
+        }
+        for code in [400, 401, 404, 413, 422] {
+            assert!(!status(code).is_transient(), "{code}");
+        }
+        assert_eq!(status(429).retry_after(), Some(Duration::from_secs(2)));
+        let auth = LlmError::Auth {
+            provider: "fake",
+            message: String::new(),
+        };
+        assert!(!auth.is_transient());
+        assert_eq!(auth.retry_after(), None);
+        assert_eq!(auth.provider(), "fake");
     }
 
     #[test]

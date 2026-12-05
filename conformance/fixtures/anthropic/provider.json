@@ -1,0 +1,2419 @@
+{
+  "name": "provider",
+  "kind": "anthropic.provider",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "cases": [
+      {
+        "name": "text_end_turn",
+        "model": "claude-opus-5-5",
+        "max_tokens": 2048,
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are terse.",
+            "cache_hint": true
+          },
+          {
+            "role": "system",
+            "content": "Answer in English."
+          },
+          {
+            "role": "user",
+            "content": "Say hello",
+            "cache_hint": true
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":8}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 2048,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "Say hello",
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "system": [
+                {
+                  "text": "You are terse.",
+                  "cache_control": {
+                    "type": "ephemeral"
+                  },
+                  "type": "text"
+                },
+                {
+                  "text": "Answer in English.",
+                  "type": "text"
+                }
+              ],
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": " world"
+              }
+            }
+          ],
+          "result": {
+            "content": "Hello world",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 8,
+              "total_tokens": 18
+            }
+          }
+        }
+      },
+      {
+        "name": "tool_round_trip",
+        "model": "claude-opus-5-5",
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          },
+          {
+            "name": "clock",
+            "description": "Current time",
+            "schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use tools."
+          },
+          {
+            "role": "user",
+            "content": "What is in this picture?",
+            "parts": [
+              {
+                "type": "text"
+              },
+              {
+                "type": "image",
+                "mime": "image/jpeg",
+                "data": "/9j/"
+              },
+              {
+                "type": "image",
+                "data": "iVBORw=="
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/cat.png"
+              },
+              {
+                "type": "text",
+                "text": "Be brief."
+              }
+            ],
+            "cache_hint": true
+          },
+          {
+            "role": "assistant",
+            "content": "Looking.",
+            "tool_calls": [
+              {
+                "id": "t1",
+                "name": "search",
+                "arguments": "{\"q\": \"cat\", \"n\": 2}"
+              },
+              {
+                "id": "t2",
+                "name": "clock",
+                "arguments": "{}"
+              },
+              {
+                "id": "t3",
+                "name": "search",
+                "arguments": "{\"q\":\"dog\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "a cat",
+            "tool_call_id": "t1"
+          },
+          {
+            "role": "tool",
+            "content": "timeout",
+            "tool_call_id": "t2",
+            "is_error": true,
+            "cache_hint": true
+          },
+          {
+            "role": "user",
+            "content": "And now?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "t4",
+                "name": "clock",
+                "arguments": "{}"
+              }
+            ],
+            "cache_hint": true
+          },
+          {
+            "role": "tool",
+            "content": "12:00",
+            "tool_call_id": "t4"
+          },
+          {
+            "role": "assistant",
+            "content": "It is noon."
+          },
+          {
+            "role": "user",
+            "content": "Search both."
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Searching.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"search\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\": \\\"ca\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"t\\\", \\\"n\\\": 3}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_b\",\"name\":\"clock\",\"input\":{}}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":40}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 4096,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "What is in this picture?",
+                      "type": "text"
+                    },
+                    {
+                      "source": {
+                        "data": "/9j/",
+                        "media_type": "image/jpeg",
+                        "type": "base64"
+                      },
+                      "type": "image"
+                    },
+                    {
+                      "source": {
+                        "data": "iVBORw==",
+                        "media_type": "image/png",
+                        "type": "base64"
+                      },
+                      "type": "image"
+                    },
+                    {
+                      "source": {
+                        "url": "https://example.com/cat.png",
+                        "type": "url"
+                      },
+                      "type": "image"
+                    },
+                    {
+                      "text": "Be brief.",
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "text": "Looking.",
+                      "type": "text"
+                    },
+                    {
+                      "id": "t1",
+                      "input": {
+                        "n": 2,
+                        "q": "cat"
+                      },
+                      "name": "search",
+                      "type": "tool_use"
+                    },
+                    {
+                      "id": "t2",
+                      "input": {},
+                      "name": "clock",
+                      "type": "tool_use"
+                    },
+                    {
+                      "id": "t3",
+                      "input": {
+                        "q": "dog"
+                      },
+                      "name": "search",
+                      "type": "tool_use"
+                    }
+                  ],
+                  "role": "assistant"
+                },
+                {
+                  "content": [
+                    {
+                      "tool_use_id": "t1",
+                      "is_error": false,
+                      "content": [
+                        {
+                          "text": "a cat",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "tool_result"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "tool_use_id": "t2",
+                      "is_error": true,
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "content": [
+                        {
+                          "text": "timeout",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "tool_result"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "tool_use_id": "t3",
+                      "is_error": true,
+                      "content": [
+                        {
+                          "text": "[System] Tool call cancelled due to system interruption.",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "tool_result"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "text": "And now?",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "id": "t4",
+                      "input": {},
+                      "name": "clock",
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "type": "tool_use"
+                    }
+                  ],
+                  "role": "assistant"
+                },
+                {
+                  "content": [
+                    {
+                      "tool_use_id": "t4",
+                      "is_error": false,
+                      "content": [
+                        {
+                          "text": "12:00",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "tool_result"
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "content": [
+                    {
+                      "text": "It is noon.",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "assistant"
+                },
+                {
+                  "content": [
+                    {
+                      "text": "Search both.",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "system": [
+                {
+                  "text": "Use tools.",
+                  "type": "text"
+                }
+              ],
+              "tools": [
+                {
+                  "input_schema": {
+                    "properties": null,
+                    "type": "object"
+                  },
+                  "name": "clock",
+                  "description": "Current time"
+                },
+                {
+                  "input_schema": {
+                    "properties": {
+                      "q": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "q"
+                    ],
+                    "type": "object"
+                  },
+                  "name": "search",
+                  "description": "Search the web"
+                }
+              ],
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Searching."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "toolu_a",
+                "name": "search",
+                "args": "{\"q\":\"cat\",\"n\":3}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "toolu_b",
+                "name": "clock",
+                "args": "{}"
+              }
+            }
+          ],
+          "result": {
+            "content": "Searching.",
+            "tool_calls": [
+              {
+                "id": "toolu_a",
+                "name": "search",
+                "args": "{\"q\":\"cat\",\"n\":3}"
+              },
+              {
+                "id": "toolu_b",
+                "name": "clock",
+                "args": "{}"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 120,
+              "completion_tokens": 40,
+              "total_tokens": 160
+            }
+          }
+        }
+      },
+      {
+        "name": "thinking_adaptive",
+        "model": "claude-opus-5-5",
+        "max_tokens": 16000,
+        "temperature": 0.2,
+        "thinking_budget": 4096,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Let me think.\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_abc\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Done.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":30}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 16000,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "output_config": {
+                "effort": "medium"
+              },
+              "thinking": {
+                "type": "adaptive"
+              },
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            }
+          ],
+          "result": {
+            "content": "Done.",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 30,
+              "total_tokens": 40
+            }
+          }
+        }
+      },
+      {
+        "name": "thinking_legacy_budget",
+        "model": "claude-sonnet-4-5-20250929",
+        "max_tokens": 8192,
+        "effort": "high",
+        "top_p": 0.9,
+        "thinking_budget": 200,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 8192,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-sonnet-4-5-20250929",
+              "output_config": {
+                "effort": "high"
+              },
+              "thinking": {
+                "budget_tokens": 1024,
+                "type": "enabled"
+              },
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-sonnet-4-5-20250929)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "thinking_legacy_too_small",
+        "model": "claude-haiku-4-5",
+        "max_tokens": 1024,
+        "temperature": 0,
+        "thinking_budget": 4096,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-haiku-4-5",
+              "temperature": 0,
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-haiku-4-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "effort_and_sampling",
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 1000,
+        "effort": "xhigh",
+        "temperature": 0,
+        "top_p": 0.5,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1000,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-sonnet-5-5",
+              "temperature": 0,
+              "top_p": 0.5,
+              "output_config": {
+                "effort": "xhigh"
+              },
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-sonnet-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "budget_with_explicit_effort",
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 1000,
+        "effort": "low",
+        "thinking_budget": 32000,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1000,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-sonnet-5-5",
+              "output_config": {
+                "effort": "low"
+              },
+              "thinking": {
+                "type": "adaptive"
+              },
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-sonnet-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "structured_output",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1000,
+        "structured_output": {
+          "name": "person",
+          "schema": {
+            "$defs": {
+              "pet": {
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "description": "A person",
+            "properties": {
+              "age": {
+                "maximum": 150.5,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "either": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "properties": {
+                      "x": {
+                        "multipleOf": 0.5,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
+              "email": {
+                "format": "email",
+                "type": "string"
+              },
+              "meta": {
+                "additionalProperties": {
+                  "maxLength": 3,
+                  "type": "string"
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "pets": {
+                "items": {
+                  "$ref": "#/$defs/pet"
+                },
+                "minItems": 2,
+                "type": "array"
+              },
+              "site": {
+                "format": "iri",
+                "type": "string"
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "strict": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"name\\\":\\\"An\\\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":9}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1000,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "output_config": {
+                "format": {
+                  "schema": {
+                    "$defs": {
+                      "pet": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "A person",
+                    "properties": {
+                      "age": {
+                        "description": "{maximum: 150.5, minimum: 0}",
+                        "type": "integer"
+                      },
+                      "either": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "x": {
+                                "description": "{multipleOf: 0.5}",
+                                "type": "number"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "email": {
+                        "format": "email",
+                        "type": "string"
+                      },
+                      "meta": {
+                        "additionalProperties": false,
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "description": "{maxLength: 40, minLength: 1}",
+                        "type": "string"
+                      },
+                      "pets": {
+                        "description": "{minItems: 2}",
+                        "items": {
+                          "$ref": "#/$defs/pet"
+                        },
+                        "type": "array"
+                      },
+                      "site": {
+                        "description": "{format: iri}",
+                        "type": "string"
+                      },
+                      "tags": {
+                        "description": "{maxItems: 5, uniqueItems: true}",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "json_schema"
+                }
+              },
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":\"An\"}"
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"An\"}",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 9,
+              "total_tokens": 19
+            }
+          }
+        }
+      },
+      {
+        "name": "usage_with_cache",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Describe",
+            "parts": [
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "data:image/png;base64,iVBORw=="
+              }
+            ]
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":5,\"cache_creation_input_tokens\":200,\"cache_read_input_tokens\":3000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "Describe",
+                      "type": "text"
+                    },
+                    {
+                      "source": {
+                        "url": "data:image/png;base64,iVBORw==",
+                        "type": "url"
+                      },
+                      "type": "image"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 5,
+              "completion_tokens": 7,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "max_tokens_text",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"name\\\":\\\"ab\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1024}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":\"ab"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "provider_max_tokens",
+                "limit": 1024
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"ab",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 1024,
+              "total_tokens": 1034
+            }
+          },
+          "error": "anthropic: generation stopped early (max_tokens): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "max_tokens_in_tool_use",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Calling.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_ok\",\"name\":\"search\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\\\"a\\\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_cut\",\"name\":\"search\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\\\"some long qu\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1024}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "tools": [
+                {
+                  "input_schema": {
+                    "properties": {
+                      "q": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "q"
+                    ],
+                    "type": "object"
+                  },
+                  "name": "search",
+                  "description": "Search the web"
+                }
+              ],
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Calling."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "toolu_ok",
+                "name": "search",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "provider_max_tokens",
+                "limit": 1024,
+                "reason": "incomplete_tool_use"
+              }
+            }
+          ],
+          "result": {
+            "content": "Calling.",
+            "tool_calls": [
+              {
+                "id": "toolu_ok",
+                "name": "search",
+                "args": "{\"q\":\"a\"}"
+              },
+              {
+                "id": "toolu_cut",
+                "name": "search",
+                "args": "{}"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 1,
+              "total_tokens": 11
+            }
+          },
+          "error": "anthropic: generation stopped early (max_tokens): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "refusal",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"I can't\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "I can't"
+              }
+            }
+          ],
+          "result": {
+            "content": "I can't",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 3,
+              "total_tokens": 13
+            }
+          },
+          "error": "anthropic: generation stopped early (refusal): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "pause_turn",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Working\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Working"
+              }
+            }
+          ],
+          "result": {
+            "content": "Working",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 3,
+              "total_tokens": 13
+            }
+          }
+        }
+      },
+      {
+        "name": "context_window_exceeded",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Partial\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Partial"
+              }
+            }
+          ],
+          "result": {
+            "content": "Partial",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 3,
+              "total_tokens": 13
+            }
+          },
+          "error": "anthropic: generation stopped early (model_context_window_exceeded): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "unknown_blocks_ignored",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"xyz\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"visible\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: future_event\ndata: {\"type\":\"future_event\",\"x\":1}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "visible"
+              }
+            }
+          ],
+          "result": {
+            "content": "visible",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 3,
+              "total_tokens": 13
+            }
+          }
+        }
+      },
+      {
+        "name": "http_401",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 401,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic stream error: anthropic: agent: LLM provider authentication or configuration failed: POST \"http://fake/v1/messages\": 401 Unauthorized {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}"
+        }
+      },
+      {
+        "name": "http_403",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 403,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"model not allowed\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic stream error: anthropic: agent: LLM provider authentication or configuration failed: POST \"http://fake/v1/messages\": 403 Forbidden {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"model not allowed\"}}"
+        }
+      },
+      {
+        "name": "http_400",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"max_tokens: too large\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic stream error: POST \"http://fake/v1/messages\": 400 Bad Request {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"max_tokens: too large\"}}"
+        }
+      },
+      {
+        "name": "http_529_then_ok",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 529,
+            "headers": {
+              "Content-Type": "application/json",
+              "Retry-After-Ms": "1"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"
+          },
+          {
+            "status": 429,
+            "headers": {
+              "Content-Type": "application/json",
+              "Retry-After": "0"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}"
+          },
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "http_500_should_not_retry",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 500,
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Should-Retry": "false"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"internal\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic stream error: POST \"http://fake/v1/messages\": 500 Internal Server Error {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"internal\"}}"
+        }
+      },
+      {
+        "name": "http_400_should_retry",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json",
+              "Retry-After-Ms": "1",
+              "X-Should-Retry": "true"
+            },
+            "body": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"transient\"}}"
+          },
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "stream_error_event",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/messages",
+            "headers": {
+              "Anthropic-Version": "2023-06-01",
+              "Content-Type": "application/json",
+              "X-Api-Key": "test-key"
+            },
+            "body": {
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "content": [
+                    {
+                      "text": "hi",
+                      "type": "text"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "model": "claude-opus-5-5",
+              "stream": true
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Claude (claude-opus-5-5)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "partial"
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic stream error: received error while streaming: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n"
+        }
+      },
+      {
+        "name": "media_on_assistant",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "see",
+            "parts": [
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/a.png"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "ok"
+          }
+        ],
+        "responses": null,
+        "requests": [],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "anthropic: agent: message carries a media part this provider cannot render: assistant message carries 1 media parts, which this API accepts only on user messages"
+        }
+      },
+      {
+        "name": "corrupt_tool_arguments",
+        "model": "claude-opus-5-5",
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "t1",
+                "name": "search",
+                "arguments": "{\"q\":"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "r",
+            "tool_call_id": "t1"
+          }
+        ],
+        "responses": null,
+        "requests": [],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "corrupt tool call args for search: unexpected end of JSON input"
+        }
+      }
+    ]
+  }
+}

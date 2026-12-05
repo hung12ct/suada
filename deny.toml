@@ -12,6 +12,12 @@ allow = [
     "MIT",
     "Apache-2.0",
     "Unicode-3.0",
+    # The TLS stack behind provider HTTP clients (rustls, aws-lc-rs, webpki,
+    # subtle, untrusted), all permissive.
+    "ISC",
+    "BSD-3-Clause",
+    # Mozilla's root certificate list as data (webpki-root-certs).
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
 

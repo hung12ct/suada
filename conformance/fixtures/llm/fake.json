@@ -1,0 +1,139 @@
+{
+  "name": "fake",
+  "kind": "llm.fake",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "custom_default": [
+      {
+        "events": [
+          {
+            "type": "content",
+            "payload": {
+              "text": "fallback"
+            }
+          }
+        ],
+        "result": {
+          "content": "fallback",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        }
+      }
+    ],
+    "lenient": [
+      {
+        "events": [
+          {
+            "type": "content",
+            "payload": {
+              "text": "hello"
+            }
+          }
+        ],
+        "result": {
+          "content": "hello",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12
+          }
+        },
+        "turns_taken": 1
+      },
+      {
+        "events": [],
+        "result": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "search",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        },
+        "turns_taken": 2
+      },
+      {
+        "events": [],
+        "result": {
+          "content": "",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        },
+        "error": "boom",
+        "turns_taken": 3
+      },
+      {
+        "events": [
+          {
+            "type": "content",
+            "payload": {
+              "text": "done"
+            }
+          }
+        ],
+        "result": {
+          "content": "done",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        },
+        "turns_taken": 3
+      }
+    ],
+    "strict": [
+      {
+        "events": [
+          {
+            "type": "content",
+            "payload": {
+              "text": "only"
+            }
+          }
+        ],
+        "result": {
+          "content": "only",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        },
+        "turns_taken": 1
+      },
+      {
+        "events": [],
+        "result": {
+          "content": "",
+          "tool_calls": [],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          }
+        },
+        "error": "llmfake: script exhausted after 1 turns",
+        "turns_taken": 1
+      }
+    ]
+  }
+}

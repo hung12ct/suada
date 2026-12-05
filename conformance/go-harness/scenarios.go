@@ -15,6 +15,9 @@ func scenarios() []scenario {
 		{Dir: "tools", Name: "selector", Kind: "tools.selector", Run: toolsSelector},
 		{Dir: "tools", Name: "schema_validation", Kind: "tools.schema_validation", Run: toolsSchemaValidation},
 		{Dir: "tools", Name: "registry", Kind: "tools.registry", Run: toolsRegistry},
+		{Dir: "llm", Name: "fake", Kind: "llm.fake", Run: llmFake},
+		{Dir: "llm", Name: "router", Kind: "llm.router", Run: llmRouter},
+		{Dir: "anthropic", Name: "provider", Kind: "anthropic.provider", Run: anthropicProvider},
 	}
 }
 

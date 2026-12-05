@@ -5,7 +5,13 @@ go 1.25.0
 require github.com/hung12ct/gopheragent v0.48.0
 
 require (
+	github.com/anthropics/anthropic-sdk-go v1.27.1 // indirect
+	github.com/tidwall/gjson v1.18.0 // indirect
+	github.com/tidwall/match v1.1.1 // indirect
+	github.com/tidwall/pretty v1.2.1 // indirect
+	github.com/tidwall/sjson v1.2.5 // indirect
 	go.opentelemetry.io/otel v1.29.0 // indirect
 	go.opentelemetry.io/otel/metric v1.29.0 // indirect
 	go.opentelemetry.io/otel/trace v1.29.0 // indirect
+	golang.org/x/sync v0.16.0 // indirect
 )

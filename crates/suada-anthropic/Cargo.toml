@@ -1,0 +1,33 @@
+[package]
+name = "suada-anthropic"
+description = "Anthropic Claude provider for suada, over the Messages API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["rustls"]
+# TLS through rustls (aws-lc-rs crypto, platform certificate verifier).
+rustls = ["reqwest/rustls"]
+# TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+native-tls = ["reqwest/native-tls"]
+
+[dependencies]
+suada-core.workspace = true
+suada-llm = { workspace = true, features = ["http"] }
+base64.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+futures-executor.workspace = true
+
+[lints]
+workspace = true

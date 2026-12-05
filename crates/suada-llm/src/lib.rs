@@ -1,0 +1,20 @@
+//! Provider-neutral LLM plumbing for suada.
+//!
+//! - [`router`]: [`Router`], a provider that picks a member
+//!   per request by rules over the conversation.
+//! - [`sse`]: an incremental, allocation-light `text/event-stream` decoder.
+//! - [`stream`]: small stream adapters.
+//! - `fake` (feature `fake`): `ScriptedProvider`, a deterministic provider
+//!   for tests.
+//! - `http` (feature `http`): send-with-retry and HTTP error
+//!   classification for provider crates built on `reqwest`.
+
+#[cfg(feature = "fake")]
+pub mod fake;
+#[cfg(feature = "http")]
+pub mod http;
+pub mod router;
+pub mod sse;
+pub mod stream;
+
+pub use router::Router;

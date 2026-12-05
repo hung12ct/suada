@@ -1,0 +1,38 @@
+[package]
+name = "suada-llm"
+description = "Provider-neutral LLM plumbing for suada: routing, a scripted fake, SSE decoding, and HTTP retry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# Scripted `ScriptedProvider` for downstream tests.
+fake = ["dep:thiserror"]
+# Shared `reqwest` send-with-retry and error classification for provider crates.
+http = ["dep:reqwest", "dep:tokio", "dep:httpdate", "dep:fastrand", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+suada-core.workspace = true
+futures-core.workspace = true
+fastrand = { workspace = true, optional = true }
+httpdate = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+
+[dev-dependencies]
+divan.workspace = true
+futures-executor.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "sse"
+harness = false
+
+[lints]
+workspace = true

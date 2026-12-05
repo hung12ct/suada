@@ -1,0 +1,532 @@
+//! The Messages API request body, built by borrowing from the
+//! [`GenerateRequest`] so the only copies are the ones the wire forces
+//! (image bytes are base64-encoded straight into the output buffer).
+
+use base64::display::Base64Display;
+use base64::engine::general_purpose::STANDARD;
+use serde::ser::SerializeMap as _;
+use serde::{Serialize, Serializer};
+use serde_json::Value;
+use serde_json::value::RawValue;
+use suada_core::{
+    ContentPart, GenerateRequest, ImagePart, ImageSource, LlmError, Message, Role, ToolCall,
+};
+
+use crate::config::{Effort, Settings, ThinkingDisplay};
+use crate::schema::structured_schema;
+
+const PROVIDER: &str = "anthropic";
+
+/// Content of the tool result synthesized for a call that never got one.
+/// The Messages API rejects a `tool_use` without a matching `tool_result`.
+const DANGLING_RESULT: &str = "[System] Tool call cancelled due to system interruption.";
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Body<'a> {
+    model: &'a str,
+    max_tokens: u32,
+    messages: Vec<WireMessage<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    system: Vec<Block<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<WireTool<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
+    #[serde(skip_serializing_if = "OutputConfig::is_empty")]
+    output_config: OutputConfig<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f64>,
+    stream: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct WireMessage<'a> {
+    role: WireRole,
+    content: Vec<Block<'a>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum WireRole {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block<'a> {
+    Text {
+        text: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    Image {
+        source: ImageData<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    ToolUse {
+        id: &'a str,
+        name: &'a str,
+        input: ToolInput<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    ToolResult {
+        tool_use_id: &'a str,
+        is_error: bool,
+        #[serde(skip_serializing_if = "ResultText::is_empty")]
+        content: ResultText<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+}
+
+impl Block<'_> {
+    fn set_cache_control(&mut self) {
+        let (Self::Text { cache_control, .. }
+        | Self::Image { cache_control, .. }
+        | Self::ToolUse { cache_control, .. }
+        | Self::ToolResult { cache_control, .. }) = self;
+        *cache_control = Some(CacheControl::Ephemeral);
+    }
+}
+
+/// A tool call's arguments: the stored JSON object, or `{}` for calls
+/// stored with empty arguments.
+#[derive(Debug)]
+enum ToolInput<'a> {
+    Raw(&'a RawValue),
+    Empty,
+}
+
+impl Serialize for ToolInput<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Raw(raw) => raw.serialize(s),
+            Self::Empty => s.serialize_map(Some(0))?.end(),
+        }
+    }
+}
+
+/// A tool result's text, sent as the one-element text array the API
+/// takes, or left out when empty (the API rejects empty text blocks).
+#[derive(Debug, Clone, Copy)]
+struct ResultText<'a>(&'a str);
+
+impl ResultText<'_> {
+    const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for ResultText<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(tag = "type", rename = "text")]
+        struct Text<'a> {
+            text: &'a str,
+        }
+        [Text { text: self.0 }].serialize(s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum CacheControl {
+    Ephemeral,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum ImageData<'a> {
+    Base64 {
+        media_type: &'a str,
+        data: Base64Data<'a>,
+    },
+    Url {
+        url: &'a str,
+    },
+}
+
+#[derive(Debug)]
+enum Base64Data<'a> {
+    /// Already encoded, from a `data:` URI.
+    Encoded(&'a str),
+    /// Raw bytes, encoded while serializing.
+    Bytes(&'a [u8]),
+}
+
+impl Serialize for Base64Data<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Encoded(data) => s.serialize_str(data),
+            // `collect_str` writes the Display output into the JSON buffer
+            // directly: no intermediate String of the whole image.
+            Self::Bytes(bytes) => s.collect_str(&Base64Display::new(bytes, &STANDARD)),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct WireTool<'a> {
+    name: &'a str,
+    description: &'a str,
+    input_schema: &'a RawValue,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum Thinking {
+    Enabled {
+        budget_tokens: u32,
+    },
+    Adaptive {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display: Option<ThinkingDisplay>,
+    },
+}
+
+#[derive(Debug, Default, Serialize)]
+struct OutputConfig<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'a Effort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<Format>,
+}
+
+impl OutputConfig<'_> {
+    const fn is_empty(&self) -> bool {
+        self.effort.is_none() && self.format.is_none()
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Format {
+    JsonSchema { schema: Value },
+}
+
+/// Builds the request body.
+///
+/// Departures from the Go reference, each a fix logged in its backlog:
+/// consecutive same-role messages merge, so parallel tool results travel
+/// in one user message as the API asks; empty text blocks, which the API
+/// rejects, are left out; `data:` image URIs are sent as base64 sources;
+/// and empty tool-call arguments are sent as `{}`.
+pub(crate) fn build<'a>(
+    settings: &'a Settings,
+    req: &'a GenerateRequest<'a>,
+) -> Result<Body<'a>, LlmError> {
+    let mut convert = Converter::new(req.messages.len());
+    for msg in req.messages {
+        convert.message(msg)?;
+    }
+    convert.flush_dangling();
+
+    let thinking = settings.thinking(req.thinking_budget);
+    let mut body = Body {
+        model: &settings.model,
+        max_tokens: settings.max_tokens,
+        messages: convert.messages,
+        system: convert.system,
+        tools: req
+            .tools
+            .iter()
+            .map(|t| WireTool {
+                name: &t.name,
+                description: &t.description,
+                input_schema: &t.parameters,
+            })
+            .collect(),
+        thinking: thinking.config,
+        output_config: OutputConfig {
+            effort: thinking.effort,
+            format: None,
+        },
+        temperature: None,
+        top_p: None,
+        stream: true,
+    };
+    if let Some(so) = req.structured_output {
+        body.output_config.format = structured_format(&so.schema)?;
+    }
+    // The API rejects sampling overrides alongside thinking.
+    if !thinking.enabled {
+        body.temperature = settings.temperature;
+        body.top_p = settings.top_p;
+    }
+    Ok(body)
+}
+
+fn structured_format(schema: &RawValue) -> Result<Option<Format>, LlmError> {
+    let schema: Value =
+        serde_json::from_str(schema.get()).map_err(|e| LlmError::InvalidRequest {
+            provider: PROVIDER,
+            detail: format!("structured output schema is not JSON: {e}"),
+        })?;
+    // An empty schema is no request at all, as in the Go reference.
+    Ok(match &schema {
+        Value::Object(map) if map.is_empty() => None,
+        _ => Some(Format::JsonSchema {
+            schema: structured_schema(&schema),
+        }),
+    })
+}
+
+/// Thinking and effort settings resolved for one request.
+pub(crate) struct ThinkingPlan<'a> {
+    pub(crate) config: Option<Thinking>,
+    pub(crate) effort: Option<&'a Effort>,
+    pub(crate) enabled: bool,
+}
+
+impl Thinking {
+    pub(crate) const fn enabled(budget_tokens: u32) -> Self {
+        Self::Enabled { budget_tokens }
+    }
+
+    pub(crate) const fn adaptive(display: Option<ThinkingDisplay>) -> Self {
+        Self::Adaptive { display }
+    }
+}
+
+/// Folds messages into the wire shape: system text to the top level,
+/// tool results into user turns, same-role neighbors merged.
+struct Converter<'a> {
+    system: Vec<Block<'a>>,
+    messages: Vec<WireMessage<'a>>,
+    /// Calls of the last assistant turn still waiting for a result.
+    pending: Vec<&'a ToolCall>,
+}
+
+impl<'a> Converter<'a> {
+    fn new(len: usize) -> Self {
+        Self {
+            system: Vec::new(),
+            messages: Vec::with_capacity(len),
+            pending: Vec::new(),
+        }
+    }
+
+    fn message(&mut self, msg: &'a Message) -> Result<(), LlmError> {
+        if !msg.parts.is_empty() && msg.role != Role::User {
+            return Err(unrenderable(format!(
+                "{} message carries {} media parts, which this API accepts only on user messages",
+                msg.role,
+                msg.parts.len()
+            )));
+        }
+        match msg.role {
+            Role::System => {
+                if !msg.content.is_empty() {
+                    let mut block = text(&msg.content);
+                    if msg.cache_hint {
+                        block.set_cache_control();
+                    }
+                    self.system.push(block);
+                }
+            }
+            Role::User => {
+                self.flush_dangling();
+                let blocks = if msg.parts.is_empty() {
+                    non_empty_text(&msg.content).into_iter().collect()
+                } else {
+                    user_parts(&msg.content, &msg.parts)?
+                };
+                self.push(WireRole::User, blocks, msg.cache_hint);
+            }
+            Role::Assistant => {
+                self.flush_dangling();
+                let mut blocks = Vec::with_capacity(msg.tool_calls.len() + 1);
+                blocks.extend(non_empty_text(&msg.content));
+                for call in &msg.tool_calls {
+                    blocks.push(tool_use(call)?);
+                }
+                self.pending.extend(&msg.tool_calls);
+                self.push(WireRole::Assistant, blocks, msg.cache_hint);
+            }
+            Role::Tool => {
+                let id = msg.tool_call_id.as_deref().unwrap_or_default();
+                if let Some(i) = self.pending.iter().position(|c| c.id == id) {
+                    self.pending.remove(i);
+                }
+                let block = Block::ToolResult {
+                    tool_use_id: id,
+                    is_error: msg.is_error,
+                    content: ResultText(&msg.content),
+                    cache_control: None,
+                };
+                self.push(WireRole::User, vec![block], msg.cache_hint);
+            }
+        }
+        Ok(())
+    }
+
+    /// Answers every call of the last assistant turn that got no result
+    /// before the conversation moved on.
+    fn flush_dangling(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let blocks = self
+            .pending
+            .drain(..)
+            .map(|call| Block::ToolResult {
+                tool_use_id: &call.id,
+                is_error: true,
+                content: ResultText(DANGLING_RESULT),
+                cache_control: None,
+            })
+            .collect();
+        self.push(WireRole::User, blocks, false);
+    }
+
+    /// Appends `blocks` as a turn of `role`, merging into the previous turn
+    /// when it has the same role. A cache hint marks the last block.
+    fn push(&mut self, role: WireRole, mut blocks: Vec<Block<'a>>, cache_hint: bool) {
+        if cache_hint && let Some(last) = blocks.last_mut() {
+            last.set_cache_control();
+        }
+        if blocks.is_empty() {
+            return;
+        }
+        match self.messages.last_mut() {
+            Some(prev) if prev.role == role => prev.content.append(&mut blocks),
+            _ => self.messages.push(WireMessage {
+                role,
+                content: blocks,
+            }),
+        }
+    }
+}
+
+const fn text(text: &str) -> Block<'_> {
+    Block::Text {
+        text,
+        cache_control: None,
+    }
+}
+
+fn non_empty_text(s: &str) -> Option<Block<'_>> {
+    (!s.is_empty()).then(|| text(s))
+}
+
+fn tool_use(call: &ToolCall) -> Result<Block<'_>, LlmError> {
+    let args = call.arguments.trim();
+    let input = if args.is_empty() {
+        ToolInput::Empty
+    } else {
+        serde_json::from_str(args)
+            .ok()
+            .filter(|raw: &&RawValue| raw.get().starts_with('{'))
+            .map(ToolInput::Raw)
+            .ok_or_else(|| LlmError::InvalidRequest {
+                provider: PROVIDER,
+                detail: format!(
+                    "arguments of tool call {:?} ({}) are not a JSON object",
+                    call.id, call.name
+                ),
+            })?
+    };
+    Ok(Block::ToolUse {
+        id: &call.id,
+        name: &call.name,
+        input,
+        cache_control: None,
+    })
+}
+
+fn user_parts<'a>(caption: &'a str, parts: &'a [ContentPart]) -> Result<Vec<Block<'a>>, LlmError> {
+    let mut blocks = Vec::with_capacity(parts.len() + 1);
+    blocks.extend(non_empty_text(caption));
+    for (i, part) in parts.iter().enumerate() {
+        match part {
+            ContentPart::Text { text: t } => blocks.extend(non_empty_text(t)),
+            ContentPart::Image(image) => blocks.push(Block::Image {
+                source: image_data(image).ok_or_else(|| {
+                    unrenderable(format!("part {i} has an unsupported image source"))
+                })?,
+                cache_control: None,
+            }),
+            _ => return Err(unrenderable(format!("part {i} has an unsupported type"))),
+        }
+    }
+    if blocks.is_empty() {
+        return Err(unrenderable(format!(
+            "{} parts produced no renderable content",
+            parts.len()
+        )));
+    }
+    Ok(blocks)
+}
+
+fn image_data(image: &ImagePart) -> Option<ImageData<'_>> {
+    let mime = if image.mime.is_empty() {
+        "image/png"
+    } else {
+        &image.mime
+    };
+    Some(match &image.source {
+        ImageSource::Data(bytes) => ImageData::Base64 {
+            media_type: mime,
+            data: Base64Data::Bytes(bytes),
+        },
+        ImageSource::Url(url) => match parse_data_uri(url) {
+            Some((uri_mime, data)) => ImageData::Base64 {
+                media_type: if uri_mime.is_empty() { mime } else { uri_mime },
+                data: Base64Data::Encoded(data),
+            },
+            None => ImageData::Url { url },
+        },
+        _ => return None,
+    })
+}
+
+/// Splits a base64 `data:` URI into its MIME type and payload. URL image
+/// sources must be fetchable, and a `data:` URI is not.
+fn parse_data_uri(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    let mime = meta.strip_suffix(";base64")?;
+    Some((mime, data))
+}
+
+fn unrenderable(detail: String) -> LlmError {
+    LlmError::UnrenderablePart {
+        provider: PROVIDER,
+        detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_uris_split_into_mime_and_payload() {
+        assert_eq!(
+            parse_data_uri("data:image/png;base64,iVBORw=="),
+            Some(("image/png", "iVBORw=="))
+        );
+        assert_eq!(parse_data_uri("data:;base64,AA"), Some(("", "AA")));
+        assert_eq!(parse_data_uri("data:image/svg+xml,<svg/>"), None);
+        assert_eq!(parse_data_uri("https://example.com/a.png"), None);
+    }
+
+    #[test]
+    fn empty_arguments_send_an_empty_object() {
+        let call = ToolCall::new("c", "t", "  ");
+        let block = tool_use(&call).unwrap();
+        assert_eq!(
+            serde_json::to_string(&block).unwrap(),
+            r#"{"type":"tool_use","id":"c","name":"t","input":{}}"#
+        );
+        for bad in ["[1]", "\"s\"", "{\"a\":", "null"] {
+            let err = tool_use(&ToolCall::new("c", "t", bad)).unwrap_err();
+            assert!(matches!(err, LlmError::InvalidRequest { .. }), "{bad}");
+        }
+    }
+}
