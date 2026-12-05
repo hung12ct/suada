@@ -95,6 +95,15 @@ impl ErrorEvent {
     /// cause whose text the message already ends with is not repeated, for
     /// errors that print their source themselves.
     pub fn new(error: impl StdError + Send + Sync + 'static) -> Self {
+        Self {
+            message: Self::message_for(&error),
+            error: Some(Arc::new(error)),
+        }
+    }
+
+    /// The message an event for `error` carries (see [`new`](Self::new)),
+    /// for text that quotes an error the same way without emitting one.
+    pub fn message_for(error: &(dyn StdError + 'static)) -> String {
         let mut message = error.to_string();
         let mut cause_text = String::new();
         let mut source = error.source();
@@ -108,10 +117,7 @@ impl ErrorEvent {
             }
             source = cause.source();
         }
-        Self {
-            message,
-            error: Some(Arc::new(error)),
-        }
+        message
     }
 
     /// An event with display text only.
