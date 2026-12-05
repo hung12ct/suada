@@ -5,8 +5,24 @@
 //! This facade crate re-exports the workspace crates: the core types at the
 //! root, the loop as [`agent`], session stores as [`history`], the tool
 //! layer as [`tools`], provider-neutral LLM plumbing (router, SSE) as
-//! [`llm`], and each provider behind its cargo feature (`anthropic`). See
-//! `PLAN.md` in the repository for the roadmap.
+//! [`llm`], and each provider behind its cargo feature (`anthropic`). The
+//! types most programs name are in [`prelude`]. See `PLAN.md` in the
+//! repository for the roadmap, and `examples/` for runnable programs.
+//!
+//! ```
+//! # futures_executor::block_on(async {
+//! use std::sync::Arc;
+//!
+//! use suada::llm::fake::{ScriptedProvider, Turn};
+//! use suada::prelude::*;
+//!
+//! let llm = Arc::new(ScriptedProvider::new([Turn::text("Hello!")]));
+//! let sessions = Arc::new(InMemorySessions::new());
+//! let agent = Agent::builder(llm, sessions).build();
+//! assert_eq!(agent.answer("s1", Message::user("hi")).await?, "Hello!");
+//! # Ok::<(), AgentError>(())
+//! # }).unwrap();
+//! ```
 
 pub use suada_agent as agent;
 pub use suada_core::*;
@@ -16,3 +32,20 @@ pub use suada_tools as tools;
 
 #[cfg(feature = "anthropic")]
 pub use suada_anthropic as anthropic;
+
+/// The types most programs name: `use suada::prelude::*;`.
+///
+/// Only names unlikely to clash with an application's own: an agent and
+/// its policies, messages, the session store, and the tool layer. Event
+/// payloads stay in [`event`].
+pub mod prelude {
+    pub use suada_agent::{Agent, AgentBuilder, AgentError, LoopPolicy, PromptCache, RetryPolicy};
+    pub use suada_core::{
+        GenerateRequest, LlmError, LlmProvider, Message, Role, SessionManager, TokenUsage, ToolCall,
+    };
+    pub use suada_history::InMemorySessions;
+    pub use suada_tools::{FnTool, Registry, Tool, ToolCx, ToolError, ToolOutput};
+
+    #[cfg(feature = "anthropic")]
+    pub use suada_anthropic::Anthropic;
+}

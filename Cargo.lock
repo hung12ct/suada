@@ -1321,12 +1321,18 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "suada"
 version = "0.0.0"
 dependencies = [
+ "futures-executor",
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
  "suada-agent",
  "suada-anthropic",
  "suada-core",
  "suada-history",
  "suada-llm",
  "suada-tools",
+ "tokio",
 ]
 
 [[package]]
