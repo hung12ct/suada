@@ -190,6 +190,7 @@ fn a_record_stored_with_another_role_is_never_clipped_as_a_tool_result() {
         stored_record,
         Message::user("u1"),
         Message::tool_result("t1", "r".repeat(2000)),
+        Message::user("u2"),
     ];
     let policy = Policy {
         token_budget: NonZeroU64::new(100),
@@ -285,6 +286,42 @@ fn a_request_over_budget_truncates_tool_results_too() {
         sent[3].content,
         format!("{}{}", "r".repeat(500), text::TRUNCATED_SUFFIX)
     );
+}
+
+#[test]
+fn truncation_spares_the_results_the_model_is_about_to_read() {
+    let long = |tag: &str| tag.repeat(3000);
+    let mut history = vec![
+        Message::system("s"),
+        Message::user("u"),
+        Message::assistant_tool_calls("", vec![ToolCall::new("c1", "t", "{}")]),
+        Message::tool_result("c1", long("a")),
+        Message::assistant_tool_calls("", vec![ToolCall::new("c2", "t", "{}")]),
+        Message::tool_result("c2", long("b")),
+        Message::tool_result("c3", long("c")),
+    ];
+    let policy = Policy {
+        token_budget: NonZeroU64::new(2000),
+        ..Policy::default()
+    };
+    let first = sent(&mut history, policy);
+    assert!(first[3].content.ends_with(text::TRUNCATED_SUFFIX));
+    assert_eq!(first[5].content, long("b"));
+    assert_eq!(first[6].content, long("c"));
+
+    // Depth pruning spares the whole round too, not only the last three.
+    let mut wide = vec![
+        Message::user("u"),
+        Message::assistant_tool_calls("", vec![]),
+    ];
+    wide.extend((0..5).map(|i| Message::tool_result(format!("w{i}"), long("w"))));
+    let pruned = sent(&mut wide, Policy::default());
+    assert!(pruned.iter().skip(2).all(|m| m.content == long("w")));
+
+    // Once a user message follows, those results are an old round.
+    history.push(Message::user("next"));
+    let later = sent(&mut history, policy);
+    assert!(later[5].content.ends_with(text::TRUNCATED_SUFFIX));
 }
 
 #[test]

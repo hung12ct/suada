@@ -84,10 +84,26 @@ fn warn_threshold(budget: u64) -> u64 {
     (budget as f64 * BUDGET_WARN_RATIO) as u64
 }
 
+/// Where the current round starts in `view`: the tool results that end
+/// the request, which the model is about to read. `view.len()` when the
+/// request does not end in results.
+fn current_round(view: &View<'_>) -> usize {
+    view.messages()
+        .enumerate()
+        .filter(|(_, (_, m))| m.role != Role::Tool)
+        .map(|(i, _)| i + 1)
+        .last()
+        .unwrap_or(0)
+}
+
 /// Cuts the middle out of long tool and assistant messages, and discards
-/// outliers, except in the last `protected` messages.
+/// outliers, except in the last `protected` messages and, unless only the
+/// last message is protected (an emergency), the current round.
 fn prune(view: &View<'_>, protected: usize, out: &mut Derivation) {
-    let protect_from = view.len().saturating_sub(protected);
+    let mut protect_from = view.len().saturating_sub(protected);
+    if protected > EMERGENCY_PROTECTED_ENDS {
+        protect_from = protect_from.min(current_round(view));
+    }
     // The head is the system prompt, or the summary standing in for one.
     let head = view.layout.kept_head();
     let kept = view
@@ -119,12 +135,19 @@ fn prune(view: &View<'_>, protected: usize, out: &mut Derivation) {
     }
 }
 
-/// Clips every tool result to its first [`TRUNCATE_CHARS`] characters.
-/// The head is left alone: a compaction record standing in for the
-/// system prompt is sent as a system message carrying its summary,
-/// whatever role it was stored with.
+/// Clips every tool result to its first [`TRUNCATE_CHARS`] characters,
+/// except those of the current round (the results that end the request):
+/// the model is about to read them, and a clipped one only makes it call
+/// the tool again. Go clips those too. The head is left alone: a
+/// compaction record standing in for the system prompt is sent as a
+/// system message carrying its summary, whatever role it was stored with.
 fn truncate_tool_results(view: &View<'_>, out: &mut Derivation) {
-    for (at, message) in view.messages().skip(view.layout.kept_head()) {
+    let current_round = current_round(view);
+    let kept = view
+        .messages()
+        .enumerate()
+        .take_while(|&(i, _)| i < current_round);
+    for (_, (at, message)) in kept.skip(view.layout.kept_head()) {
         if message.role != Role::Tool || message.content.len() <= TRUNCATE_CHARS {
             continue;
         }
