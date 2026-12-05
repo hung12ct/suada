@@ -152,6 +152,10 @@ pub struct GenerateRequest<'a> {
     /// Extended-reasoning budget in tokens. Providers map it to their own
     /// knob, or ignore it if they have none.
     pub thinking_budget: Option<NonZeroU32>,
+    /// A cap on this call's output tokens, below the provider's own: the
+    /// provider sends the smaller of the two. A response that reaches it
+    /// ends with [`IncompleteKind::Truncated`].
+    pub max_tokens: Option<NonZeroU32>,
 }
 
 impl<'a> GenerateRequest<'a> {
@@ -163,7 +167,15 @@ impl<'a> GenerateRequest<'a> {
             tool_choice: ToolChoice::Auto,
             structured_output: None,
             thinking_budget: None,
+            max_tokens: None,
         }
+    }
+
+    /// Caps this call's output tokens below the provider's setting.
+    #[must_use]
+    pub const fn with_max_tokens(mut self, tokens: NonZeroU32) -> Self {
+        self.max_tokens = Some(tokens);
+        self
     }
 
     /// Sets the callable tools.

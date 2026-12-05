@@ -337,10 +337,11 @@ pub(crate) fn build<'a>(
     convert.flush_dangling();
     cap_breakpoints(&mut convert.system, &mut convert.messages);
 
-    let thinking = settings.thinking(req.thinking_budget);
+    let max_tokens = settings.max_tokens_for(req);
+    let thinking = settings.thinking(req.thinking_budget, max_tokens);
     let mut body = Body {
         model: &settings.model,
-        max_tokens: settings.max_tokens,
+        max_tokens,
         messages: convert.messages,
         system: convert.system,
         tools: req

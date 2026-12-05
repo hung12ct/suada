@@ -16,8 +16,9 @@ use serde_json::value::RawValue;
 use suada_agent::{Agent, AgentError, RetryPolicy};
 use suada_core::event::{Event, EventKind};
 use suada_core::{
-    BoxFuture, BoxStream, Delta, GenerateRequest, INTERRUPTED_TOOL_RESULT, LlmError, LlmProvider,
-    Message, Role, SessionError, SessionManager, TokenUsage, ToolCall, ToolChoice,
+    BoxFuture, BoxStream, Delta, GenerateRequest, INTERRUPTED_TOOL_RESULT, IncompleteKind,
+    LlmError, LlmProvider, Message, Role, SessionError, SessionManager, TokenUsage, ToolCall,
+    ToolChoice,
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
@@ -321,7 +322,7 @@ async fn answer_leaves_out_text_streamed_before_a_tool_call() {
 #[tokio::test]
 async fn error_event_carries_the_typed_error_and_usage_survives_a_failure() {
     let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {
-        Box::pin(futures_util::stream::iter([
+        Box::pin(stream::iter([
             Ok(Delta::Usage(TokenUsage::new(40, 7))),
             Err(LlmError::Transport {
                 provider: "fake",
@@ -425,7 +426,7 @@ async fn one_agent_serves_concurrent_sessions() {
         } else {
             Delta::ToolCall(ToolCall::new("c", "echo", "{}"))
         };
-        Box::pin(futures_util::stream::iter([Ok(delta)]))
+        Box::pin(stream::iter([Ok(delta)]))
     })));
     let sessions = Arc::new(InMemorySessions::new());
     let agent = Agent::builder(llm, sessions.clone())
@@ -826,6 +827,30 @@ async fn a_compaction_stores_its_record_with_the_input() {
         stored[3].content, "u1",
         "the record precedes the kept turns"
     );
+}
+
+#[tokio::test]
+async fn a_summary_cut_by_its_token_cap_is_kept() {
+    let summarizer = ScriptedProvider::new([Turn::func(|req| {
+        // The cap follows the default 6000-character summary limit.
+        assert_eq!(req.max_tokens.map(NonZeroU32::get), Some(6000));
+        stream::iter([
+            Ok(Delta::Text("a long summ".into())),
+            Err(LlmError::Incomplete {
+                provider: "test",
+                reason: "max_tokens".into(),
+                kind: IncompleteKind::Truncated,
+                max_tokens: Some(6000),
+                partial_tool_call: false,
+            }),
+        ])
+        .boxed()
+    })]);
+    let (agent, sessions) = compacting(summarizer).await;
+    let events: Vec<Event> = agent.run("s", Message::user("u2")).collect().await;
+    assert_eq!(kinds(&events), ["compacted", "content", "done"]);
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored[2].content, "a long summ");
 }
 
 #[tokio::test]

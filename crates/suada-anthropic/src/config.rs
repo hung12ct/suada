@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Serialize, Serializer};
+use suada_core::GenerateRequest;
 use suada_llm::http::RetryPolicy;
 
 use crate::Anthropic;
@@ -138,18 +139,26 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Resolves thinking for a request with `budget`.
+    /// The output cap `req` is sent with: the configured one, or the
+    /// request's own when that is lower.
+    pub(crate) fn max_tokens_for(&self, req: &GenerateRequest<'_>) -> u32 {
+        req.max_tokens
+            .map_or(self.max_tokens, |cap| cap.get().min(self.max_tokens))
+    }
+
+    /// Resolves thinking for a request with `budget` and output cap
+    /// `max_tokens`.
     ///
     /// Current models take adaptive thinking plus an effort level and
     /// reject a token budget, so a budget turns adaptive thinking on and
     /// picks the effort unless one was configured. Budget-only models get
     /// the budget, clamped to `[1024, max_tokens - 1]`, or no thinking when
     /// `max_tokens` leaves no room.
-    pub(crate) fn thinking(&self, budget: Option<NonZeroU32>) -> ThinkingPlan<'_> {
+    pub(crate) fn thinking(&self, budget: Option<NonZeroU32>, max_tokens: u32) -> ThinkingPlan<'_> {
         let budget = budget.map_or(0, NonZeroU32::get);
         if self.budget_thinking {
-            let clamped = (self.max_tokens > MIN_THINKING_BUDGET && budget > 0)
-                .then(|| budget.clamp(MIN_THINKING_BUDGET, self.max_tokens - 1));
+            let clamped = (max_tokens > MIN_THINKING_BUDGET && budget > 0)
+                .then(|| budget.clamp(MIN_THINKING_BUDGET, max_tokens - 1));
             return ThinkingPlan {
                 config: clamped.map(Thinking::enabled),
                 effort: self.effort.as_ref(),
@@ -390,7 +399,7 @@ mod tests {
             (4096, Some(4095)),
             (0, None),
         ] {
-            let plan = s.thinking(budget(asked));
+            let plan = s.thinking(budget(asked), s.max_tokens);
             let got = match plan.config {
                 Some(Thinking::Enabled { budget_tokens }) => Some(budget_tokens),
                 _ => None,
@@ -400,25 +409,42 @@ mod tests {
         }
         assert!(
             !settings("claude-3-7-sonnet", 1024, None)
-                .thinking(budget(4096))
+                .thinking(budget(4096), 1024)
                 .enabled
         );
+    }
+
+    #[test]
+    fn a_request_cap_lowers_max_tokens_and_the_budget_clamp() {
+        let s = settings("claude-haiku-4-5", 4096, None);
+        let msgs = [];
+        let capped = GenerateRequest::new(&msgs).with_max_tokens(NonZeroU32::new(2048).unwrap());
+        assert_eq!(s.max_tokens_for(&capped), 2048);
+        let above = GenerateRequest::new(&msgs).with_max_tokens(NonZeroU32::new(9000).unwrap());
+        assert_eq!(s.max_tokens_for(&above), 4096);
+        let plan = s.thinking(budget(4096), s.max_tokens_for(&capped));
+        assert!(matches!(
+            plan.config,
+            Some(Thinking::Enabled {
+                budget_tokens: 2047
+            })
+        ));
     }
 
     #[test]
     fn current_models_map_budget_to_effort() {
         let s = settings("claude-opus-5-5", 8192, None);
         for (asked, want) in [(1024, "low"), (4096, "medium"), (32_000, "high")] {
-            let plan = s.thinking(budget(asked));
+            let plan = s.thinking(budget(asked), s.max_tokens);
             assert!(matches!(plan.config, Some(Thinking::Adaptive { .. })));
             assert_eq!(plan.effort.map(Effort::as_str), Some(want));
         }
         let explicit = settings("claude-sonnet-5-5", 8192, Some(Effort::XHigh));
         assert_eq!(
-            explicit.thinking(budget(32_000)).effort,
+            explicit.thinking(budget(32_000), 8192).effort,
             Some(&Effort::XHigh)
         );
-        let plan = explicit.thinking(None);
+        let plan = explicit.thinking(None, 8192);
         assert!(plan.config.is_none() && !plan.enabled);
         assert_eq!(plan.effort, Some(&Effort::XHigh));
     }

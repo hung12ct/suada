@@ -193,7 +193,7 @@ impl Run<'_> {
             Ok(response) => Phase::Streaming(Box::new(Streaming {
                 response,
                 decoder: SseDecoder::new(),
-                acc: Accumulator::new(p.settings.max_tokens),
+                acc: Accumulator::new(p.settings.max_tokens_for(self.req)),
             })),
             Err(err) => {
                 self.queue.push_back(Err(err));

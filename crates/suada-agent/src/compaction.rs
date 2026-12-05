@@ -3,13 +3,15 @@
 
 use std::fmt;
 use std::fmt::Write as _;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
 
 use futures_util::StreamExt as _;
 use suada_core::event::ErrorEvent;
-use suada_core::{Delta, GenerateRequest, LlmError, LlmProvider, Message, TokenUsage};
+use suada_core::{
+    Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, TokenUsage,
+};
 
 use crate::context::{Layout, snap_to_user};
 use crate::text;
@@ -51,7 +53,7 @@ const INPUT_CHARS: usize = 100_000;
 /// model than the agent's own is usually the right choice.
 ///
 /// ```
-/// # use std::num::NonZeroUsize;
+/// # use std::num::{NonZeroU32, NonZeroUsize};
 /// # use std::sync::Arc;
 /// # use suada_agent::{Agent, Compactor};
 /// # use suada_history::InMemorySessions;
@@ -118,7 +120,11 @@ impl Compactor {
             Message::system(prompt),
             Message::user(transcript(previous, span)),
         ];
-        let request = GenerateRequest::new(&messages);
+        // A token is at least a character in practice, so a cap of `limit`
+        // tokens never cuts a summary the character cap would keep, and
+        // stops a runaway one before it is paid for.
+        let cap = NonZeroU32::try_from(self.max_summary_chars).unwrap_or(NonZeroU32::MAX);
+        let request = GenerateRequest::new(&messages).with_max_tokens(cap);
         let mut stream = self.llm.stream(&request);
         let mut summary = String::new();
         let mut usage = TokenUsage::default();
@@ -127,6 +133,12 @@ impl Compactor {
                 Ok(Delta::Text(text)) => summary.push_str(&text),
                 Ok(Delta::Usage(u)) => usage += u,
                 Ok(_) => {}
+                // Cut by the cap: the prefix is cut to the character cap
+                // below anyway.
+                Err(LlmError::Incomplete {
+                    kind: IncompleteKind::Truncated,
+                    ..
+                }) if !summary.is_empty() => break,
                 Err(err) => return (Err(SummaryError::Provider(err)), usage),
             }
         }
