@@ -3,6 +3,7 @@
 //! (image bytes are base64-encoded straight into the output buffer).
 
 use std::borrow::Cow;
+use std::fmt;
 
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
@@ -90,6 +91,14 @@ enum Block<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
+    /// A tool result with no open call to answer, sent as text.
+    #[serde(rename = "text")]
+    OrphanResult {
+        #[serde(serialize_with = "serialize_display")]
+        text: OrphanText<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
     /// Replayed from [`ProviderState`](suada_core::ProviderState), byte for
     /// byte. The thinking text is empty when the model omitted it.
     Thinking {
@@ -108,7 +117,8 @@ impl Block<'_> {
         let (Self::Text { cache_control, .. }
         | Self::Image { cache_control, .. }
         | Self::ToolUse { cache_control, .. }
-        | Self::ToolResult { cache_control, .. }) = self
+        | Self::ToolResult { cache_control, .. }
+        | Self::OrphanResult { cache_control, .. }) = self
         else {
             return false;
         };
@@ -154,6 +164,29 @@ impl Serialize for ResultText<'_> {
         }
         [Text { text: self.0 }].serialize(s)
     }
+}
+
+/// The text an orphan tool result is sent as.
+#[derive(Debug)]
+struct OrphanText<'a> {
+    id: &'a str,
+    is_error: bool,
+    content: &'a str,
+}
+
+impl fmt::Display for OrphanText<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = if self.is_error { "error" } else { "result" };
+        write!(
+            f,
+            "[Tool {what} for call {}, whose call is no longer in this conversation]\n{}",
+            self.id, self.content
+        )
+    }
+}
+
+fn serialize_display<S: Serializer>(value: &impl fmt::Display, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(value)
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -377,14 +410,30 @@ impl<'a> Converter<'a> {
             }
             Role::Tool => {
                 let id = msg.tool_call_id.as_deref().unwrap_or_default();
-                if let Some(i) = self.pending.iter().position(|c| c.id == id) {
-                    self.pending.remove(i);
-                }
-                let block = Block::ToolResult {
-                    tool_use_id: id,
-                    is_error: msg.is_error,
-                    content: ResultText(&msg.content),
-                    cache_control: None,
+                let block = match self.pending.iter().position(|c| c.id == id) {
+                    Some(i) => {
+                        self.pending.remove(i);
+                        Block::ToolResult {
+                            tool_use_id: id,
+                            is_error: msg.is_error,
+                            content: ResultText(&msg.content),
+                            cache_control: None,
+                        }
+                    }
+                    // No open call of the previous assistant turn has this
+                    // ID (a second result for one call, or a call that is
+                    // not in the request): the API refuses a `tool_result`
+                    // without its `tool_use`, which would fail every later
+                    // request of the session. The text still reaches the
+                    // model, as an orphan note.
+                    None => Block::OrphanResult {
+                        text: OrphanText {
+                            id,
+                            is_error: msg.is_error,
+                            content: &msg.content,
+                        },
+                        cache_control: None,
+                    },
                 };
                 self.push(WireRole::User, vec![block], msg.cache_hint);
             }
@@ -619,6 +668,42 @@ mod tests {
         assert_eq!(none["tools"][0]["name"], "lookup");
         let bare = body(GenerateRequest::new(&msgs).with_tool_choice(ToolChoice::None));
         assert!(bare.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn a_tool_result_with_no_open_call_is_sent_as_text() {
+        let settings = Settings {
+            model: "claude-test".into(),
+            max_tokens: 1024,
+            effort: None,
+            temperature: None,
+            top_p: None,
+            display: None,
+            budget_thinking: false,
+        };
+        let msgs = [
+            Message::user("go"),
+            Message::assistant_tool_calls("", vec![ToolCall::new("a", "t", "{}")]),
+            Message::tool_result("a", "first"),
+            Message::tool_result("a", "again"),
+            Message::tool_error("stray", "boom"),
+            Message::user("next"),
+        ];
+        let body =
+            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let turn = &body["messages"][2]["content"];
+        assert_eq!(turn[0]["type"], "tool_result");
+        assert_eq!(turn[0]["tool_use_id"], "a");
+        assert_eq!(
+            turn[1],
+            serde_json::json!({"type": "text", "text": "[Tool result for call a, whose call is no longer in this conversation]\nagain"})
+        );
+        assert_eq!(
+            turn[2]["text"],
+            "[Tool error for call stray, whose call is no longer in this conversation]\nboom"
+        );
+        assert_eq!(turn[3], serde_json::json!({"type": "text", "text": "next"}));
+        assert_eq!(body["messages"].as_array().unwrap().len(), 3);
     }
 
     #[test]
