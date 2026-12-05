@@ -16,7 +16,8 @@ use suada_core::event::{
     MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent, UsageEvent,
 };
 use suada_core::{
-    Delta, GenerateRequest, LlmResult, Message, Role, ToolCall, patch_dangling_tool_calls,
+    Delta, GenerateRequest, LlmResult, Message, Role, ToolCall, ToolChoice,
+    patch_dangling_tool_calls,
 };
 
 use crate::agent::Inner;
@@ -64,19 +65,45 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(history)
     }
 
-    /// Alternates model and tool calls until an answer or a cap.
+    /// Alternates model and tool calls until an answer or a cap. Once the
+    /// run's tool calls reach the per-run cap, the next call is the last:
+    /// the model must answer from what it has, without tools.
     async fn iterate(&mut self, history: &mut Vec<Message>) -> Result<(), AgentError> {
         let limit = self.inner.max_iters.get();
         let mut tool_calls: u32 = 0;
+        // The per-run cap, once the run's tool calls have reached it.
+        let mut spent: Option<u32> = None;
         for iteration in 0..limit {
+            let choice = if spent.is_some() {
+                ToolChoice::None
+            } else {
+                ToolChoice::Auto
+            };
             let mut dispatch = Dispatch::default();
-            let reply = self.call_model(history, iteration, &mut dispatch).await?;
+            let reply = self
+                .call_model(history, iteration, choice, &mut dispatch)
+                .await?;
+            if let Some(cap) = spent {
+                return self
+                    .finish_without_tools(history, reply, tool_calls, cap)
+                    .await;
+            }
             if reply.tool_calls.is_empty() {
                 return self.finish(history, reply).await;
             }
             let ran = self.run_tools(history, reply, &mut dispatch).await?;
             tool_calls = tool_calls.saturating_add(u32::try_from(ran).unwrap_or(u32::MAX));
-            self.check_tool_call_cap(tool_calls).await?;
+            spent = self
+                .tool_budget_spent(tool_calls, iteration + 1 < limit)
+                .await;
+        }
+        if let Some(cap) = spent {
+            // The cap and the last iteration came together: no call is
+            // left to answer in.
+            return Err(AgentError::ToolCallsExhausted {
+                used: tool_calls,
+                limit: cap,
+            });
         }
         self.sink.emit(MaxItersReachedEvent { limit }.into()).await;
         let used = u64::from(limit);
@@ -85,14 +112,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         Err(AgentError::MaxIterations { limit })
     }
 
-    /// Ends the run once its tool calls reach the per-run cap. Checked
-    /// after a turn's wave, so the turn that crosses the cap runs whole.
-    async fn check_tool_call_cap(&mut self, used: u32) -> Result<(), AgentError> {
-        let Some(limit) = self.inner.limits.per_run.map(NonZeroU32::get) else {
-            return Ok(());
-        };
+    /// The per-run cap if the run's tool calls have reached it. Checked
+    /// after a turn's wave, so the turn that crosses it runs whole.
+    /// Announces the cap, and the closing call when one is left.
+    async fn tool_budget_spent(&mut self, used: u32, call_left: bool) -> Option<u32> {
+        let limit = self.inner.limits.per_run.map(NonZeroU32::get)?;
         if used < limit {
-            return Ok(());
+            return None;
         }
         let cap = LimitExhaustedEvent::new(
             LimitKind::MaxToolCallsPerSession,
@@ -100,15 +126,43 @@ impl<'a, S: Sink> Turn<'a, S> {
             u64::from(used),
         );
         self.sink.emit(cap.into()).await;
-        Err(AgentError::ToolCallsExhausted { used, limit })
+        if call_left {
+            let message = text::TOOL_BUDGET_NOTICE.to_owned();
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+        }
+        Some(limit)
     }
 
-    /// One model call. Near the cap, the request carries the soft-landing
-    /// hint; it rides on `history` only for the call and is never saved.
+    /// Accepts the answer of the closing call only if it is one: text, and
+    /// no tool call. A provider that ignored the no-tools request, or an
+    /// empty reply, ends the run instead of storing something that is not
+    /// an answer (the calls could not run, and would leave the turn open).
+    async fn finish_without_tools(
+        &mut self,
+        history: &mut Vec<Message>,
+        reply: LlmResult,
+        used: u32,
+        limit: u32,
+    ) -> Result<(), AgentError> {
+        if !reply.tool_calls.is_empty() || reply.content.trim().is_empty() {
+            tracing::warn!(
+                tool_calls = reply.tool_calls.len(),
+                "agent: the closing call after the tool-call cap gave no usable answer"
+            );
+            return Err(AgentError::ToolCallsExhausted { used, limit });
+        }
+        self.finish(history, reply).await
+    }
+
+    /// One model call. Near the iteration cap the request carries the
+    /// soft-landing hint, and a call that may not use tools carries the
+    /// tool-budget hint; hints ride on `history` only for the call and are
+    /// never saved.
     async fn call_model(
         &mut self,
         history: &mut Vec<Message>,
         iteration: u32,
+        choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
         let landing_from = self
@@ -126,27 +180,33 @@ impl<'a, S: Sink> Turn<'a, S> {
             && !history
                 .iter()
                 .any(|m| m.role == Role::System && text::is_soft_landing(&m.content));
+        let hints = history.len();
         if landing {
             history.push(Message::system(text::SOFT_LANDING_HINT));
         }
-        let reply = self.stream_reply(history, dispatch).await;
-        if landing {
-            history.pop();
+        if choice == ToolChoice::None {
+            history.push(Message::system(text::TOOL_BUDGET_HINT));
         }
+        let reply = self.stream_reply(history, choice, dispatch).await;
+        history.truncate(hints);
         reply
     }
 
     /// Streams one response, forwarding text and thoughts as they arrive
     /// and announcing each tool call as it completes (starting it early
-    /// when speculation is on). Usage is reported even when the call fails:
-    /// those tokens were billed.
+    /// when speculation is on). Calls the request forbade are kept for the
+    /// caller to reject, never announced or started. Usage is reported even
+    /// when the call fails: those tokens were billed.
     async fn stream_reply(
         &mut self,
         messages: &[Message],
+        choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
         let inner = self.inner;
-        let req = GenerateRequest::new(messages).with_tools(inner.tools.specs());
+        let req = GenerateRequest::new(messages)
+            .with_tools(inner.tools.specs())
+            .with_tool_choice(choice);
         let mut stream = inner.llm.stream(&req);
         let mut reply = LlmResult::default();
         let mut failure = None;
@@ -158,6 +218,9 @@ impl<'a, S: Sink> Turn<'a, S> {
                 }
                 Ok(Delta::Thought(message)) => {
                     self.sink.emit(ThoughtEvent { message }.into()).await;
+                }
+                Ok(Delta::ToolCall(call)) if choice == ToolChoice::None => {
+                    reply.tool_calls.push(call);
                 }
                 Ok(Delta::ToolCall(call)) => {
                     let ready = ToolCallReadyEvent {

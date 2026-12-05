@@ -223,9 +223,16 @@ impl AgentBuilder {
     }
 
     /// Caps the tool calls of one run. The turn that reaches the cap still
-    /// runs all its calls; the run then ends with
-    /// [`AgentError::ToolCallsExhausted`] instead of asking the model
-    /// again. Unlimited by default.
+    /// runs all its calls. The model is then asked once more, with tools
+    /// forbidden ([`ToolChoice::None`](suada_core::ToolChoice::None)) and an
+    /// instruction to answer from the results it has and to say what is
+    /// unfinished; that call counts toward
+    /// [`max_iters`](Self::max_iters). If no iteration is left, or the reply
+    /// is empty or still asks for tools, the run ends with
+    /// [`AgentError::ToolCallsExhausted`] and nothing more is stored.
+    /// Either way a
+    /// [`LimitExhaustedEvent`](suada_core::event::LimitExhaustedEvent)
+    /// reports the cap. Unlimited by default.
     pub const fn max_tool_calls_per_run(mut self, limit: NonZeroU32) -> Self {
         self.limits.per_run = Some(limit);
         self

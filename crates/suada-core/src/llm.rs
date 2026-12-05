@@ -120,6 +120,22 @@ impl<P: LlmProvider + ?Sized> LlmProvider for Box<P> {
     }
 }
 
+/// Whether the model may call a request's tools.
+///
+/// [`None`](Self::None) still sends the tool definitions, so the model can
+/// read the tool calls already in the conversation and a cached prompt
+/// prefix stays valid; it only may not call one. A provider without the
+/// option ignores it, so a caller must still handle tool calls it gets back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ToolChoice {
+    /// The model decides.
+    #[default]
+    Auto,
+    /// The model must answer without calling a tool.
+    None,
+}
+
 /// Everything a provider needs for one call. Borrowed, so building a
 /// request per loop iteration allocates nothing.
 #[derive(Debug, Clone, Copy)]
@@ -129,6 +145,8 @@ pub struct GenerateRequest<'a> {
     pub messages: &'a [Message],
     /// Tools the model may call.
     pub tools: &'a [ToolSpec],
+    /// Whether the model may call [`tools`](Self::tools) on this request.
+    pub tool_choice: ToolChoice,
     /// Constrain the answer to a JSON schema.
     pub structured_output: Option<&'a StructuredOutput>,
     /// Extended-reasoning budget in tokens. Providers map it to their own
@@ -142,6 +160,7 @@ impl<'a> GenerateRequest<'a> {
         Self {
             messages,
             tools: &[],
+            tool_choice: ToolChoice::Auto,
             structured_output: None,
             thinking_budget: None,
         }
@@ -151,6 +170,13 @@ impl<'a> GenerateRequest<'a> {
     #[must_use]
     pub const fn with_tools(mut self, tools: &'a [ToolSpec]) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// Sets whether the model may call the tools.
+    #[must_use]
+    pub const fn with_tool_choice(mut self, choice: ToolChoice) -> Self {
+        self.tool_choice = choice;
         self
     }
 

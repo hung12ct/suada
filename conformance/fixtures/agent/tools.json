@@ -865,7 +865,12 @@
           }
         },
         {
-          "content": "never reached"
+          "content": "I found a and b.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 5,
+            "total_tokens": 45
+          }
         }
       ],
       "tools": [
@@ -1075,7 +1080,12 @@
           }
         },
         {
-          "content": "never reached"
+          "content": "I found a, b and c.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 6,
+            "total_tokens": 46
+          }
         }
       ],
       "tools": [

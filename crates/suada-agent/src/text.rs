@@ -17,6 +17,15 @@ pub(crate) const SOFT_LANDING_HINT: &str = "[soft-landing] You are approaching t
 pub(crate) const SOFT_LANDING_NOTICE: &str =
     "System: Nudging Agent for a soft landing before MaxIters limit is reached.";
 
+/// Appended, as a system message, to the request of the closing call after
+/// the per-run tool-call cap, which may not use tools. Never stored. Its
+/// job is an honest answer: from the results at hand, naming what is left
+/// undone, with nothing invented.
+pub(crate) const TOOL_BUDGET_HINT: &str = "[tool-budget] The tool-call budget for this run is used up, so no more tools can run. Write the final answer to the user now, using only the conversation and the tool results above. If part of the request is unfinished, say so plainly and say what is missing. Do not claim work that did not happen, do not invent results, and do not ask to call a tool.";
+
+/// Thought announcing the closing call after the per-run tool-call cap.
+pub(crate) const TOOL_BUDGET_NOTICE: &str = "System: Tool-call budget for this run is used up; asking the agent for a final answer without tools.";
+
 /// Thought announcing a confirmation gate.
 pub(crate) const CONFIRMATION_NOTICE: &str = "CRITICAL: Tool requires human confirmation.";
 

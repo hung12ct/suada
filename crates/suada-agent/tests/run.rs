@@ -15,8 +15,8 @@ use serde_json::value::RawValue;
 use suada_agent::{Agent, AgentError};
 use suada_core::event::{Event, EventKind};
 use suada_core::{
-    BoxFuture, Delta, INTERRUPTED_TOOL_RESULT, LlmError, Message, Role, SessionError,
-    SessionManager, TokenUsage, ToolCall,
+    BoxFuture, BoxStream, Delta, GenerateRequest, INTERRUPTED_TOOL_RESULT, LlmError, LlmProvider,
+    Message, Role, SessionError, SessionManager, TokenUsage, ToolCall, ToolChoice,
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
@@ -457,4 +457,133 @@ async fn a_failed_response_cancels_its_speculative_calls() {
     assert!(matches!(err, AgentError::Llm(_)), "{err:?}");
     assert!(started.load(Ordering::SeqCst), "the call started early");
     assert!(dropped.load(Ordering::SeqCst), "and was cancelled");
+}
+
+/// What one request asked of the model.
+#[derive(Debug, Clone, PartialEq)]
+struct Sent {
+    choice: ToolChoice,
+    tools: usize,
+    last: Message,
+}
+
+/// A scripted provider that records the shape of every request.
+struct Watching {
+    inner: ScriptedProvider,
+    sent: std::sync::Mutex<Vec<Sent>>,
+}
+
+impl Watching {
+    fn new(turns: impl IntoIterator<Item = Turn>) -> Arc<Self> {
+        Arc::new(Self {
+            inner: ScriptedProvider::new(turns),
+            sent: std::sync::Mutex::default(),
+        })
+    }
+
+    fn sent(&self) -> Vec<Sent> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl LlmProvider for Watching {
+    fn stream<'a>(
+        &'a self,
+        req: &'a GenerateRequest<'a>,
+    ) -> BoxStream<'a, Result<Delta, LlmError>> {
+        self.sent.lock().unwrap().push(Sent {
+            choice: req.tool_choice,
+            tools: req.tools.len(),
+            last: req.messages.last().cloned().unwrap(),
+        });
+        self.inner.stream(req)
+    }
+}
+
+/// An agent capped at one tool call per run, with a `lookup` tool.
+fn capped(llm: Arc<Watching>, sessions: Arc<InMemorySessions>, max_iters: u32) -> Agent {
+    let lookup = TestTool::new("lookup", |_| Box::pin(async { Ok(ToolOutput::text("42")) }));
+    Agent::builder(llm, sessions)
+        .tools(registry(lookup))
+        .max_tool_calls_per_run(NonZeroU32::MIN)
+        .max_iters(NonZeroU32::new(max_iters).unwrap())
+        .build()
+}
+
+#[tokio::test]
+async fn the_closing_call_forbids_tools_but_still_sends_them_with_the_hint() {
+    let llm = Watching::new([call("lookup"), Turn::text("It is 42.")]);
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = capped(llm.clone(), sessions.clone(), 15);
+    assert_eq!(
+        agent.answer("s", Message::user("x?")).await.unwrap(),
+        "It is 42."
+    );
+
+    let sent = llm.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].choice, ToolChoice::Auto);
+    assert_eq!((sent[1].choice, sent[1].tools), (ToolChoice::None, 1));
+    assert_eq!(sent[1].last.role, Role::System);
+    assert!(sent[1].last.content.starts_with("[tool-budget]"));
+    assert!(
+        sent[1]
+            .last
+            .content
+            .contains("Do not claim work that did not happen")
+    );
+
+    let stored = sessions.history("s").await.unwrap();
+    assert!(
+        stored
+            .iter()
+            .all(|m| !m.content.starts_with("[tool-budget]"))
+    );
+    assert_eq!(stored.last().unwrap().content, "It is 42.");
+}
+
+#[tokio::test]
+async fn a_closing_reply_that_still_calls_tools_is_rejected_unrun() {
+    let llm = Watching::new([call("lookup"), call("lookup")]);
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = capped(llm, sessions.clone(), 15);
+    let events: Vec<Event> = agent.run("s", Message::user("x?")).collect().await;
+    let kinds = kinds(&events);
+    assert_eq!(kinds.iter().filter(|k| **k == "tool_call_ready").count(), 1);
+    assert_eq!(kinds.iter().filter(|k| **k == "tool_call").count(), 1);
+    let Some(EventKind::Error(err)) = events.last().map(|e| &e.kind) else {
+        panic!("run must end in an error: {kinds:?}");
+    };
+    assert_eq!(err.message, "agent: cumulative tool-call cap exceeded: 1/1");
+    // Nothing of the closing reply is stored: the turn ends on the result.
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored.last().unwrap().role, Role::Tool);
+}
+
+#[tokio::test]
+async fn an_empty_closing_reply_is_not_an_answer() {
+    let llm = Watching::new([call("lookup"), Turn::text("  ")]);
+    let agent = capped(llm, Arc::new(InMemorySessions::new()), 15);
+    let err = agent.answer("s", Message::user("x?")).await.unwrap_err();
+    assert!(
+        matches!(err, AgentError::ToolCallsExhausted { used: 1, limit: 1 }),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cap_on_the_last_iteration_ends_without_another_call() {
+    let llm = Watching::new([call("lookup"), Turn::text("unreachable")]);
+    let agent = capped(llm.clone(), Arc::new(InMemorySessions::new()), 1);
+    let events: Vec<Event> = agent.run("s", Message::user("x?")).collect().await;
+    assert_eq!(llm.sent().len(), 1);
+    let kinds = kinds(&events);
+    assert!(!kinds.contains(&"max_iters_reached"), "{kinds:?}");
+    assert!(
+        !events.iter().any(
+            |e| matches!(&e.kind, EventKind::Thought(t) if t.message.contains("Tool-call budget"))
+        ),
+        "no closing call is announced when none can happen"
+    );
+    assert_eq!(kinds.last(), Some(&"error"));
 }

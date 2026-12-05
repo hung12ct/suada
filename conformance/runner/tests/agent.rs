@@ -9,8 +9,13 @@
 //! virtual time, and a wait that would deadlock times out and fails the
 //! case. Correlation IDs are labelled after the call they answered
 //! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
-//! wave events is sorted, as the harness does. Two documented departures
+//! wave events is sorted, as the harness does. Three documented departures
 //! are mapped before comparing:
+//! - At the per-run tool-call cap Go ends the run with an error; Rust asks
+//!   the model once more with tools forbidden and the tool-budget hint, and
+//!   stores the answer. The harness scripts that closing turn (Go never
+//!   plays it), so everything up to the cap is compared with Go as is and
+//!   the closing call is checked against the script (see `closing_call`).
 //! - Go reports an unknown tool with a non-terminal `error` event; Rust
 //!   keeps `error` terminal and reports it as a `thought` with the same text.
 //! - Error messages carry the whole chain in both, but the provider and
@@ -44,6 +49,11 @@ const SESSION: &str = "s-1";
 
 /// Bounds every wait a case sets up, like the harness's `syncTimeout`.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Rust's text for the closing call after the per-run tool-call cap.
+const TOOL_BUDGET_NOTICE: &str = "System: Tool-call budget for this run is used up; asking the agent for a final answer without tools.";
+const TOOL_BUDGET_HINT: &str = "[tool-budget] The tool-call budget for this run is used up, so no more tools can run. Write the final answer to the user now, using only the conversation and the tool results above. If part of the request is unfinished, say so plainly and say what is missing. Do not claim work that did not happen, do not invent results, and do not ask to call a tool.";
+const TOOL_CAP_ERROR: &str = "agent: cumulative tool-call cap exceeded";
 
 /// The events a tool wave emits per call; runs of them are sorted in
 /// cases with concurrent waves.
@@ -106,7 +116,7 @@ struct ToolSpec {
     echo: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Run {
     events: Vec<Value>,
     requests: Vec<Vec<Value>>,
@@ -428,6 +438,40 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
     }
 }
 
+/// What Rust records where Go stopped at the per-run tool-call cap: the
+/// error gives way to the closing call, which plays `turn` (the next
+/// scripted turn) and is sent Go's final history plus the tool-budget hint.
+fn closing_call(want: &Run, turn: Option<&TurnSpec>) -> Run {
+    let mut want = want.clone();
+    let stopped_at_cap = want.events.last().is_some_and(|e| {
+        e["type"] == "error"
+            && e["payload"]["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with(TOOL_CAP_ERROR))
+    });
+    let Some(turn) = turn.filter(|_| stopped_at_cap) else {
+        return want;
+    };
+    want.events.pop();
+    let thought =
+        serde_json::json!({"type": "thought", "payload": {"message": TOOL_BUDGET_NOTICE}});
+    want.events.push(thought);
+    want.events
+        .push(serde_json::json!({"type": "content", "payload": {"text": turn.content}}));
+    if let Some(usage) = turn.usage {
+        want.events
+            .push(serde_json::json!({"type": "usage", "payload": {"usage": usage}}));
+    }
+    want.events
+        .push(serde_json::json!({"type": "done", "payload": {}}));
+    let mut request = want.history.clone();
+    request.push(serde_json::json!({"role": "system", "content": TOOL_BUDGET_HINT}));
+    want.requests.push(request);
+    want.history
+        .push(serde_json::json!({"role": "assistant", "content": turn.content}));
+    want
+}
+
 async fn replay(case: &Case) {
     let state = Arc::new(CaseState::default());
     let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
@@ -450,8 +494,15 @@ async fn replay(case: &Case) {
 
     assert_eq!(case.inputs.len(), case.runs.len(), "{}", case.name);
     let mut ids = Correlation::default();
+    let mut played = 0;
     for (n, (input, want)) in case.inputs.iter().zip(&case.runs).enumerate() {
         let label = format!("{}[{n}]", case.name);
+        let next_turn = case
+            .script
+            .as_ref()
+            .and_then(|s| s.get(played + want.requests.len()));
+        let want = &closing_call(want, next_turn);
+        played += want.requests.len();
         let events: Vec<_> = agent.run(SESSION, Message::user(input)).collect().await;
         let mut history = values(&sessions.history(SESSION).await.unwrap());
         ids.learn(&history);

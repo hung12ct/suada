@@ -12,7 +12,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_core::{
     ContentPart, GenerateRequest, INTERRUPTED_TOOL_RESULT, ImagePart, ImageSource, LlmError,
-    Message, Role, ToolCall,
+    Message, Role, ToolCall, ToolChoice,
 };
 
 use crate::PROVIDER;
@@ -30,6 +30,8 @@ pub(crate) struct Body<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<WireTool<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<WireToolChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<Thinking>,
     #[serde(skip_serializing_if = "OutputConfig::is_empty")]
     output_config: OutputConfig<'a>,
@@ -38,6 +40,13 @@ pub(crate) struct Body<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f64>,
     stream: bool,
+}
+
+/// `tool_choice`; only the non-default choice is ever sent.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireToolChoice {
+    None,
 }
 
 #[derive(Debug, Serialize)]
@@ -256,6 +265,10 @@ pub(crate) fn build<'a>(
                 input_schema: &t.parameters,
             })
             .collect(),
+        // `none` is the API default without tools, so it goes out only
+        // alongside them.
+        tool_choice: (req.tool_choice == ToolChoice::None && !req.tools.is_empty())
+            .then_some(WireToolChoice::None),
         thinking: thinking.config,
         output_config: OutputConfig {
             effort: thinking.effort,
@@ -574,6 +587,39 @@ mod tests {
     use suada_core::ProviderState;
 
     use super::*;
+
+    #[test]
+    fn tool_choice_none_keeps_the_tools_and_forbids_calling_them() {
+        let settings = Settings {
+            model: "claude-test".into(),
+            max_tokens: 1024,
+            effort: None,
+            temperature: None,
+            top_p: None,
+            display: None,
+            budget_thinking: false,
+        };
+        let msgs = [Message::user("hi")];
+        let tools = [suada_core::ToolSpec::new(
+            "lookup",
+            "finds things",
+            RawValue::from_string(r#"{"type":"object"}"#.into()).unwrap(),
+        )];
+        let body = |req: GenerateRequest<'_>| {
+            serde_json::to_value(build(&settings, &req).unwrap()).unwrap()
+        };
+
+        let auto = body(GenerateRequest::new(&msgs).with_tools(&tools));
+        assert!(auto.get("tool_choice").is_none());
+        let none = GenerateRequest::new(&msgs)
+            .with_tools(&tools)
+            .with_tool_choice(ToolChoice::None);
+        let none = body(none);
+        assert_eq!(none["tool_choice"], serde_json::json!({"type": "none"}));
+        assert_eq!(none["tools"][0]["name"], "lookup");
+        let bare = body(GenerateRequest::new(&msgs).with_tool_choice(ToolChoice::None));
+        assert!(bare.get("tool_choice").is_none());
+    }
 
     #[test]
     fn data_uris_split_into_mime_and_payload() {

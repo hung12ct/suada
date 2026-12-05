@@ -599,7 +599,9 @@ func agentTools() (any, error) {
 			Script: []turnSpec{
 				{ToolCalls: []toolCallRecord{call("call_1", "lookup", `{"q":"a"}`)}, Usage: usage(20, 3)},
 				{ToolCalls: []toolCallRecord{call("call_2", "lookup", `{"q":"b"}`)}, Usage: usage(30, 3)},
-				{Content: "never reached"},
+				// Go stops at the cap and never plays this turn; the Rust port
+				// asks once more without tools and plays it as the answer.
+				{Content: "I found a and b.", Usage: usage(40, 5)},
 			},
 			Tools:  []toolSpec{{Name: "lookup", Result: "found"}},
 			Inputs: []string{"look up a then b"},
@@ -613,7 +615,7 @@ func agentTools() (any, error) {
 					call("call_2", "lookup", `{"q":"b"}`),
 					call("call_3", "lookup", `{"q":"c"}`),
 				}, Usage: usage(20, 6)},
-				{Content: "never reached"},
+				{Content: "I found a, b and c.", Usage: usage(40, 6)},
 			},
 			Tools:  []toolSpec{{Name: "lookup", Result: "found", Echo: true}},
 			Inputs: []string{"look up a, b and c"},
