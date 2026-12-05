@@ -35,8 +35,9 @@ struct Route {
 /// everything else.
 ///
 /// ```
+/// # #[cfg(feature = "fake")] {
 /// use std::sync::Arc;
-/// use suada_llm::fake::{ScriptedProvider, Turn};
+/// use suada_llm::fake::ScriptedProvider;
 /// use suada_llm::router::{self, Router};
 ///
 /// let strong = Arc::new(ScriptedProvider::new([]));
@@ -44,6 +45,7 @@ struct Route {
 /// let llm = Router::new(strong)
 ///     .route(router::tokens_under(500), fast.clone())
 ///     .route(router::last_message_contains(["summarize", "tldr"]), fast);
+/// # }
 /// ```
 pub struct Router {
     routes: Vec<Route>,

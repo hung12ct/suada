@@ -420,6 +420,11 @@ impl Accumulator {
 /// Maps a stop reason onto the neutral classification; `None` is a
 /// complete response. `pause_turn` is complete: a server tool asks the
 /// caller to continue the turn. No reason at all counts as clean.
+///
+/// Server-tool blocks (`server_tool_use`, `*_tool_result`) are not kept in
+/// the response state, which is harmless only while this adapter sends no
+/// server tools: supporting them means keeping those blocks, so a paused
+/// turn can be continued.
 fn incomplete_kind(reason: &str) -> Option<IncompleteKind> {
     match reason {
         "" | "end_turn" | "stop_sequence" | "tool_use" | "pause_turn" => None,

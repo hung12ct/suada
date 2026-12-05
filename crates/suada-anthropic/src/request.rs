@@ -719,7 +719,10 @@ fn user_parts<'a>(caption: &'a str, parts: &'a [ContentPart]) -> Result<Vec<Bloc
 
 fn image_data(image: &ImagePart) -> Option<ImageData<'_>> {
     let mime = if image.mime.is_empty() {
-        "image/png"
+        match &image.source {
+            ImageSource::Data(bytes) => sniff_image(bytes),
+            _ => "image/png",
+        }
     } else {
         &image.mime
     };
@@ -737,6 +740,32 @@ fn image_data(image: &ImagePart) -> Option<ImageData<'_>> {
         },
         _ => return None,
     })
+}
+
+/// The image type `bytes` start with, for a part sent without one: the API
+/// rejects an image whose declared type does not match its bytes. PNG when
+/// unrecognized, as before.
+fn sniff_image(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => "image/webp",
+        _ => "image/png",
+    }
 }
 
 /// Splits a base64 `data:` URI into its MIME type and payload. URL image
@@ -902,6 +931,15 @@ mod tests {
         );
         assert_eq!(turn[3], serde_json::json!({"type": "text", "text": "next"}));
         assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn raw_images_without_a_type_are_sniffed() {
+        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+        assert_eq!(sniff_image(b"GIF89a"), "image/gif");
+        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
+        assert_eq!(sniff_image(b"\x89PNG"), "image/png");
+        assert_eq!(sniff_image(b""), "image/png");
     }
 
     #[test]
