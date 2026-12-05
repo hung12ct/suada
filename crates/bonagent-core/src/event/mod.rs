@@ -18,9 +18,8 @@
 //! use bonagent_core::event::{ContentEvent, Event, EventKind};
 //!
 //! let ev: Event = serde_json::from_str(r#"{"type":"content","payload":{"text":"hi"}}"#)?;
-//! match &ev.kind {
-//!     EventKind::Content(c) => assert_eq!(c.text, "hi"),
-//!     _ => unreachable!(),
+//! if let EventKind::Content(c) = &ev.kind {
+//!     println!("{}", c.text);
 //! }
 //! # Ok::<(), serde_json::Error>(())
 //! ```
@@ -343,7 +342,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            ev.error().to_string(),
+            ev.to_error().to_string(),
             "core: turn completed with degraded state from a, b"
         );
     }

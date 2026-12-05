@@ -26,6 +26,7 @@ pub struct Fixture {
 
 /// Failure to load fixtures from disk.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum FixtureError {
     /// The directory or a file in it could not be read.
     #[error("conformance: reading {path}")]
@@ -125,4 +126,21 @@ where
     normalize(&mut want);
     normalize(&mut got);
     Ok((decoded, want, got))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E3 regression: the I/O cause is the source, not part of the message.
+    #[test]
+    fn io_error_does_not_repeat_its_source() {
+        let dir = fixtures_root().join("no-such-dir");
+        let err = load_dir(&dir).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("conformance: reading {}", dir.display())
+        );
+        assert!(std::error::Error::source(&err).is_some());
+    }
 }

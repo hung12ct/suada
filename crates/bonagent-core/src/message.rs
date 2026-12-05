@@ -214,19 +214,13 @@ impl ContentPart {
     /// An image referenced by an `https://` URL or a `data:` URI. `mime` is
     /// a hint; providers that derive it from the URL ignore it.
     pub fn image_url(mime: impl Into<String>, url: impl Into<String>) -> Self {
-        Self::Image(ImagePart {
-            mime: mime.into(),
-            source: ImageSource::Url(url.into()),
-        })
+        Self::Image(ImagePart::new(mime, ImageSource::Url(url.into())))
     }
 
     /// An image from raw bytes. Providers base64-encode it or build a
     /// `data:` URI, whichever their API expects.
     pub fn image_bytes(mime: impl Into<String>, data: impl Into<Bytes>) -> Self {
-        Self::Image(ImagePart {
-            mime: mime.into(),
-            source: ImageSource::Data(data.into()),
-        })
+        Self::Image(ImagePart::new(mime, ImageSource::Data(data.into())))
     }
 }
 
@@ -240,6 +234,16 @@ pub struct ImagePart {
     /// Where the image bytes come from.
     #[serde(flatten)]
     pub source: ImageSource,
+}
+
+impl ImagePart {
+    /// An image part.
+    pub fn new(mime: impl Into<String>, source: ImageSource) -> Self {
+        Self {
+            mime: mime.into(),
+            source,
+        }
+    }
 }
 
 /// Where an [`ImagePart`]'s bytes come from.

@@ -2,7 +2,7 @@
 //! and re-encode it to the same JSON, after `normalize`.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![expect(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

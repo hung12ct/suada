@@ -79,7 +79,7 @@ pub struct UsageEvent {
 /// Only `message` crosses the wire. `error` keeps the typed error for
 /// in-process consumers (downcast it to classify); it is `None` on an
 /// event decoded from JSON.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ErrorEvent {
     /// Display text of the error.
     pub message: String,
@@ -103,15 +103,6 @@ impl ErrorEvent {
             message: message.into(),
             error: None,
         }
-    }
-}
-
-impl fmt::Debug for ErrorEvent {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ErrorEvent")
-            .field("message", &self.message)
-            .field("error", &self.error.as_ref().map(|_| ".."))
-            .finish()
     }
 }
 
@@ -477,7 +468,7 @@ pub struct DegradedEvent {
 impl DegradedEvent {
     /// The same information as an error, for consumers that classify turns
     /// by error type.
-    pub fn error(&self) -> DegradedError {
+    pub fn to_error(&self) -> DegradedError {
         DegradedError {
             units: self.units.clone(),
         }
@@ -502,22 +493,26 @@ pub struct ToolDegradation {
 /// Error form of a [`DegradedEvent`]. Never returned from a run: the
 /// answer is real, and an error would invite a retry that duplicates it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("core: turn completed with degraded state from {}", tool_list(.units))]
+#[error("core: turn completed with degraded state from {}", ToolNames(.units))]
 #[non_exhaustive]
 pub struct DegradedError {
     /// The degradations.
     pub units: Vec<ToolDegradation>,
 }
 
-fn tool_list(units: &[ToolDegradation]) -> String {
-    let mut out = String::new();
-    for (i, u) in units.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
+/// Displays the tool names of `units`, comma-separated.
+struct ToolNames<'a>(&'a [ToolDegradation]);
+
+impl fmt::Display for ToolNames<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, u) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            f.write_str(&u.tool)?;
         }
-        out.push_str(&u.tool);
+        Ok(())
     }
-    out
 }
 
 /// An event whose type this version does not know, or whose payload did not

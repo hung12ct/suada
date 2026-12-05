@@ -15,7 +15,7 @@ mod wire;
 
 pub use llm::{
     BoxStream, Delta, GenerateRequest, IncompleteKind, LlmCapabilities, LlmError, LlmProvider,
-    LlmResult, StructuredOutput, ToolSpec, collect,
+    LlmResult, StructuredOutput, ToolSpec,
 };
 pub use message::{Compaction, ContentPart, ImagePart, ImageSource, Message, Role, ToolCall};
 pub use session::{AsyncTask, Session, TaskStatus};
@@ -33,5 +33,12 @@ mod tests {
         check::<crate::LlmError>();
         check::<crate::GenerateRequest<'static>>();
         check::<std::sync::Arc<dyn crate::LlmProvider>>();
+    }
+
+    /// Every streamed chunk moves an `Event`; growth must be a decision.
+    /// Largest kinds today: `Compacted` (88 B) and `ToolCall` (80 B).
+    #[test]
+    fn event_size_is_budgeted() {
+        assert!(size_of::<crate::event::Event>() <= 120);
     }
 }

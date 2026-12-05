@@ -3,7 +3,7 @@
 //! the allocation columns come from divan's counting allocator.
 
 // Benches are not library code: a panic here is a failed run, nothing more.
-#![allow(clippy::unwrap_used)]
+#![expect(clippy::unwrap_used)]
 
 use bonagent_core::event::{ContentEvent, Event, ToolCallEvent};
 use bonagent_core::{ContentPart, Message, Session, ToolCall};

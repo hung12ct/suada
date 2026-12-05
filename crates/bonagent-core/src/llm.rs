@@ -257,6 +257,24 @@ impl LlmResult {
     }
 }
 
+impl LlmResult {
+    /// Drains a response stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns the stream's terminal error. Output streamed before it is
+    /// dropped; consume the stream directly to keep a partial response.
+    pub async fn collect(
+        mut stream: BoxStream<'_, Result<Delta, LlmError>>,
+    ) -> Result<Self, LlmError> {
+        let mut result = Self::default();
+        while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            result.extend([item?]);
+        }
+        Ok(result)
+    }
+}
+
 impl Extend<Delta> for LlmResult {
     fn extend<I: IntoIterator<Item = Delta>>(&mut self, deltas: I) {
         for delta in deltas {
@@ -266,18 +284,6 @@ impl Extend<Delta> for LlmResult {
             }
         }
     }
-}
-
-/// Drains a response stream into an [`LlmResult`]. Output before a failure
-/// is dropped; consume the stream directly to keep a partial response.
-pub async fn collect(
-    mut stream: BoxStream<'_, Result<Delta, LlmError>>,
-) -> Result<LlmResult, LlmError> {
-    let mut result = LlmResult::default();
-    while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
-        result.extend([item?]);
-    }
-    Ok(result)
 }
 
 /// What a provider adapter can put on the wire. Describes the adapter, not
@@ -398,7 +404,14 @@ mod tests {
 
     use super::*;
 
-    struct Scripted(Vec<Result<Delta, LlmError>>);
+    /// Replays its script once; a second call streams nothing.
+    struct Scripted(std::sync::Mutex<Vec<Result<Delta, LlmError>>>);
+
+    impl Scripted {
+        fn new(script: Vec<Result<Delta, LlmError>>) -> Self {
+            Self(std::sync::Mutex::new(script))
+        }
+    }
 
     struct Drain(std::vec::IntoIter<Result<Delta, LlmError>>);
 
@@ -414,25 +427,14 @@ mod tests {
             &'a self,
             _: &'a GenerateRequest<'a>,
         ) -> BoxStream<'a, Result<Delta, LlmError>> {
-            let items: Vec<_> = self
-                .0
-                .iter()
-                .map(|r| match r {
-                    Ok(d) => Ok(d.clone()),
-                    Err(_) => Err(LlmError::Incomplete {
-                        provider: "fake",
-                        reason: "max_tokens".into(),
-                        kind: IncompleteKind::Truncated,
-                    }),
-                })
-                .collect();
-            Box::pin(Drain(items.into_iter()))
+            let script = std::mem::take(&mut *self.0.lock().unwrap());
+            Box::pin(Drain(script.into_iter()))
         }
     }
 
     #[test]
     fn collect_folds_deltas_in_order() {
-        let provider: Arc<dyn LlmProvider> = Arc::new(Scripted(vec![
+        let provider: Arc<dyn LlmProvider> = Arc::new(Scripted::new(vec![
             Ok(Delta::Thought("thinking".into())),
             Ok(Delta::Text("Hel".into())),
             Ok(Delta::ToolCall(ToolCall::new("c1", "search", "{}"))),
@@ -442,7 +444,7 @@ mod tests {
         ]));
         let msgs = [Message::user("hi")];
         let req = GenerateRequest::new(&msgs);
-        let result = futures_executor::block_on(collect(provider.stream(&req))).unwrap();
+        let result = futures_executor::block_on(LlmResult::collect(provider.stream(&req))).unwrap();
         assert_eq!(result.content, "Hello");
         assert_eq!(result.tool_calls, [ToolCall::new("c1", "search", "{}")]);
         assert_eq!(result.usage, TokenUsage::new(10, 5));
@@ -451,19 +453,36 @@ mod tests {
 
     #[test]
     fn collect_surfaces_the_terminal_error() {
-        let provider = Scripted(vec![
+        let provider = Scripted::new(vec![
             Ok(Delta::Text("partial".into())),
-            Err(LlmError::Auth {
+            Err(LlmError::Incomplete {
                 provider: "fake",
-                message: String::new(),
+                reason: "max_tokens".into(),
+                kind: IncompleteKind::Truncated,
             }),
         ]);
         let msgs = [Message::user("hi")];
         let req = GenerateRequest::new(&msgs);
-        let err = futures_executor::block_on(collect(provider.stream(&req))).unwrap_err();
+        let err =
+            futures_executor::block_on(LlmResult::collect(provider.stream(&req))).unwrap_err();
         assert_eq!(
             err.to_string(),
             "fake: generation stopped early (max_tokens): the response is a partial prefix, not a complete answer"
+        );
+    }
+
+    /// E3 regression: the source is reachable through `source()` and is not
+    /// repeated in the message.
+    #[test]
+    fn transport_error_does_not_repeat_its_source() {
+        let err = LlmError::Transport {
+            provider: "fake",
+            source: "connection reset".into(),
+        };
+        assert_eq!(err.to_string(), "fake: request did not complete");
+        assert_eq!(
+            StdError::source(&err).map(ToString::to_string).as_deref(),
+            Some("connection reset")
         );
     }
 
