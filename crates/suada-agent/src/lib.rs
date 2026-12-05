@@ -26,9 +26,10 @@
 //! Requests are derived from the stored history, which they never change:
 //! long tool and assistant messages are trimmed, a history window
 //! ([`AgentBuilder::history_window`]) and a token budget
-//! ([`AgentBuilder::max_token_budget`]) bound their size, and a
-//! [`Compactor`] folds the turns the window drops into a running summary.
-//! Each rewrite is reported on a `ContextTraceEvent`.
+//! ([`AgentBuilder::max_token_budget`]) bound their size, a [`Compactor`]
+//! folds the turns the window drops into a running summary, and
+//! [`DynamicContext`] adds text computed at call time. Each rewrite is
+//! reported on a `ContextTraceEvent`.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
@@ -38,6 +39,7 @@ mod agent;
 mod anti_loop;
 mod compaction;
 mod context;
+mod dynamic;
 mod error;
 mod hint;
 mod reflect;
@@ -48,6 +50,7 @@ mod turn;
 
 pub use agent::{Agent, AgentBuilder};
 pub use compaction::Compactor;
+pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
 pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
@@ -65,6 +68,7 @@ mod tests {
         check::<crate::RetryPolicy>();
         check::<crate::Reflection>();
         check::<crate::Compactor>();
+        check::<Box<dyn crate::DynamicContext>>();
         check::<crate::ScoreError>();
         check::<crate::Candidate<'_>>();
         check::<Box<dyn crate::Scorer>>();

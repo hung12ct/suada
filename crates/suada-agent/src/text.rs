@@ -376,6 +376,16 @@ pub(crate) fn compaction_failed(error: &str) -> String {
     format!("agent: compactor: {error}")
 }
 
+/// Opens the dynamic-context message: a marker line that is an HTML
+/// comment, so a model that echoes it shows nothing.
+pub(crate) const DYNAMIC_CONTEXT_PREFIX: &str = "<!-- dynamic-context -->\n";
+
+/// `text` tagged as a request's dynamic context, in its own buffer.
+pub(crate) fn dynamic_context(mut text: String) -> String {
+    text.insert_str(0, DYNAMIC_CONTEXT_PREFIX);
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

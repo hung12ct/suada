@@ -1,10 +1,19 @@
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::sync::{Arc, Mutex};
 
-use suada_core::event::ContextChangeReason;
-use suada_core::{Compaction, Message, Role, ToolCall};
+use futures_util::StreamExt as _;
+use suada_core::event::{ContextChangeReason, EventKind};
+use suada_core::{
+    BoxFuture, BoxStream, Compaction, Delta, GenerateRequest, LlmError, LlmProvider, Message, Role,
+    SessionError, SessionManager, ToolCall,
+};
+use suada_history::InMemorySessions;
+use suada_llm::fake::{ScriptedProvider, Turn};
+use suada_tools::Registry;
+use suada_tools::fake::FakeTool;
 
 use super::*;
-use crate::text;
+use crate::{Agent, Compactor, text};
 
 fn window(n: usize) -> Option<NonZeroUsize> {
     NonZeroUsize::new(n)
@@ -578,4 +587,146 @@ fn random_histories_send_their_derivation_and_come_back_whole() {
         assert_eq!(result.is_err(), panics, "case {case}");
         assert_eq!(history, stored, "case {case}: {ops:?}");
     }
+}
+
+/// One entry of what the agent did, in order: a save or a request.
+#[derive(Debug, Clone)]
+enum Step {
+    Saved(Vec<Message>),
+    Sent(Vec<Message>),
+}
+
+type Log = Arc<Mutex<Vec<Step>>>;
+
+struct LoggedSessions {
+    inner: InMemorySessions,
+    log: Log,
+}
+
+impl SessionManager for LoggedSessions {
+    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
+        self.inner.history(key)
+    }
+
+    fn save_history<'a>(
+        &'a self,
+        key: &'a str,
+        messages: &'a [Message],
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(Step::Saved(messages.to_vec()));
+        self.inner.save_history(key, messages)
+    }
+}
+
+struct LoggedProvider {
+    inner: ScriptedProvider,
+    log: Log,
+}
+
+impl LlmProvider for LoggedProvider {
+    fn stream<'a>(
+        &'a self,
+        req: &'a GenerateRequest<'a>,
+    ) -> BoxStream<'a, Result<Delta, LlmError>> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(Step::Sent(req.messages.to_vec()));
+        self.inner.stream(req)
+    }
+}
+
+/// The conversation of a request: what must be reconstructable from the
+/// stored history. System messages are the declared framing surface
+/// (hints, summary), and the dynamic context is a declared injection.
+fn conversation(messages: &[Message]) -> Vec<Message> {
+    messages
+        .iter()
+        .filter(|m| m.role != Role::System && !m.content.starts_with(text::DYNAMIC_CONTEXT_PREFIX))
+        .cloned()
+        .collect()
+}
+
+/// Request invariant, property 2: re-deriving the history a request was
+/// built from reproduces its conversation, byte for byte, across window
+/// cuts, trimming, a compaction, the dynamic context and tool rounds.
+#[tokio::test]
+async fn every_request_is_the_derivation_of_the_history_it_was_built_from() {
+    let log = Log::default();
+    let dump = "日".repeat(4100);
+    let mut turns = Vec::new();
+    for i in 0..4 {
+        turns.push(Turn::tool_calls([ToolCall::new(
+            format!("c{i}"),
+            "dump",
+            "{}",
+        )]));
+        turns.push(Turn::text(format!("answer {i}")));
+    }
+    let llm = Arc::new(LoggedProvider {
+        inner: ScriptedProvider::new(turns),
+        log: Arc::clone(&log),
+    });
+    let summarizer = Arc::new(ScriptedProvider::new([]).with_default(Turn::text("summary")));
+    let sessions = Arc::new(LoggedSessions {
+        inner: InMemorySessions::new(),
+        log: Arc::clone(&log),
+    });
+    sessions
+        .inner
+        .save_history("s", &[Message::system("sys")])
+        .await
+        .unwrap();
+    let mut tools = Registry::builder();
+    tools
+        .register(FakeTool::new("dump").with_result(dump))
+        .unwrap();
+    let policy = Policy {
+        window: window(6),
+        token_budget: NonZeroU64::new(20_000),
+    };
+    let agent = Agent::builder(llm, sessions)
+        .tools(tools.build().unwrap())
+        .history_window(policy.window.unwrap())
+        .max_token_budget(policy.token_budget.unwrap())
+        .compactor(Compactor::new(summarizer))
+        .dynamic_context(|_: &str| Some("today".to_owned()))
+        .build();
+    let mut events = Vec::new();
+    for i in 0..4 {
+        let run = agent.run("s", Message::user(format!("q{i}")));
+        events.extend(run.collect::<Vec<_>>().await);
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Compacted(_)))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::ContextTrace(_)))
+    );
+
+    let mut saved: Option<Vec<Message>> = None;
+    let mut checked = 0;
+    for step in log.lock().unwrap().iter() {
+        match step {
+            Step::Saved(history) => saved = Some(history.clone()),
+            Step::Sent(request) => {
+                let mut history = saved.clone().expect("a save precedes every request");
+                let derived = sent(&mut history, policy);
+                assert_eq!(
+                    conversation(request),
+                    conversation(&derived),
+                    "request {checked}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 8);
 }

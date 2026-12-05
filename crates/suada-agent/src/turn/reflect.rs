@@ -133,8 +133,8 @@ impl<S: Sink> Turn<'_, S> {
 
     /// One critique call: the conversation plus `prompt`, with tools
     /// forbidden. The request is the agent's usual one (the history's
-    /// derivation, the tool list, the chaining hint and the cache
-    /// breakpoint), so the provider's prompt cache still
+    /// derivation, the tool list, the chaining hint, the dynamic context
+    /// and the cache breakpoint), so the provider's prompt cache still
     /// covers the conversation and a long session stays inside its
     /// window. Text and thoughts stream tagged with the round; usage is
     /// the run's own spend and is reported untagged. Returns the
@@ -152,7 +152,8 @@ impl<S: Sink> Turn<'_, S> {
         // trimmed differently from the run's last one.
         self.report(report, Some(&source)).await;
         self.close_request(&mut request);
-        // The instruction goes last, so it is what the model answers.
+        // The instruction goes last, after the dynamic context, so it is
+        // what the model answers.
         request.append(Message::user(prompt));
         let req = GenerateRequest::new(&request)
             .with_tools(inner.tools.specs())

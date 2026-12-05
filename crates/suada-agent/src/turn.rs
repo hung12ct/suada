@@ -243,7 +243,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// history's derivation (see [`crate::context`]): what it trimmed or left out
     /// is reported first. It also carries the tool-chaining hint, the
     /// soft-landing hint near the iteration cap, the tool-budget hint when
-    /// it may not use tools; none of it is saved.
+    /// it may not use tools, and the dynamic context; none of it is saved.
     async fn call_model(
         &mut self,
         history: &mut Vec<Message>,
@@ -308,10 +308,17 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
     }
 
-    /// Sets the system prompt's cache breakpoint: the last step of every
-    /// request.
+    /// Appends the dynamic context, after the stored turns so the cached
+    /// prefix holds, and sets the system prompt's cache breakpoint: the last
+    /// steps of every request.
     fn close_request(&self, request: &mut Request<'_>) {
-        if self.inner.context.auto_cache_system {
+        let config = &self.inner.context;
+        if let Some(text) = config.dynamic.as_ref().and_then(|d| d.render(self.key))
+            && !text.is_empty()
+        {
+            request.append(Message::user(text::dynamic_context(text)));
+        }
+        if config.auto_cache_system {
             request.stamp_cache();
         }
     }

@@ -11,6 +11,7 @@ use suada_tools::Registry;
 
 use crate::compaction::Compactor;
 use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy};
+use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
 use crate::reflect::Reflection;
@@ -87,6 +88,7 @@ impl Agent {
             history_window: None,
             token_budget: None,
             auto_cache_system: true,
+            dynamic: None,
             compactor: None,
             emit_thoughts: true,
         }
@@ -189,18 +191,31 @@ pub struct AgentBuilder {
     history_window: Option<NonZeroUsize>,
     token_budget: Option<NonZeroU64>,
     auto_cache_system: bool,
+    dynamic: Option<Box<dyn DynamicContext>>,
     compactor: Option<Compactor>,
     emit_thoughts: bool,
 }
 
 /// What shapes the messages each request sends.
-#[derive(Debug)]
 pub(crate) struct ContextConfig {
     pub(crate) policy: Policy,
     /// Requests ask for a prompt-cache breakpoint after their system
     /// prompt.
     pub(crate) auto_cache_system: bool,
+    pub(crate) dynamic: Option<Box<dyn DynamicContext>>,
     pub(crate) compactor: Option<Compactor>,
+}
+
+impl fmt::Debug for ContextConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Hand-written: the dynamic context is a trait object.
+        f.debug_struct("ContextConfig")
+            .field("policy", &self.policy)
+            .field("auto_cache_system", &self.auto_cache_system)
+            .field("dynamic_context", &self.dynamic.is_some())
+            .field("compactor", &self.compactor)
+            .finish()
+    }
 }
 
 /// How a run executes tool calls.
@@ -375,6 +390,13 @@ impl AgentBuilder {
         self
     }
 
+    /// Adds text computed at call time to each request; see
+    /// [`DynamicContext`].
+    pub fn dynamic_context(mut self, context: impl DynamicContext + 'static) -> Self {
+        self.dynamic = Some(Box::new(context));
+        self
+    }
+
     /// Whether each request asks for a prompt-cache breakpoint after its
     /// system prompt ([`Message::cache_hint`] on its first message, when
     /// that is a system message). Default on: on providers with a prompt
@@ -416,6 +438,7 @@ impl AgentBuilder {
                         token_budget: self.token_budget,
                     },
                     auto_cache_system: self.auto_cache_system,
+                    dynamic: self.dynamic,
                     compactor: self.compactor,
                 },
                 emit_thoughts: self.emit_thoughts,
@@ -438,6 +461,7 @@ impl fmt::Debug for AgentBuilder {
             .field("history_window", &self.history_window)
             .field("token_budget", &self.token_budget)
             .field("auto_cache_system", &self.auto_cache_system)
+            .field("dynamic_context", &self.dynamic.is_some())
             .field("compactor", &self.compactor)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
