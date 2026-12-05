@@ -405,6 +405,33 @@ impl SessionManager for FailAfter {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn results_that_finish_together_are_saved_together() {
+    let (calls, peak) = (Arc::default(), Arc::default());
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls(
+            (1..=4)
+                .map(|i| ToolCall::new(format!("c{i}"), "count", "{}"))
+                .collect::<Vec<_>>(),
+        ),
+        Turn::text("done"),
+    ]));
+    let sessions = Arc::new(FailAfter {
+        inner: InMemorySessions::new(),
+        ok: usize::MAX,
+        saves: AtomicUsize::new(0),
+    });
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry(counting("count", &calls, &peak)))
+        .build();
+    agent.answer("s", Message::user("go")).await.unwrap();
+    // The four calls sleep alike and finish at one instant: input, tool
+    // calls, one save for the four results, the answer.
+    assert_eq!(sessions.saves.load(Ordering::SeqCst), 4);
+    let stored = sessions.inner.history("s").await.unwrap();
+    assert_eq!(stored.iter().filter(|m| m.role == Role::Tool).count(), 4);
+}
+
 #[tokio::test]
 async fn an_answer_that_cannot_be_saved_ends_in_an_error_not_done() {
     let sessions = Arc::new(FailAfter {

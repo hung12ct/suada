@@ -10,7 +10,7 @@
 //! block a thread, and those belong on `spawn_blocking` inside the tool.
 //!
 //! Results go into history in call order, but each is saved as soon as it
-//! completes: a call that finishes is placed after the finished calls
+//! completes (with any others that finished meanwhile, in one save): a call that finishes is placed after the finished calls
 //! before it, and calls still running leave no gap the model could read as
 //! an answer. A run cut off mid-wave keeps every result that came in.
 //!
@@ -430,23 +430,43 @@ impl<'a, S: Sink> Turn<'a, S> {
             let Some((index, outcome)) = dispatch.running.next().await else {
                 return stopped.map_or(Ok(()), Err);
             };
-            let Some((correlation_id, outcome)) = dispatch.finished(index, outcome) else {
-                continue;
-            };
-            let Some(call) = call_at(history, request, index) else {
-                continue;
-            };
-            let arguments = dispatch.arguments(index, call);
-            let result = self
-                .conclude(call, arguments, correlation_id, outcome)
+            self.record_finished(history, answers, dispatch, index, outcome)
                 .await;
-            answers.record(history, index, result, Answer::Ran);
+            // Calls that finished while this one was recorded (or while the
+            // last save ran) go into the same save: a slow store costs one
+            // write per batch, not one per result.
+            while let Some(Some((index, outcome))) = dispatch.running.next().now_or_never() {
+                self.record_finished(history, answers, dispatch, index, outcome)
+                    .await;
+            }
             self.settle(history, answers, &mut unchecked, &mut stopped)
                 .await?;
         }
     }
 
-    /// After a result is recorded: checks it (unless the run is already
+    /// Records the result of call `index`, which has finished running.
+    async fn record_finished(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        dispatch: &mut Dispatch<'a>,
+        index: usize,
+        outcome: Outcome,
+    ) {
+        let Some((correlation_id, outcome)) = dispatch.finished(index, outcome) else {
+            return;
+        };
+        let Some(call) = call_at(history, answers.request, index) else {
+            return;
+        };
+        let arguments = dispatch.arguments(index, call);
+        let result = self
+            .conclude(call, arguments, correlation_id, outcome)
+            .await;
+        answers.record(history, index, result, Answer::Ran);
+    }
+
+    /// After results are recorded: checks them (unless the run is already
     /// stopping), saves, then announces any warning. Nothing is awaited
     /// between recording and saving, so a run cut off here keeps the
     /// result, warning included.
