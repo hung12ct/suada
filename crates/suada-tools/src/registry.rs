@@ -5,7 +5,7 @@ use std::collections::btree_map::Entry;
 use std::fmt;
 use std::sync::Arc;
 
-use bonagent_core::ToolSpec;
+use suada_core::ToolSpec;
 
 use crate::error::Error;
 use crate::middleware::Middleware;
@@ -19,7 +19,7 @@ use crate::tool::Tool;
 /// computed once at build time, so every request reuses them.
 ///
 /// ```
-/// use bonagent_tools::{FnTool, Registry, ToolCx, ToolOutput, ToolError};
+/// use suada_tools::{FnTool, Registry, ToolCx, ToolOutput, ToolError};
 ///
 /// #[derive(serde::Deserialize, schemars::JsonSchema)]
 /// struct Ping {}
@@ -31,7 +31,7 @@ use crate::tool::Tool;
 /// let registry = builder.build()?;
 /// assert!(registry.get("ping").is_some());
 /// assert_eq!(registry.specs()[0].name, "ping");
-/// # Ok::<(), bonagent_tools::Error>(())
+/// # Ok::<(), suada_tools::Error>(())
 /// ```
 #[derive(Clone, Default)]
 pub struct Registry {

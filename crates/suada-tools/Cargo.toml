@@ -1,6 +1,6 @@
 [package]
-name = "bonagent-tools"
-description = "Tools for bonagent agents: the Tool trait, registry snapshots, schemas, middleware, and embedding-based selection."
+name = "suada-tools"
+description = "Tools for suada agents: the Tool trait, registry snapshots, schemas, middleware, and embedding-based selection."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ authors.workspace = true
 fake = []
 
 [dependencies]
-bonagent-core.workspace = true
+suada-core.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "bonagent-conformance"
+name = "suada-conformance"
 description = "Replays fixtures recorded from the Go reference implementation."
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-bonagent-core.workspace = true
-bonagent-tools = { workspace = true, features = ["fake"] }
+suada-core.workspace = true
+suada-tools = { workspace = true, features = ["fake"] }
 schemars.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 

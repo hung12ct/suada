@@ -1,16 +1,16 @@
 //! Per-turn cost of the tool layer: name lookup on every tool call, schema
 //! validation in front of every call, and schema derivation at startup.
-//! Run with `cargo bench -p bonagent-tools`.
+//! Run with `cargo bench -p suada-tools`.
 
 // Benches are not library code: a panic here is a failed run, nothing more.
 #![expect(clippy::unwrap_used)]
 
 use std::sync::Arc;
 
-use bonagent_tools::middleware::{SchemaValidation, chain};
-use bonagent_tools::{FnTool, Registry, Tool, ToolCx, ToolError, ToolOutput, ToolSchema};
 use divan::{AllocProfiler, Bencher, black_box};
 use serde_json::value::RawValue;
+use suada_tools::middleware::{SchemaValidation, chain};
+use suada_tools::{FnTool, Registry, Tool, ToolCx, ToolError, ToolOutput, ToolSchema};
 
 #[global_allocator]
 static ALLOC: AllocProfiler = AllocProfiler::system();

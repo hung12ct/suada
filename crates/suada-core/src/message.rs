@@ -56,11 +56,11 @@ impl fmt::Display for Role {
 /// Build one with a role constructor, then set optional fields:
 ///
 /// ```
-/// use bonagent_core::Message;
+/// use suada_core::Message;
 ///
 /// let mut msg = Message::system("You are terse.");
 /// msg.cache_hint = true;
-/// assert_eq!(msg.role, bonagent_core::Role::System);
+/// assert_eq!(msg.role, suada_core::Role::System);
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

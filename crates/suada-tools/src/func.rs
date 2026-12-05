@@ -4,10 +4,10 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 
-use bonagent_core::BoxFuture;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
+use suada_core::BoxFuture;
 
 use crate::error::{Error, ToolError};
 use crate::schema::ToolSchema;
@@ -20,7 +20,7 @@ use crate::tool::{Tool, ToolCx, ToolDescriptor, ToolDisplay, ToolOutput};
 /// problem.
 ///
 /// ```
-/// use bonagent_tools::{FnTool, ToolCx, ToolError, ToolOutput};
+/// use suada_tools::{FnTool, ToolCx, ToolError, ToolOutput};
 ///
 /// /// Look up a user.
 /// #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -33,7 +33,7 @@ use crate::tool::{Tool, ToolCx, ToolDescriptor, ToolDisplay, ToolOutput};
 ///     Ok::<_, ToolError>(ToolOutput::text(format!("found {}", a.user_id)))
 /// })?
 /// .with_cacheable(true);
-/// # Ok::<(), bonagent_tools::Error>(())
+/// # Ok::<(), suada_tools::Error>(())
 /// ```
 pub struct FnTool<A, F> {
     descriptor: ToolDescriptor,

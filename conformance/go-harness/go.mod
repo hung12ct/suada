@@ -1,4 +1,4 @@
-module github.com/hung12ct/bonagent/conformance/go-harness
+module github.com/hung12ct/suada/conformance/go-harness
 
 go 1.25.0
 

@@ -1,4 +1,4 @@
-//! Tools for bonagent agents.
+//! Tools for suada agents.
 //!
 //! - [`Tool`]: the object-safe trait the loop calls; [`FnTool`] builds one
 //!   from a typed async function, deriving its [`ToolSchema`].

@@ -2,8 +2,8 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use bonagent_core::BoxFuture;
 use serde_json::value::RawValue;
+use suada_core::BoxFuture;
 
 use crate::error::ToolError;
 use crate::schema::ToolSchema;
@@ -14,7 +14,7 @@ type Script = Box<dyn Fn(&str) -> Result<ToolOutput, ToolError> + Send + Sync>;
 /// A tool that answers from a script and records every call's arguments.
 ///
 /// ```
-/// use bonagent_tools::fake::FakeTool;
+/// use suada_tools::fake::FakeTool;
 ///
 /// let tool = FakeTool::new("echo").with_result("pong");
 /// assert_eq!(tool.calls(), 0);

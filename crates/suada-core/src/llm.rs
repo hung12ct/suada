@@ -52,7 +52,7 @@ impl<E: Embedder + ?Sized> Embedder for Arc<E> {
 ///   (a truncated response is a valid prefix) and were billed.
 ///
 /// ```
-/// use bonagent_core::{BoxStream, Delta, GenerateRequest, LlmError, LlmProvider};
+/// use suada_core::{BoxStream, Delta, GenerateRequest, LlmError, LlmProvider};
 ///
 /// struct Echo;
 ///

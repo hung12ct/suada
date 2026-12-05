@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use bonagent_core::Embedder;
+use suada_core::Embedder;
 
 use crate::error::Error;
 use crate::registry::Registry;
@@ -26,8 +26,8 @@ use crate::tool::ToolDescriptor;
 /// use std::num::NonZeroUsize;
 /// use std::sync::Arc;
 ///
-/// use bonagent_core::{BoxFuture, Embedder, LlmError};
-/// use bonagent_tools::{Registry, Selector};
+/// use suada_core::{BoxFuture, Embedder, LlmError};
+/// use suada_tools::{Registry, Selector};
 ///
 /// /// Toy embedder: one dimension per keyword.
 /// struct Keywords;
@@ -40,8 +40,8 @@ use crate::tool::ToolDescriptor;
 ///     }
 /// }
 ///
-/// # fn tools() -> Result<Registry, bonagent_tools::Error> {
-/// #     use bonagent_tools::{FnTool, ToolCx, ToolError, ToolOutput};
+/// # fn tools() -> Result<Registry, suada_tools::Error> {
+/// #     use suada_tools::{FnTool, ToolCx, ToolError, ToolOutput};
 /// #     #[derive(serde::Deserialize, schemars::JsonSchema)]
 /// #     struct Empty {}
 /// #     let mut b = Registry::builder();
@@ -60,9 +60,9 @@ use crate::tool::ToolDescriptor;
 /// let picked = selector.select("will it rain? weather please").await?;
 /// assert!(picked.get("get_weather").is_some());
 /// assert_eq!(picked.len(), 1);
-/// # Ok::<(), bonagent_tools::Error>(())
+/// # Ok::<(), suada_tools::Error>(())
 /// # })?;
-/// # Ok::<(), bonagent_tools::Error>(())
+/// # Ok::<(), suada_tools::Error>(())
 /// ```
 pub struct Selector {
     registry: Registry,

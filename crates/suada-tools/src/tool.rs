@@ -4,8 +4,8 @@ use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
-use bonagent_core::{BoxFuture, ContentPart, ToolSpec};
 use serde_json::value::RawValue;
+use suada_core::{BoxFuture, ContentPart, ToolSpec};
 
 use crate::error::ToolError;
 use crate::schema::ToolSchema;

@@ -1,4 +1,7 @@
-# bonagent
+# suada
+
+*Sữa đá*: Vietnamese iced milk coffee, several ingredients blended into one
+drink. suada blends models, tools and sub-agents into one agent.
 
 A Rust library for building LLM agents: a deterministic ReAct loop, parallel tool
 execution, typed event streaming, sub-agents, human-in-the-loop approvals, and

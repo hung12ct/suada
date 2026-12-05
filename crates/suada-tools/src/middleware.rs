@@ -7,8 +7,8 @@
 //! ```
 //! use std::time::Duration;
 //!
-//! use bonagent_tools::middleware::{RateLimit, SchemaValidation, Timeout};
-//! use bonagent_tools::{FnTool, Registry, ToolCx, ToolError, ToolOutput};
+//! use suada_tools::middleware::{RateLimit, SchemaValidation, Timeout};
+//! use suada_tools::{FnTool, Registry, ToolCx, ToolError, ToolOutput};
 //!
 //! #[derive(serde::Deserialize, schemars::JsonSchema)]
 //! struct Query {
@@ -27,7 +27,7 @@
 //!     .layer(&SchemaValidation);
 //! let registry = builder.build()?;
 //! assert_eq!(registry.len(), 1);
-//! # Ok::<(), bonagent_tools::Error>(())
+//! # Ok::<(), suada_tools::Error>(())
 //! ```
 
 use std::borrow::Cow;
@@ -35,8 +35,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bonagent_core::BoxFuture;
 use serde_json::value::RawValue;
+use suada_core::BoxFuture;
 use tokio::time::Instant;
 
 use crate::error::ToolError;

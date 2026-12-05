@@ -15,7 +15,7 @@
 //! not break the call site.
 //!
 //! ```
-//! use bonagent_core::event::{ContentEvent, Event, EventKind};
+//! use suada_core::event::{ContentEvent, Event, EventKind};
 //!
 //! let ev: Event = serde_json::from_str(r#"{"type":"content","payload":{"text":"hi"}}"#)?;
 //! if let EventKind::Content(c) = &ev.kind {

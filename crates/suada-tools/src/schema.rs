@@ -17,7 +17,7 @@ use crate::error::Error;
 /// unchanged and the registry never re-serializes it.
 ///
 /// ```
-/// use bonagent_tools::ToolSchema;
+/// use suada_tools::ToolSchema;
 ///
 /// /// Arguments of a web search.
 /// #[derive(schemars::JsonSchema, serde::Deserialize)]
@@ -31,7 +31,7 @@ use crate::error::Error;
 /// let schema = ToolSchema::for_type::<SearchArgs>()?;
 /// let value = schema.to_value();
 /// assert_eq!(value["required"], serde_json::json!(["query"]));
-/// # Ok::<(), bonagent_tools::Error>(())
+/// # Ok::<(), suada_tools::Error>(())
 /// ```
 #[derive(Clone)]
 pub struct ToolSchema {

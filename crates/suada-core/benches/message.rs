@@ -1,13 +1,13 @@
 //! (De)serialization cost of history and events, the per-turn work of every
-//! storage backend and SSE relay. Run with `cargo bench -p bonagent-core`;
+//! storage backend and SSE relay. Run with `cargo bench -p suada-core`;
 //! the allocation columns come from divan's counting allocator.
 
 // Benches are not library code: a panic here is a failed run, nothing more.
 #![expect(clippy::unwrap_used)]
 
-use bonagent_core::event::{ContentEvent, Event, ToolCallEvent};
-use bonagent_core::{ContentPart, Message, Session, ToolCall};
 use divan::{AllocProfiler, Bencher, black_box};
+use suada_core::event::{ContentEvent, Event, ToolCallEvent};
+use suada_core::{ContentPart, Message, Session, ToolCall};
 
 #[global_allocator]
 static ALLOC: AllocProfiler = AllocProfiler::system();

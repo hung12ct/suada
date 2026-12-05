@@ -7,9 +7,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use bonagent_conformance::{Fixture, fixtures_root, load_dir, round_trip};
-use bonagent_core::Session;
-use bonagent_core::event::{Event, EventKind};
+use suada_conformance::{Fixture, fixtures_root, load_dir, round_trip};
+use suada_core::Session;
+use suada_core::event::{Event, EventKind};
 
 fn fixture(dir: &str, kind: &str) -> Fixture {
     load_dir(&fixtures_root().join(dir))

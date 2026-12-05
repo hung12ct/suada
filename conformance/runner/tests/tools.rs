@@ -7,14 +7,14 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use bonagent_conformance::{Fixture, fixtures_root, load_dir};
-use bonagent_core::{BoxFuture, Embedder, LlmError};
-use bonagent_tools::fake::FakeTool;
-use bonagent_tools::middleware::{SchemaValidation, chain};
-use bonagent_tools::{Error, Registry, Selector, Tool, ToolCx, ToolSchema};
 use schemars::JsonSchema;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
+use suada_conformance::{Fixture, fixtures_root, load_dir};
+use suada_core::{BoxFuture, Embedder, LlmError};
+use suada_tools::fake::FakeTool;
+use suada_tools::middleware::{SchemaValidation, chain};
+use suada_tools::{Error, Registry, Selector, Tool, ToolCx, ToolSchema};
 
 fn fixture(kind: &str) -> Fixture {
     load_dir(&fixtures_root().join("tools"))

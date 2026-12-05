@@ -1,6 +1,6 @@
 [package]
-name = "bonagent-core"
-description = "Core types for bonagent: messages, events, and the LLM provider contract."
+name = "suada-core"
+description = "Core types for suada: messages, events, and the LLM provider contract."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-//! `bonagent` is an LLM agent library: a deterministic `ReAct` loop with
+//! `suada` is an LLM agent library: a deterministic `ReAct` loop with
 //! parallel tool execution, typed event streaming, sub-agents, human-in-the-loop
 //! approvals, and token-budget-aware context management.
 //!
@@ -6,5 +6,5 @@
 //! root and the tool layer as [`tools`]. See `PLAN.md` in the repository
 //! for the roadmap.
 
-pub use bonagent_core::*;
-pub use bonagent_tools as tools;
+pub use suada_core::*;
+pub use suada_tools as tools;

@@ -7,7 +7,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/hung12ct/bonagent"
+repository = "https://github.com/hung12ct/suada"
 authors = ["Hung Nguyen"]
 
 [workspace.dependencies]
@@ -23,8 +23,8 @@ thiserror = "2"
 tokio = { version = "1.54", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
-bonagent-core = { path = "crates/bonagent-core", version = "0.0.0" }
-bonagent-tools = { path = "crates/bonagent-tools", version = "0.0.0" }
+suada-core = { path = "crates/suada-core", version = "0.0.0" }
+suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

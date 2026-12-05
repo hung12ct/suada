@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
-use bonagent_core::LlmError;
+use suada_core::LlmError;
 
 /// A registry, schema or selector could not be built.
 #[derive(Debug, thiserror::Error)]
@@ -58,7 +58,7 @@ pub enum ToolErrorKind {
 /// if any, is for logs.
 ///
 /// ```
-/// use bonagent_tools::{ToolError, ToolErrorKind};
+/// use suada_tools::{ToolError, ToolErrorKind};
 ///
 /// let err = ToolError::transient("search backend rate-limited us")
 ///     .with_source(std::io::Error::other("429"));

@@ -1,7 +1,7 @@
 //! Phase 0 smoke test: the Go harness output is present, well-formed, and
 //! produced by a single pinned reference version.
 
-use bonagent_conformance::{fixtures_root, load_dir};
+use suada_conformance::{fixtures_root, load_dir};
 
 #[test]
 fn smoke_fixtures_load() {

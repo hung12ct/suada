@@ -1,5 +1,5 @@
 [package]
-name = "bonagent"
+name = "suada"
 description = "Deterministic, production-grade LLM agent loops: tools, streaming, sub-agents, HITL, context budgeting."
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-bonagent-core.workspace = true
-bonagent-tools.workspace = true
+suada-core.workspace = true
+suada-tools.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-//! Core types shared by every bonagent crate: conversation [`Message`]s,
+//! Core types shared by every suada crate: conversation [`Message`]s,
 //! streamed [`event::Event`]s, and the [`LlmProvider`] contract that
 //! provider crates implement.
 //!
