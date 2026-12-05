@@ -9,7 +9,13 @@
 //! future: nothing is spawned, so dropping a run cancels its calls. Results
 //! are stored in call order as each one finishes. With
 //! [`AgentBuilder::speculative_tools`], safe calls start while the model is
-//! still streaming.
+//! still streaming. A call may take another call's output as an argument
+//! (`<output_of:ID.field>`); such calls run in a later wave, once what they
+//! reference has finished.
+//!
+//! A failed model call can be retried ([`AgentBuilder::retry`]), and a tool
+//! that half-succeeds is reported on a `DegradedEvent` before the run
+//! ends.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
@@ -17,12 +23,16 @@
 
 mod agent;
 mod error;
+mod hint;
+mod retry;
 mod sink;
 mod text;
 mod turn;
 
 pub use agent::{Agent, AgentBuilder};
 pub use error::AgentError;
+pub use hint::{ToolErrorContext, ToolErrorFormatter};
+pub use retry::RetryPolicy;
 pub use sink::RunStream;
 
 #[cfg(test)]
@@ -33,6 +43,9 @@ mod tests {
         fn check_send<T: Send>() {}
         check::<crate::Agent>();
         check::<crate::AgentError>();
+        check::<crate::RetryPolicy>();
+        check::<crate::ToolErrorContext<'_>>();
+        check::<Box<dyn crate::ToolErrorFormatter>>();
         check_send::<crate::RunStream>();
     }
 

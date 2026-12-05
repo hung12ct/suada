@@ -10,6 +10,8 @@ use suada_core::{LlmProvider, Message, SessionManager};
 use suada_tools::Registry;
 
 use crate::error::AgentError;
+use crate::hint::ToolErrorFormatter;
+use crate::retry::RetryPolicy;
 use crate::sink::{AnswerSink, Queue, RunStream, Sink as _, StreamSink};
 use crate::turn::Turn;
 
@@ -54,6 +56,11 @@ pub(crate) struct Inner {
     pub(crate) tools: Registry,
     pub(crate) max_iters: NonZeroU32,
     pub(crate) limits: ToolLimits,
+    pub(crate) retry: Option<RetryPolicy>,
+    /// Whether requests carry the tool-chaining hint: enabled, and the
+    /// agent has two or more tools to chain.
+    pub(crate) chaining_hint: bool,
+    pub(crate) error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -68,6 +75,9 @@ impl Agent {
             tools: Registry::default(),
             max_iters: DEFAULT_MAX_ITERS,
             limits: ToolLimits::default(),
+            retry: None,
+            chaining_hint: true,
+            error_formatter: None,
             emit_thoughts: true,
         }
     }
@@ -140,6 +150,12 @@ impl fmt::Debug for Agent {
             .field("tools", &self.inner.tools)
             .field("max_iters", &self.inner.max_iters)
             .field("limits", &self.inner.limits)
+            .field("retry", &self.inner.retry)
+            .field("chaining_hint", &self.inner.chaining_hint)
+            .field(
+                "tool_error_formatter",
+                &self.inner.error_formatter.is_some(),
+            )
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -153,6 +169,9 @@ pub struct AgentBuilder {
     tools: Registry,
     max_iters: NonZeroU32,
     limits: ToolLimits,
+    retry: Option<RetryPolicy>,
+    chaining_hint: bool,
+    error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     emit_thoughts: bool,
 }
 
@@ -249,6 +268,30 @@ impl AgentBuilder {
         self
     }
 
+    /// Retries a model call that failed with a transient error; see
+    /// [`RetryPolicy`]. Off by default: a failed call ends the run.
+    pub const fn retry(mut self, policy: RetryPolicy) -> Self {
+        self.retry = Some(policy);
+        self
+    }
+
+    /// Whether requests tell the model it may chain tool calls within one
+    /// turn by writing `<output_of:ID.field>` in an argument. On by default;
+    /// sent only when the agent has two or more tools and no system
+    /// message already mentions `<output_of:`. References are resolved
+    /// either way.
+    pub const fn tool_chaining_hint(mut self, enable: bool) -> Self {
+        self.chaining_hint = enable;
+        self
+    }
+
+    /// Shapes the result the model reads for a failed tool call, in place
+    /// of the default recovery hint; see [`ToolErrorFormatter`].
+    pub fn tool_error_formatter(mut self, formatter: impl ToolErrorFormatter + 'static) -> Self {
+        self.error_formatter = Some(Box::new(formatter));
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -263,9 +306,12 @@ impl AgentBuilder {
             inner: Arc::new(Inner {
                 llm: self.llm,
                 sessions: self.sessions,
+                chaining_hint: self.chaining_hint && self.tools.len() >= 2,
                 tools: self.tools,
                 max_iters: self.max_iters,
                 limits: self.limits,
+                retry: self.retry,
+                error_formatter: self.error_formatter,
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -279,6 +325,9 @@ impl fmt::Debug for AgentBuilder {
             .field("tools", &self.tools)
             .field("max_iters", &self.max_iters)
             .field("limits", &self.limits)
+            .field("retry", &self.retry)
+            .field("chaining_hint", &self.chaining_hint)
+            .field("tool_error_formatter", &self.error_formatter.is_some())
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

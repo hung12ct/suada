@@ -18,7 +18,8 @@ pub enum AgentError {
     /// carry on with work that would not be on record.
     #[error("agent: save history")]
     SaveHistory(#[source] SessionError),
-    /// The model call failed.
+    /// The model call failed, after any retries the
+    /// [`RetryPolicy`](crate::RetryPolicy) allowed.
     #[error("agent: LLM generation failed")]
     Llm(#[source] LlmError),
     /// The iteration cap was reached while the model still wanted tools.

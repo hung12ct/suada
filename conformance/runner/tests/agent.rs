@@ -1,7 +1,9 @@
-//! Phase 4a/4b gate: the agent loop streams the same events, sends the
+//! Phase 4a–4c gate: the agent loop streams the same events, sends the
 //! same requests and stores the same history as the Go reference's
-//! `AgentLoop`, including concurrent tool waves, call caps and speculative
-//! tool execution.
+//! `AgentLoop`, including concurrent tool waves, call caps, speculative
+//! tool execution, model-call retry, tool chaining through `<output_of:>`
+//! references, partial-success (degraded) results and a custom tool-error
+//! formatter.
 //!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
@@ -9,7 +11,7 @@
 //! virtual time, and a wait that would deadlock times out and fails the
 //! case. Correlation IDs are labelled after the call they answered
 //! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
-//! wave events is sorted, as the harness does. Three documented departures
+//! wave events is sorted, as the harness does. Five documented departures
 //! are mapped before comparing:
 //! - At the per-run tool-call cap Go ends the run with an error; Rust asks
 //!   the model once more with tools forbidden and the tool-budget hint, and
@@ -20,7 +22,10 @@
 //!   keeps `error` terminal and reports it as a `thought` with the same text.
 //! - Error messages carry the whole chain in both, but the provider and
 //!   store layers word their own errors, so a terminal error must match
-//!   Go's agent layer at the start and Go's root cause at the end.
+//!   Go's agent layer at the start and Go's root cause at the end. The
+//!   retry thought quotes the model-call error the same way.
+//! - Go reports a run's degradations after the terminal error (from a
+//!   defer); Rust keeps the error last and reports them just before it.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
@@ -34,7 +39,7 @@ use futures_util::{StreamExt as _, stream};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use suada_agent::Agent;
+use suada_agent::{Agent, RetryPolicy, ToolErrorContext};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
     BoxFuture, BoxStream, Delta, GenerateRequest, LlmError, LlmProvider, Message, SessionError,
@@ -42,7 +47,9 @@ use suada_core::{
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
-use suada_tools::{Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema};
+use suada_tools::{
+    Degradation, Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema,
+};
 use tokio::sync::watch;
 
 const SESSION: &str = "s-1";
@@ -78,6 +85,23 @@ struct Case {
     speculative_tools: bool,
     #[serde(default)]
     unordered_waves: bool,
+    #[serde(flatten)]
+    resilience: Resilience,
+}
+
+/// The Phase 4c knobs of a case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Resilience {
+    retry: Option<RetrySpec>,
+    chaining_hint: bool,
+    custom_error_hint: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RetrySpec {
+    max_retries: u32,
+    base_delay_ms: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -114,6 +138,16 @@ struct ToolSpec {
     delay_ms: u64,
     #[serde(default)]
     echo: bool,
+    degraded: Option<DegradedSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DegradedSpec {
+    reason: String,
+    #[serde(default)]
+    artifacts: Vec<String>,
+    #[serde(default)]
+    unreliable: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -128,11 +162,21 @@ struct Run {
 impl TurnSpec {
     /// Plays the turn as a streaming provider does: text, then each tool
     /// call as it completes, then (once `await_tool` has started, if set)
-    /// the usage.
+    /// the usage. A failing turn streams its text, if any, then fails.
     fn to_turn(&self, state: &Arc<CaseState>) -> Turn {
         if !self.error.is_empty() {
             let text = self.error.clone();
-            return Turn::fail(move || transport(text.clone()));
+            if self.content.is_empty() {
+                return Turn::fail(move || transport(text.clone()));
+            }
+            let content = self.content.clone();
+            return Turn::func(move |_| {
+                let items = [
+                    Ok(Delta::Text(content.clone())),
+                    Err(transport(text.clone())),
+                ];
+                Box::pin(stream::iter(items))
+            });
         }
         let mut head = Vec::new();
         if !self.content.is_empty() {
@@ -260,10 +304,18 @@ impl StubTool {
         if !spec.error.is_empty() {
             return Err(ToolError::other(spec.error.clone()));
         }
-        if spec.echo {
-            return Ok(ToolOutput::text(format!("{}:{args}", spec.result)));
+        let mut output = if spec.echo {
+            ToolOutput::text(format!("{}:{args}", spec.result))
+        } else {
+            ToolOutput::text(spec.result.clone())
+        };
+        if let Some(d) = &spec.degraded {
+            let mut degradation = Degradation::new(&d.reason);
+            degradation.artifacts.clone_from(&d.artifacts);
+            degradation.unreliable.clone_from(&d.unreliable);
+            output = output.with_degradation(degradation);
         }
-        Ok(ToolOutput::text(spec.result.clone()))
+        Ok(output)
     }
 }
 
@@ -413,6 +465,26 @@ fn assert_error_message(want: &str, got: &str, label: &str) {
     }
 }
 
+/// Checks a retry thought: Go's text, with the model-call error quoted
+/// as a chain that ends in Go's error.
+fn assert_retry_thought(want: &str, got: &str, label: &str) -> bool {
+    let split = |s: &str| -> Option<(String, String)> {
+        let rest = s.strip_prefix("LLM error (")?;
+        let (cause, tail) = rest.rsplit_once("). Retrying in ")?;
+        Some((cause.to_owned(), tail.to_owned()))
+    };
+    let Some((want_cause, want_tail)) = split(want) else {
+        return false;
+    };
+    let (got_cause, got_tail) = split(got).unwrap_or_else(|| panic!("{label}: {got:?}"));
+    assert_eq!(got_tail, want_tail, "{label}: retry thought");
+    assert!(
+        got_cause.ends_with(&format!(": {want_cause}")),
+        "{label}: retry cause {got_cause:?} does not wrap {want_cause:?}"
+    );
+    true
+}
+
 fn assert_events(want: &[Value], got: &[Value], label: &str) {
     let types = |evs: &[Value]| -> Vec<String> {
         evs.iter()
@@ -420,6 +492,12 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
             .collect()
     };
     let mut expected: Vec<Value> = want.to_vec();
+    if let [.., error, degraded] = expected.as_mut_slice()
+        && error["type"] == "error"
+        && degraded["type"] == "degraded"
+    {
+        std::mem::swap(error, degraded);
+    }
     let last = expected.len().saturating_sub(1);
     for (i, ev) in expected.iter_mut().enumerate() {
         if ev["type"] == "error" && i != last {
@@ -429,9 +507,16 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
     }
     assert_eq!(types(got), types(&expected), "{label}: event types");
     for (i, (w, g)) in expected.iter().zip(got).enumerate() {
+        let text = |v: &Value| {
+            v["payload"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let at = format!("{label}: event {i}");
         if w["type"] == "error" {
-            let text = |v: &Value| v["payload"]["message"].as_str().unwrap().to_owned();
-            assert_error_message(&text(w), &text(g), &format!("{label}: event {i}"));
+            assert_error_message(&text(w), &text(g), &at);
+        } else if w["type"] == "thought" && assert_retry_thought(&text(w), &text(g), &at) {
         } else {
             assert_eq!(g, w, "{label}: event {i}");
         }
@@ -556,7 +641,22 @@ fn build_agent(
     let mut builder = Agent::builder(llm, sessions)
         .tools(tools.build().unwrap())
         .max_iters(NonZeroU32::new(case.max_iters).unwrap())
-        .speculative_tools(case.speculative_tools);
+        .speculative_tools(case.speculative_tools)
+        .tool_chaining_hint(case.resilience.chaining_hint);
+    if let Some(retry) = &case.resilience.retry {
+        let policy = RetryPolicy::new(retry.max_retries)
+            .with_base_delay(Duration::from_millis(retry.base_delay_ms));
+        builder = builder.retry(policy);
+    }
+    if case.resilience.custom_error_hint {
+        // The harness's `customErrorHint`.
+        builder = builder.tool_error_formatter(|cx: &ToolErrorContext<'_>| {
+            format!(
+                "custom: {} failed at iteration {} with args {}: {}",
+                cx.tool, cx.iteration, cx.arguments, cx.error
+            )
+        });
+    }
     if let Some(parallel) = case.max_parallel_tool_calls {
         // Go: 0 means unlimited.
         builder = builder.max_parallel_tool_calls(NonZeroUsize::new(parallel));
@@ -592,6 +692,15 @@ async fn agent_loop_matches_go() {
 async fn agent_tool_execution_matches_go() {
     let cases = load_cases("agent.tools");
     assert!(cases.len() >= 7, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_resilience_matches_go() {
+    let cases = load_cases("agent.resilience");
+    assert!(cases.len() >= 12, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }

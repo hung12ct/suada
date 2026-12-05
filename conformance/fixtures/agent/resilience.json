@@ -1,0 +1,1594 @@
+{
+  "name": "resilience",
+  "kind": "agent.resilience",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "retry_recovers",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "error": "overloaded"
+        },
+        {
+          "content": "Recovered.",
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12
+          }
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "LLM error (overloaded). Retrying in 1ms (attempt 1/2)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Recovered."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 10,
+                  "completion_tokens": 2,
+                  "total_tokens": 12
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Recovered."
+            }
+          ]
+        }
+      ],
+      "retry": {
+        "max_retries": 2,
+        "base_delay_ms": 1
+      }
+    },
+    {
+      "name": "retry_backoff_doubles",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "error": "e1"
+        },
+        {
+          "error": "e2"
+        },
+        {
+          "error": "e3"
+        },
+        {
+          "content": "Third time lucky."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "LLM error (e1). Retrying in 1ms (attempt 1/3)..."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "LLM error (e2). Retrying in 2ms (attempt 2/3)..."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "LLM error (e3). Retrying in 4ms (attempt 3/3)..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Third time lucky."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Third time lucky."
+            }
+          ]
+        }
+      ],
+      "retry": {
+        "max_retries": 3,
+        "base_delay_ms": 1
+      }
+    },
+    {
+      "name": "retry_exhausted",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "error": "boom1"
+        },
+        {
+          "error": "boom2"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "LLM error (boom1). Retrying in 1ms (attempt 1/1)..."
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: boom2"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      ],
+      "retry": {
+        "max_retries": 1,
+        "base_delay_ms": 1
+      }
+    },
+    {
+      "name": "retry_skipped_after_partial_content",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Half an ans",
+          "error": "connection reset"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Half an ans"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: connection reset"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      ],
+      "retry": {
+        "max_retries": 2,
+        "base_delay_ms": 1
+      }
+    },
+    {
+      "name": "tool_chaining",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "t2",
+              "name": "fetch_orders",
+              "args": "{\"user_id\":<output_of:t1.id>,\"user\":\"<output_of:t1>\",\"age\":<output_of:t1.age>,\"missing\":<output_of:t1.nope>}"
+            },
+            {
+              "id": "t1",
+              "name": "fetch_user",
+              "args": "{\"id\":1}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 9,
+            "total_tokens": 29
+          }
+        },
+        {
+          "content": "Jane has orders.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 4,
+            "total_tokens": 44
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "fetch_user",
+          "result": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}"
+        },
+        {
+          "name": "fetch_orders",
+          "result": "orders",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "orders for user 1"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t2",
+                "name": "fetch_orders",
+                "args": "{\"user_id\":\u003coutput_of:t1.id\u003e,\"user\":\"\u003coutput_of:t1\u003e\",\"age\":\u003coutput_of:t1.age\u003e,\"missing\":\u003coutput_of:t1.nope\u003e}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 20,
+                  "completion_tokens": 9,
+                  "total_tokens": 29
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-t2",
+                "name": "fetch_orders",
+                "args": "{\"user_id\":\"abc123\",\"user\":{\"age\":41,\"id\":\"abc123\",\"name\":\"Jane\"},\"age\":41,\"missing\":null}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Jane has orders."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 4,
+                  "total_tokens": 44
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nWhen one tool's output is needed as an argument to another tool in the same turn, embed a reference of the form <output_of:<tool_call_id>.<field>> directly in the dependent tool's arguments instead of waiting for a second round-trip. The system runs dependencies first, substitutes the JSON value in place, and then runs the dependent call. Example: [{\"id\":\"t1\",\"name\":\"fetch_user\",\"args\":{\"id\":1}},{\"id\":\"t2\",\"name\":\"fetch_orders\",\"args\":{\"user_id\":<output_of:t1.user_id>}}]. Use the exact tool_call_id you assigned (e.g. \"t1\"). Omit the field suffix (<output_of:t1>) to inject the full output object. If a call has no dependencies, emit it normally — calls in the same wave still run in parallel."
+              },
+              {
+                "role": "user",
+                "content": "orders for user 1"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nWhen one tool's output is needed as an argument to another tool in the same turn, embed a reference of the form <output_of:<tool_call_id>.<field>> directly in the dependent tool's arguments instead of waiting for a second round-trip. The system runs dependencies first, substitutes the JSON value in place, and then runs the dependent call. Example: [{\"id\":\"t1\",\"name\":\"fetch_user\",\"args\":{\"id\":1}},{\"id\":\"t2\",\"name\":\"fetch_orders\",\"args\":{\"user_id\":<output_of:t1.user_id>}}]. Use the exact tool_call_id you assigned (e.g. \"t1\"). Omit the field suffix (<output_of:t1>) to inject the full output object. If a call has no dependencies, emit it normally — calls in the same wave still run in parallel."
+              },
+              {
+                "role": "user",
+                "content": "orders for user 1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "t2",
+                    "name": "fetch_orders",
+                    "arguments": "{\"user_id\":<output_of:t1.id>,\"user\":\"<output_of:t1>\",\"age\":<output_of:t1.age>,\"missing\":<output_of:t1.nope>}"
+                  },
+                  {
+                    "id": "t1",
+                    "name": "fetch_user",
+                    "arguments": "{\"id\":1}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "orders:{\"user_id\":\"abc123\",\"user\":{\"age\":41,\"id\":\"abc123\",\"name\":\"Jane\"},\"age\":41,\"missing\":null}",
+                "tool_call_id": "t2",
+                "correlation_id": "corr-t2"
+              },
+              {
+                "role": "tool",
+                "content": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}",
+                "tool_call_id": "t1",
+                "correlation_id": "corr-t1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "orders for user 1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "t2",
+                  "name": "fetch_orders",
+                  "arguments": "{\"user_id\":<output_of:t1.id>,\"user\":\"<output_of:t1>\",\"age\":<output_of:t1.age>,\"missing\":<output_of:t1.nope>}"
+                },
+                {
+                  "id": "t1",
+                  "name": "fetch_user",
+                  "arguments": "{\"id\":1}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "orders:{\"user_id\":\"abc123\",\"user\":{\"age\":41,\"id\":\"abc123\",\"name\":\"Jane\"},\"age\":41,\"missing\":null}",
+              "tool_call_id": "t2",
+              "correlation_id": "corr-t2"
+            },
+            {
+              "role": "tool",
+              "content": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}",
+              "tool_call_id": "t1",
+              "correlation_id": "corr-t1"
+            },
+            {
+              "role": "assistant",
+              "content": "Jane has orders."
+            }
+          ]
+        }
+      ],
+      "chaining_hint": true
+    },
+    {
+      "name": "chaining_hint_without_system_prompt",
+      "max_iters": 15,
+      "seed": null,
+      "script": [
+        {
+          "content": "Hello."
+        }
+      ],
+      "tools": [
+        {
+          "name": "fetch_user",
+          "result": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}"
+        },
+        {
+          "name": "fetch_orders",
+          "result": "orders",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "When one tool's output is needed as an argument to another tool in the same turn, embed a reference of the form <output_of:<tool_call_id>.<field>> directly in the dependent tool's arguments instead of waiting for a second round-trip. The system runs dependencies first, substitutes the JSON value in place, and then runs the dependent call. Example: [{\"id\":\"t1\",\"name\":\"fetch_user\",\"args\":{\"id\":1}},{\"id\":\"t2\",\"name\":\"fetch_orders\",\"args\":{\"user_id\":<output_of:t1.user_id>}}]. Use the exact tool_call_id you assigned (e.g. \"t1\"). Omit the field suffix (<output_of:t1>) to inject the full output object. If a call has no dependencies, emit it normally — calls in the same wave still run in parallel."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ]
+        }
+      ],
+      "chaining_hint": true
+    },
+    {
+      "name": "chaining_hint_needs_two_tools",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hello."
+        }
+      ],
+      "tools": [
+        {
+          "name": "fetch_user",
+          "result": "{}"
+        }
+      ],
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ]
+        }
+      ],
+      "chaining_hint": true
+    },
+    {
+      "name": "chaining_unknown_reference",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "t1",
+              "name": "fetch_user",
+              "args": "{\"id\":1}"
+            },
+            {
+              "id": "t2",
+              "name": "fetch_orders",
+              "args": "{\"user_id\":<output_of:t9.id>}"
+            }
+          ]
+        },
+        {
+          "content": "t9 does not exist."
+        }
+      ],
+      "tools": [
+        {
+          "name": "fetch_user",
+          "result": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}"
+        },
+        {
+          "name": "fetch_orders",
+          "result": "orders",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "orders"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t2",
+                "name": "fetch_orders",
+                "args": "{\"user_id\":\u003coutput_of:t9.id\u003e}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Tool scheduler: agent: scheduleToolCalls: call \"t2\" references unknown ID \"t9\" — running all calls in one wave."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Tool scheduler: substitution for \"fetch_orders\" failed: agent: substituteRefs: unknown tool-call reference \"t9\" — skipping execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "t9 does not exist."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "orders"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "orders"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "t1",
+                    "name": "fetch_user",
+                    "arguments": "{\"id\":1}"
+                  },
+                  {
+                    "id": "t2",
+                    "name": "fetch_orders",
+                    "arguments": "{\"user_id\":<output_of:t9.id>}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}",
+                "tool_call_id": "t1",
+                "correlation_id": "corr-t1"
+              },
+              {
+                "role": "tool",
+                "content": "{\"error\":\"tool scheduler: failed to resolve \\u003coutput_of:...\\u003e reference for \\\"fetch_orders\\\": agent: substituteRefs: unknown tool-call reference \\\"t9\\\". Verify the referenced tool call ID exists and completed without error before re-issuing.\"}",
+                "tool_call_id": "t2",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "orders"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "t1",
+                  "name": "fetch_user",
+                  "arguments": "{\"id\":1}"
+                },
+                {
+                  "id": "t2",
+                  "name": "fetch_orders",
+                  "arguments": "{\"user_id\":<output_of:t9.id>}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "{\"id\":\"abc123\",\"name\":\"Jane\",\"age\":41}",
+              "tool_call_id": "t1",
+              "correlation_id": "corr-t1"
+            },
+            {
+              "role": "tool",
+              "content": "{\"error\":\"tool scheduler: failed to resolve \\u003coutput_of:...\\u003e reference for \\\"fetch_orders\\\": agent: substituteRefs: unknown tool-call reference \\\"t9\\\". Verify the referenced tool call ID exists and completed without error before re-issuing.\"}",
+              "tool_call_id": "t2",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "t9 does not exist."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "chaining_failed_dependency",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "t1",
+              "name": "fetch_user",
+              "args": "{\"id\":1}"
+            },
+            {
+              "id": "t2",
+              "name": "fetch_orders",
+              "args": "{\"user_id\":<output_of:t1.id>}"
+            }
+          ]
+        },
+        {
+          "content": "The lookup failed."
+        }
+      ],
+      "tools": [
+        {
+          "name": "fetch_user",
+          "error": "user service down"
+        },
+        {
+          "name": "fetch_orders",
+          "result": "orders",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "orders"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "t2",
+                "name": "fetch_orders",
+                "args": "{\"user_id\":\u003coutput_of:t1.id\u003e}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-t1",
+                "name": "fetch_user",
+                "args": "{\"id\":1}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Tool scheduler: substitution for \"fetch_orders\" failed: agent: substituteRefs: unknown tool-call reference \"t1\" — skipping execution."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "The lookup failed."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "orders"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "orders"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "t1",
+                    "name": "fetch_user",
+                    "arguments": "{\"id\":1}"
+                  },
+                  {
+                    "id": "t2",
+                    "name": "fetch_orders",
+                    "arguments": "{\"user_id\":<output_of:t1.id>}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[TOOL_ERROR] The tool `fetch_user` failed:\nuser service down\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+                "tool_call_id": "t1",
+                "is_error": true,
+                "correlation_id": "corr-t1"
+              },
+              {
+                "role": "tool",
+                "content": "{\"error\":\"tool scheduler: failed to resolve \\u003coutput_of:...\\u003e reference for \\\"fetch_orders\\\": agent: substituteRefs: unknown tool-call reference \\\"t1\\\". Verify the referenced tool call ID exists and completed without error before re-issuing.\"}",
+                "tool_call_id": "t2",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "orders"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "t1",
+                  "name": "fetch_user",
+                  "arguments": "{\"id\":1}"
+                },
+                {
+                  "id": "t2",
+                  "name": "fetch_orders",
+                  "arguments": "{\"user_id\":<output_of:t1.id>}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[TOOL_ERROR] The tool `fetch_user` failed:\nuser service down\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+              "tool_call_id": "t1",
+              "is_error": true,
+              "correlation_id": "corr-t1"
+            },
+            {
+              "role": "tool",
+              "content": "{\"error\":\"tool scheduler: failed to resolve \\u003coutput_of:...\\u003e reference for \\\"fetch_orders\\\": agent: substituteRefs: unknown tool-call reference \\\"t1\\\". Verify the referenced tool call ID exists and completed without error before re-issuing.\"}",
+              "tool_call_id": "t2",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "The lookup failed."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "degraded_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "publish",
+              "args": "{\"post\":\"hello\"}"
+            }
+          ]
+        },
+        {
+          "content": "Published; the index needs a rebuild."
+        }
+      ],
+      "tools": [
+        {
+          "name": "publish",
+          "result": "posted",
+          "degraded": {
+            "reason": "search index update failed",
+            "artifacts": [
+              "post/42"
+            ],
+            "unreliable": [
+              "search index"
+            ]
+          }
+        }
+      ],
+      "inputs": [
+        "publish hello"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "publish",
+                "args": "{\"post\":\"hello\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "publish",
+                "args": "{\"post\":\"hello\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Published; the index needs a rebuild."
+              }
+            },
+            {
+              "type": "degraded",
+              "payload": {
+                "units": [
+                  {
+                    "tool": "publish",
+                    "reason": "search index update failed",
+                    "artifacts": [
+                      "post/42"
+                    ],
+                    "unreliable": [
+                      "search index"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish hello"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish hello"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "publish",
+                    "arguments": "{\"post\":\"hello\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "posted\n\n[System: partial success] search index update failed\nLanded and must NOT be retried or discarded: post/42\nNow unreliable — treat as suspect and repair before relying on it: search index",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "publish hello"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "publish",
+                  "arguments": "{\"post\":\"hello\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "posted\n\n[System: partial success] search index update failed\nLanded and must NOT be retried or discarded: post/42\nNow unreliable — treat as suspect and repair before relying on it: search index",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Published; the index needs a rebuild."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "degraded_then_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "publish",
+              "args": "{\"post\":\"hello\"}"
+            }
+          ]
+        },
+        {
+          "error": "boom"
+        }
+      ],
+      "tools": [
+        {
+          "name": "publish",
+          "result": "posted",
+          "degraded": {
+            "reason": "cache not warmed"
+          }
+        }
+      ],
+      "inputs": [
+        "publish hello"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "publish",
+                "args": "{\"post\":\"hello\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "publish",
+                "args": "{\"post\":\"hello\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: boom"
+              }
+            },
+            {
+              "type": "degraded",
+              "payload": {
+                "units": [
+                  {
+                    "tool": "publish",
+                    "reason": "cache not warmed"
+                  }
+                ]
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish hello"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish hello"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "publish",
+                    "arguments": "{\"post\":\"hello\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "posted\n\n[System: partial success] cache not warmed",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "publish hello"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "publish",
+                  "arguments": "{\"post\":\"hello\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "posted\n\n[System: partial success] cache not warmed",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "custom_error_hint",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "write",
+              "args": "{\"path\":\"/x\"}"
+            }
+          ]
+        },
+        {
+          "content": "The disk is full."
+        }
+      ],
+      "tools": [
+        {
+          "name": "write",
+          "error": "disk full"
+        }
+      ],
+      "inputs": [
+        "save it"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "write",
+                "args": "{\"path\":\"/x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "write",
+                "args": "{\"path\":\"/x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "The disk is full."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "save it"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "save it"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "custom: write failed at iteration 0 with args {\"path\":\"/x\"}: disk full",
+                "tool_call_id": "c1",
+                "is_error": true,
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "save it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "custom: write failed at iteration 0 with args {\"path\":\"/x\"}: disk full",
+              "tool_call_id": "c1",
+              "is_error": true,
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "The disk is full."
+            }
+          ]
+        }
+      ],
+      "custom_error_hint": true
+    }
+  ]
+}

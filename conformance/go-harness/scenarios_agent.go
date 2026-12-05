@@ -40,6 +40,26 @@ type agentCase struct {
 	// so each contiguous run of wave events is sorted (see sortWaveEvents)
 	// here and in the Rust runner. History order is still exact.
 	UnorderedWaves bool `json:"unordered_waves,omitempty"`
+
+	// Resilience knobs (Phase 4c).
+	Retry *retrySpec `json:"retry,omitempty"`
+	// ChainingHint turns on the tool-chaining system hint, which every
+	// other case disables.
+	ChainingHint bool `json:"chaining_hint,omitempty"`
+	// CustomErrorHint installs customErrorHint as the tool-error formatter.
+	CustomErrorHint bool `json:"custom_error_hint,omitempty"`
+}
+
+// retrySpec is AgentLoop.Retry with the delay in milliseconds.
+type retrySpec struct {
+	MaxRetries  int `json:"max_retries"`
+	BaseDelayMs int `json:"base_delay_ms"`
+}
+
+// customErrorHint is the formatter CustomErrorHint installs; the Rust
+// runner installs the same format.
+func customErrorHint(c agent.ToolErrorContext) string {
+	return fmt.Sprintf("custom: %s failed at iteration %d with args %s: %v", c.ToolName, c.Iteration, c.ArgsJSON, c.Cause)
 }
 
 // turnSpec is one scripted model reply.
@@ -47,7 +67,9 @@ type turnSpec struct {
 	Content   string            `json:"content,omitempty"`
 	ToolCalls []toolCallRecord  `json:"tool_calls,omitempty"`
 	Usage     *agent.TokenUsage `json:"usage,omitempty"`
-	Error     string            `json:"error,omitempty"`
+	// Error fails the turn. With Content it fails after streaming the
+	// text, the shape of a response cut mid-answer.
+	Error string `json:"error,omitempty"`
 	// AwaitTool holds the response open until a call to this tool has
 	// started, proving it ran while the model was still streaming. The
 	// turn fails if it does not start within syncTimeout.
@@ -72,6 +94,15 @@ type toolSpec struct {
 	// one wave answer differently and the anti-loop detector (Phase 4d)
 	// stays quiet.
 	Echo bool `json:"echo,omitempty"`
+	// Degraded makes a successful call report a partial success.
+	Degraded *degradedSpec `json:"degraded,omitempty"`
+}
+
+// degradedSpec is a tools.Degradation.
+type degradedSpec struct {
+	Reason     string   `json:"reason"`
+	Artifacts  []string `json:"artifacts,omitempty"`
+	Unreliable []string `json:"unreliable,omitempty"`
 }
 
 // syncTimeout bounds every wait a scenario sets up, so a loop that does
@@ -94,8 +125,14 @@ type agentRun struct {
 // The Anthropic adapter is the Go provider that announces ready calls; the
 // stock llmfake turn does not, so speculation could not be recorded.
 func (t turnSpec) toTurn(st *caseState) llmfake.Turn {
-	if t.Error != "" {
+	if t.Error != "" && t.Content == "" {
 		return llmfake.Turn{Err: errors.New(t.Error)}
+	}
+	if t.Error != "" {
+		return llmfake.Turn{Func: func(_ context.Context, _ []history.Message, _ *tools.Registry, stream chan<- agent.StreamEvent) (agent.LLMResult, error) {
+			stream <- agent.Event(agent.ContentEvent{Text: t.Content})
+			return agent.LLMResult{}, errors.New(t.Error)
+		}}
 	}
 	return llmfake.Turn{Func: func(ctx context.Context, _ []history.Message, _ *tools.Registry, stream chan<- agent.StreamEvent) (agent.LLMResult, error) {
 		res := agent.LLMResult{Content: t.Content}
@@ -242,10 +279,14 @@ func (t stubTool) Execute(ctx context.Context, args string) (tools.Result, error
 	if t.spec.Error != "" {
 		return tools.Result{}, errors.New(t.spec.Error)
 	}
+	res := tools.Text(t.spec.Result)
 	if t.spec.Echo {
-		return tools.Text(t.spec.Result + ":" + args), nil
+		res = tools.Text(t.spec.Result + ":" + args)
 	}
-	return tools.Text(t.spec.Result), nil
+	if d := t.spec.Degraded; d != nil {
+		res.Degraded = &tools.Degradation{Reason: d.Reason, Artifacts: d.Artifacts, Unreliable: d.Unreliable}
+	}
+	return res, nil
 }
 
 // recordingProvider keeps a copy of every message list it is sent.
@@ -304,13 +345,19 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	loop := agent.NewAgentLoop(sessions, reg, llm)
 	loop.MaxIters = c.MaxIters
 	loop.AutoCacheSystem = false
-	loop.DisableToolChainingHint = true
 	loop.MaxToolCallsPerTurn = c.MaxToolCallsPerTurn
 	if c.MaxParallelToolCalls != nil {
 		loop.MaxParallelToolCalls = *c.MaxParallelToolCalls
 	}
 	loop.MaxToolCallsPerSession = c.MaxToolCallsPerSession
 	loop.SpeculativeTools = c.SpeculativeTools
+	loop.DisableToolChainingHint = !c.ChainingHint
+	if r := c.Retry; r != nil {
+		loop.Retry = &agent.RetryConfig{MaxRetries: r.MaxRetries, BaseDelay: time.Duration(r.BaseDelayMs) * time.Millisecond}
+	}
+	if c.CustomErrorHint {
+		loop.ToolErrorHintFormatter = customErrorHint
+	}
 
 	labels := map[string]string{}
 	for _, input := range c.Inputs {
@@ -645,6 +692,128 @@ func agentTools() (any, error) {
 				{Name: "probe", Result: "ready"},
 			},
 			Inputs: []string{"probe, then wipe"},
+		},
+	}
+	out := make([]agentCase, 0, len(cases))
+	for _, c := range cases {
+		rec, err := runAgentCase(c)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c.Name, err)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// agentResilience records Phase 4c: LLM retry with backoff, tool chaining
+// through <output_of:...> references and its system hint, partial-success
+// (degraded) tool results, and a custom tool-error formatter.
+func agentResilience() (any, error) {
+	retry := func(n int) *retrySpec { return &retrySpec{MaxRetries: n, BaseDelayMs: 1} }
+	twoTools := []toolSpec{
+		{Name: "fetch_user", Result: `{"id":"abc123","name":"Jane","age":41}`},
+		{Name: "fetch_orders", Result: "orders", Echo: true},
+	}
+	cases := []agentCase{
+		{
+			Name: "retry_recovers", MaxIters: 15, Seed: systemSeed, Retry: retry(2),
+			Script: []turnSpec{{Error: "overloaded"}, {Content: "Recovered.", Usage: usage(10, 2)}},
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "retry_backoff_doubles", MaxIters: 15, Seed: systemSeed, Retry: retry(3),
+			Script: []turnSpec{{Error: "e1"}, {Error: "e2"}, {Error: "e3"}, {Content: "Third time lucky."}},
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "retry_exhausted", MaxIters: 15, Seed: systemSeed, Retry: retry(1),
+			Script: []turnSpec{{Error: "boom1"}, {Error: "boom2"}},
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "retry_skipped_after_partial_content", MaxIters: 15, Seed: systemSeed, Retry: retry(2),
+			Script: []turnSpec{{Content: "Half an ans", Error: "connection reset"}},
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "tool_chaining", MaxIters: 15, Seed: systemSeed, ChainingHint: true,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("t2", "fetch_orders", `{"user_id":<output_of:t1.id>,"user":"<output_of:t1>","age":<output_of:t1.age>,"missing":<output_of:t1.nope>}`),
+					call("t1", "fetch_user", `{"id":1}`),
+				}, Usage: usage(20, 9)},
+				{Content: "Jane has orders.", Usage: usage(40, 4)},
+			},
+			Tools:  twoTools,
+			Inputs: []string{"orders for user 1"},
+		},
+		{
+			Name: "chaining_hint_without_system_prompt", MaxIters: 15, ChainingHint: true,
+			Script: []turnSpec{{Content: "Hello."}},
+			Tools:  twoTools,
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "chaining_hint_needs_two_tools", MaxIters: 15, Seed: systemSeed, ChainingHint: true,
+			Script: []turnSpec{{Content: "Hello."}},
+			Tools:  []toolSpec{{Name: "fetch_user", Result: "{}"}},
+			Inputs: []string{"hi"},
+		},
+		{
+			Name: "chaining_unknown_reference", MaxIters: 15, Seed: systemSeed,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("t1", "fetch_user", `{"id":1}`),
+					call("t2", "fetch_orders", `{"user_id":<output_of:t9.id>}`),
+				}},
+				{Content: "t9 does not exist."},
+			},
+			Tools:  twoTools,
+			Inputs: []string{"orders"},
+		},
+		{
+			Name: "chaining_failed_dependency", MaxIters: 15, Seed: systemSeed,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{
+					call("t1", "fetch_user", `{"id":1}`),
+					call("t2", "fetch_orders", `{"user_id":<output_of:t1.id>}`),
+				}},
+				{Content: "The lookup failed."},
+			},
+			Tools: []toolSpec{
+				{Name: "fetch_user", Error: "user service down"},
+				{Name: "fetch_orders", Result: "orders", Echo: true},
+			},
+			Inputs: []string{"orders"},
+		},
+		{
+			Name: "degraded_tool", MaxIters: 15, Seed: systemSeed,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{call("c1", "publish", `{"post":"hello"}`)}},
+				{Content: "Published; the index needs a rebuild."},
+			},
+			Tools: []toolSpec{{Name: "publish", Result: "posted", Degraded: &degradedSpec{
+				Reason: "search index update failed", Artifacts: []string{"post/42"}, Unreliable: []string{"search index"},
+			}}},
+			Inputs: []string{"publish hello"},
+		},
+		{
+			Name: "degraded_then_failure", MaxIters: 15, Seed: systemSeed,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{call("c1", "publish", `{"post":"hello"}`)}},
+				{Error: "boom"},
+			},
+			Tools:  []toolSpec{{Name: "publish", Result: "posted", Degraded: &degradedSpec{Reason: "cache not warmed"}}},
+			Inputs: []string{"publish hello"},
+		},
+		{
+			Name: "custom_error_hint", MaxIters: 15, Seed: systemSeed, CustomErrorHint: true,
+			Script: []turnSpec{
+				{ToolCalls: []toolCallRecord{call("c1", "write", `{"path":"/x"}`)}},
+				{Content: "The disk is full."},
+			},
+			Tools:  []toolSpec{{Name: "write", Error: "disk full"}},
+			Inputs: []string{"save it"},
 		},
 	}
 	out := make([]agentCase, 0, len(cases))

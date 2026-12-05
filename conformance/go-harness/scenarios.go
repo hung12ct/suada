@@ -20,6 +20,7 @@ func scenarios() []scenario {
 		{Dir: "anthropic", Name: "provider", Kind: "anthropic.provider", Run: anthropicProvider},
 		{Dir: "agent", Name: "loop", Kind: "agent.loop", Run: agentLoop},
 		{Dir: "agent", Name: "tools", Kind: "agent.tools", Run: agentTools},
+		{Dir: "agent", Name: "resilience", Kind: "agent.resilience", Run: agentResilience},
 	}
 }
 

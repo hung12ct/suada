@@ -6,17 +6,24 @@
 //! Cancellation is a drop: the history lives in the run's future and is
 //! saved whole after each step, so any await point leaves the stored
 //! session at the last completed step.
+//!
+//! What a request adds to the history (hints for the model) is applied
+//! through [`Hinted`], which undoes it on drop: the stored history is never
+//! touched by a request, on any path out of the call.
 
+mod chain;
 mod wave;
 
 use std::num::NonZeroU32;
+use std::ops::Deref;
 
 use suada_core::event::{
-    ActionRequiredEvent, ContentEvent, DoneEvent, LimitExhaustedEvent, LimitKind,
-    MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent, UsageEvent,
+    ActionRequiredEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, LimitExhaustedEvent,
+    LimitKind, MaxItersReachedEvent, SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent,
+    ToolDegradation, UsageEvent,
 };
 use suada_core::{
-    Delta, GenerateRequest, LlmResult, Message, Role, ToolCall, ToolChoice,
+    Delta, GenerateRequest, LlmError, LlmResult, Message, Role, ToolCall, ToolChoice,
     patch_dangling_tool_calls,
 };
 
@@ -31,17 +38,41 @@ pub(crate) struct Turn<'a, S> {
     inner: &'a Inner,
     key: &'a str,
     sink: &'a mut S,
+    /// The iteration under way, from 0.
+    iteration: u32,
+    /// Tool calls that half-succeeded, in the order they finished.
+    degraded: Vec<ToolDegradation>,
 }
 
 impl<'a, S: Sink> Turn<'a, S> {
     pub(crate) const fn new(inner: &'a Inner, key: &'a str, sink: &'a mut S) -> Self {
-        Self { inner, key, sink }
+        Self {
+            inner,
+            key,
+            sink,
+            iteration: 0,
+            degraded: Vec::new(),
+        }
     }
 
-    /// Runs `input` to a final answer.
+    /// Runs `input` to a final answer. A run that half-succeeded reports it
+    /// before its last event: the answer's `done`, or the error.
     pub(crate) async fn run(&mut self, input: Message) -> Result<(), AgentError> {
         let mut history = self.start(input).await?;
-        self.iterate(&mut history).await
+        let result = self.iterate(&mut history).await;
+        if result.is_err() {
+            self.report_degraded().await;
+        }
+        result
+    }
+
+    /// Emits the run's degradations, if any, once.
+    async fn report_degraded(&mut self) {
+        if self.degraded.is_empty() {
+            return;
+        }
+        let units = std::mem::take(&mut self.degraded);
+        self.sink.emit(DegradedEvent { units }.into()).await;
     }
 
     /// Loads the session, repairs an interrupted tool turn, appends `input`
@@ -74,6 +105,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         // The per-run cap, once the run's tool calls have reached it.
         let mut spent: Option<u32> = None;
         for iteration in 0..limit {
+            self.iteration = iteration;
             let choice = if spent.is_some() {
                 ToolChoice::None
             } else {
@@ -154,10 +186,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.finish(history, reply).await
     }
 
-    /// One model call. Near the iteration cap the request carries the
-    /// soft-landing hint, and a call that may not use tools carries the
-    /// tool-budget hint; hints ride on `history` only for the call and are
-    /// never saved.
+    /// One model call, retried per the retry policy. The request carries
+    /// the tool-chaining hint, the soft-landing hint near the iteration cap,
+    /// and the tool-budget hint when it may not use tools; hints ride on
+    /// `history` only for the call and are never saved.
     async fn call_model(
         &mut self,
         history: &mut Vec<Message>,
@@ -180,16 +212,62 @@ impl<'a, S: Sink> Turn<'a, S> {
             && !history
                 .iter()
                 .any(|m| m.role == Role::System && text::is_soft_landing(&m.content));
-        let hints = history.len();
+        let mut request = Hinted::new(history);
+        if self.inner.chaining_hint {
+            request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
+        }
         if landing {
-            history.push(Message::system(text::SOFT_LANDING_HINT));
+            request.append(Message::system(text::SOFT_LANDING_HINT));
         }
         if choice == ToolChoice::None {
-            history.push(Message::system(text::TOOL_BUDGET_HINT));
+            request.append(Message::system(text::TOOL_BUDGET_HINT));
         }
-        let reply = self.stream_reply(history, choice, dispatch).await;
-        history.truncate(hints);
-        reply
+        let result = self.call_with_retry(&request, choice, dispatch).await;
+        if result.is_err() {
+            // Cancels the speculations; any that already finished half-done
+            // still did their work.
+            let discarded = std::mem::take(dispatch).discard();
+            self.degraded.extend(discarded);
+        }
+        result
+    }
+
+    /// Streams the reply, retrying a transient failure while nothing of it
+    /// has reached the consumer. Each attempt starts with a fresh
+    /// [`Dispatch`]: the last attempt's speculations are cancelled.
+    async fn call_with_retry(
+        &mut self,
+        messages: &[Message],
+        choice: ToolChoice,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<LlmResult, AgentError> {
+        let mut attempt = 0;
+        loop {
+            let failed = match self.stream_reply(messages, choice, dispatch).await {
+                Ok(reply) => return Ok(reply),
+                Err(failed) => failed,
+            };
+            let Some((policy, delay)) = self
+                .inner
+                .retry
+                .filter(|p| attempt < p.max_retries() && !failed.streamed)
+                .filter(|_| failed.error.is_transient())
+                .map(|p| (p, p.delay(attempt, failed.error.retry_after())))
+            else {
+                return Err(AgentError::Llm(failed.error));
+            };
+            attempt += 1;
+            let message = text::retrying(
+                &ErrorEvent::message_for(&failed.error),
+                delay,
+                attempt,
+                policy.max_retries(),
+            );
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+            let discarded = std::mem::take(dispatch).discard();
+            self.degraded.extend(discarded);
+            tokio::time::sleep(delay).await;
+        }
     }
 
     /// Streams one response, forwarding text and thoughts as they arrive
@@ -202,7 +280,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         messages: &[Message],
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
-    ) -> Result<LlmResult, AgentError> {
+    ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
         let req = GenerateRequest::new(messages)
             .with_tools(inner.tools.specs())
@@ -210,9 +288,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         let mut stream = inner.llm.stream(&req);
         let mut reply = LlmResult::default();
         let mut failure = None;
+        // Whether the consumer has seen part of this reply, which a retry
+        // would show twice.
+        let mut streamed = false;
         while let Some(item) = dispatch.next_delta(&mut stream).await {
             match item {
                 Ok(Delta::Text(text)) => {
+                    streamed = true;
                     reply.content.push_str(&text);
                     self.sink.emit(ContentEvent { text }.into()).await;
                 }
@@ -223,6 +305,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                     reply.tool_calls.push(call);
                 }
                 Ok(Delta::ToolCall(call)) => {
+                    streamed = true;
                     let ready = ToolCallReadyEvent {
                         id: call.id.clone(),
                         name: call.name.clone(),
@@ -245,7 +328,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             self.sink.emit(UsageEvent { usage }.into()).await;
         }
         match failure {
-            Some(err) => Err(AgentError::Llm(err)),
+            Some(error) => Err(Failed { error, streamed }),
             None => Ok(reply),
         }
     }
@@ -258,6 +341,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<(), AgentError> {
         history.push(reply.into_message());
         self.save(history).await?;
+        self.report_degraded().await;
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
     }
@@ -295,6 +379,93 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 }
 
+/// A model call that failed.
+struct Failed {
+    error: LlmError,
+    /// Part of the reply reached the consumer before it failed.
+    streamed: bool,
+}
+
+/// The history as one request sends it: hints merged into the first system
+/// message or appended after the last message. Dropping it restores the
+/// history exactly, whichever way the call ends.
+struct Hinted<'h> {
+    history: &'h mut Vec<Message>,
+    /// The history's length before any hint.
+    len: usize,
+    /// A hint went in as a new first message.
+    prepended: bool,
+    /// A hint was merged into this message, whose text had this length.
+    merged: Option<(usize, usize)>,
+}
+
+impl<'h> Hinted<'h> {
+    fn new(history: &'h mut Vec<Message>) -> Self {
+        let len = history.len();
+        Self {
+            history,
+            len,
+            prepended: false,
+            merged: None,
+        }
+    }
+
+    /// Adds `hint` to the first system message, or as a new first message
+    /// when there is none, unless a system message already holds `marker`.
+    /// At most once per request.
+    fn merge_system(&mut self, hint: &str, marker: &str) {
+        if self.prepended || self.merged.is_some() {
+            return;
+        }
+        let system = |m: &Message| m.role == Role::System;
+        if self
+            .history
+            .iter()
+            .any(|m| system(m) && m.content.contains(marker))
+        {
+            return;
+        }
+        let Some(at) = self.history.iter().position(system) else {
+            self.history.insert(0, Message::system(hint));
+            self.prepended = true;
+            return;
+        };
+        if let Some(message) = self.history.get_mut(at) {
+            self.merged = Some((at, message.content.len()));
+            message.content.push_str("\n\n");
+            message.content.push_str(hint);
+        }
+    }
+
+    /// Adds `hint` after the last message.
+    fn append(&mut self, hint: Message) {
+        self.history.push(hint);
+    }
+}
+
+impl Deref for Hinted<'_> {
+    type Target = [Message];
+
+    fn deref(&self) -> &[Message] {
+        self.history
+    }
+}
+
+impl Drop for Hinted<'_> {
+    fn drop(&mut self) {
+        self.history
+            .truncate(self.len + usize::from(self.prepended));
+        if self.prepended {
+            self.history.remove(0);
+        }
+        if let Some((at, len)) = self.merged
+            && let Some(message) = self.history.get_mut(at)
+        {
+            message.content.truncate(len);
+        }
+    }
+}
+
 /// A session never written to: empty, or only the system prompt a backend
 /// seeds.
 fn is_fresh(history: &[Message]) -> bool {
@@ -308,6 +479,42 @@ fn is_fresh(history: &[Message]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hints_are_undone_whichever_way_they_went_in() {
+        let original = vec![Message::user("u"), Message::system("s")];
+        let mut history = original.clone();
+        {
+            let mut req = Hinted::new(&mut history);
+            req.merge_system("hint", "<marker>");
+            req.merge_system("again", "<marker>");
+            req.append(Message::system("tail"));
+            assert_eq!(req[1].content, "s\n\nhint");
+            assert_eq!(req.len(), 3);
+        }
+        assert_eq!(history, original);
+
+        let mut bare = vec![Message::user("u")];
+        {
+            let mut req = Hinted::new(&mut bare);
+            req.merge_system("hint", "<marker>");
+            req.append(Message::system("tail"));
+            assert_eq!(req[0].content, "hint");
+            assert_eq!(req.len(), 3);
+        }
+        assert_eq!(bare, [Message::user("u")]);
+    }
+
+    #[test]
+    fn a_system_prompt_that_explains_chaining_gets_no_hint() {
+        let mut history = vec![Message::system("use <marker> refs"), Message::user("u")];
+        let req = {
+            let mut req = Hinted::new(&mut history);
+            req.merge_system("hint", "<marker>");
+            req.to_vec()
+        };
+        assert_eq!(req, history);
+    }
 
     #[test]
     fn fresh_means_empty_or_system_only() {

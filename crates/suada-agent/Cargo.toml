@@ -16,6 +16,7 @@ futures-core.workspace = true
 futures-util = { workspace = true, features = ["alloc"] }
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
 [dev-dependencies]

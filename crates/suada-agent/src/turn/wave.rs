@@ -1,4 +1,7 @@
-//! Tool execution: each model turn's calls run as one concurrent wave.
+//! Tool execution: each model turn's calls run as concurrent waves. Calls
+//! that reference no other call's output, the usual case, are one wave;
+//! a call that does waits for a later wave, and runs with the references
+//! replaced by the outputs (see [`chain`](super::chain)).
 //!
 //! The wave spawns nothing. Its calls are futures in a
 //! [`FuturesUnordered`] that the run's own future polls, so dropping the
@@ -24,12 +27,14 @@ use futures_util::future::{Either, select};
 use futures_util::stream::FuturesUnordered;
 use futures_util::{Stream, StreamExt as _};
 use serde_json::value::RawValue;
-use suada_core::event::{ContentEvent, ThoughtEvent, ToolCallEvent};
+use suada_core::event::{ContentEvent, ThoughtEvent, ToolCallEvent, ToolDegradation};
 use suada_core::{BoxFuture, Delta, LlmError, LlmResult, Message, ToolCall};
 use suada_tools::{Tool, ToolCx, ToolError, ToolOutput};
 
 use super::Turn;
+use super::chain;
 use crate::error::AgentError;
+use crate::hint::ToolErrorContext;
 use crate::sink::Sink;
 use crate::text;
 
@@ -46,6 +51,9 @@ pub(crate) struct Dispatch<'a> {
     running: FuturesUnordered<Running<'a>>,
     /// What has been started for each call of the turn, by index.
     slots: Vec<Slot>,
+    /// Each call's arguments with its references resolved, by index; `None`
+    /// for a call that has none.
+    arguments: Vec<Option<String>>,
 }
 
 #[derive(Default)]
@@ -56,6 +64,7 @@ enum Slot {
     /// Started while the model streamed and not yet announced; holds the
     /// outcome if it already finished.
     Speculated {
+        tool: String,
         correlation_id: String,
         outcome: Option<Outcome>,
     },
@@ -75,11 +84,49 @@ impl<'a> Dispatch<'a> {
         self.slots.get_mut(index)
     }
 
-    /// Starts call `index` of the turn.
-    fn start(&mut self, index: usize, tool: &'a Arc<dyn Tool>, arguments: &str, cx: ToolCx) {
-        // The arguments are copied: the call outlives this borrow of
-        // history, which grows while the wave runs.
-        let args = parse_arguments(arguments);
+    /// The arguments call `index` runs with: resolved, if it had
+    /// references.
+    fn arguments<'c>(&'c self, index: usize, call: &'c ToolCall) -> &'c str {
+        self.arguments
+            .get(index)
+            .and_then(Option::as_deref)
+            .unwrap_or(&call.arguments)
+    }
+
+    fn set_arguments(&mut self, index: usize, arguments: String) {
+        if self.arguments.len() <= index {
+            self.arguments.resize_with(index + 1, Option::default);
+        }
+        if let Some(slot) = self.arguments.get_mut(index) {
+            *slot = Some(arguments);
+        }
+    }
+
+    /// Drops the turn's calls, cancelling those in flight. Returns the
+    /// degradations of speculations that finished unannounced: their
+    /// result is discarded, but their work happened.
+    pub(crate) fn discard(self) -> impl Iterator<Item = ToolDegradation> {
+        drop(self.running);
+        self.slots.into_iter().filter_map(|slot| match slot {
+            Slot::Speculated {
+                tool,
+                outcome: Some(Ok(output)),
+                ..
+            } => output.degraded.map(|d| unit(tool, d)),
+            _ => None,
+        })
+    }
+
+    /// Starts call `index` of the turn with its parsed arguments (see
+    /// [`parse_arguments`]), copied out of the history: the call outlives
+    /// this borrow of it, and history grows while the wave runs.
+    fn start(
+        &mut self,
+        index: usize,
+        tool: &'a Arc<dyn Tool>,
+        args: Result<Box<RawValue>, ToolError>,
+        cx: ToolCx,
+    ) {
         self.running.push(Box::pin(async move {
             let outcome = match args {
                 Ok(args) => tool.call(&args, &cx).await,
@@ -95,8 +142,13 @@ impl<'a> Dispatch<'a> {
         let slot = self.slot_mut(index)?;
         match mem::take(slot) {
             Slot::Started { correlation_id } => Some((correlation_id, outcome)),
-            Slot::Speculated { correlation_id, .. } => {
+            Slot::Speculated {
+                tool,
+                correlation_id,
+                ..
+            } => {
                 *slot = Slot::Speculated {
+                    tool,
                     correlation_id,
                     outcome: Some(outcome),
                 };
@@ -132,12 +184,15 @@ impl<'a> Dispatch<'a> {
 
 impl<'a, S: Sink> Turn<'a, S> {
     /// Starts call `index` while the model is still streaming, if it is
-    /// safe to run unasked. It is announced when the wave reaches it.
+    /// safe to run unasked. It is announced when the wave reaches it. A
+    /// call that references another's output waits for it, so it is never
+    /// speculated.
     pub(super) fn speculate(&self, dispatch: &mut Dispatch<'a>, index: usize, call: &ToolCall) {
         let limits = &self.inner.limits;
         if !limits.speculative
             || exceeds(limits.per_turn, index)
             || exceeds(limits.parallel, dispatch.in_flight())
+            || chain::has_refs(&call.arguments)
         {
             return;
         }
@@ -150,9 +205,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         let correlation_id = new_correlation_id();
         // No progress sink: nobody has been told about this call yet.
         let cx = ToolCx::new(correlation_id.as_str());
-        dispatch.start(index, tool, &call.arguments, cx);
+        dispatch.start(index, tool, parse_arguments(&call.arguments), cx);
         if let Some(slot) = dispatch.slot_mut(index) {
             *slot = Slot::Speculated {
+                tool: call.name.clone(),
                 correlation_id,
                 outcome: None,
             };
@@ -160,8 +216,9 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 
     /// Records the model's tool request, then runs the calls the per-turn
-    /// cap admits as one wave and answers the rest with an error result.
-    /// Returns how many calls it ran, for the per-run cap.
+    /// cap admits, in waves ordered by their references, and answers the
+    /// rest with an error result. Returns how many calls it scheduled, for
+    /// the per-run cap.
     pub(super) async fn run_tools(
         &mut self,
         history: &mut Vec<Message>,
@@ -188,28 +245,109 @@ impl<'a, S: Sink> Turn<'a, S> {
             history.push(result);
         }
         self.save(history).await?;
-        self.run_wave(history, request, scheduled, dispatch).await?;
+        let mut answers = Answers::new(request, scheduled);
+        let chained = history
+            .get(request)
+            .and_then(|m| m.tool_calls.get(..scheduled))
+            .is_some_and(|calls| calls.iter().any(|c| chain::has_refs(&c.arguments)));
+        if !chained {
+            // The usual turn: one wave, nothing to plan or resolve.
+            self.run_wave(history, &mut answers, 0..scheduled, dispatch)
+                .await?;
+            return Ok(scheduled);
+        }
+        for wave in self.plan_waves(history, request, scheduled).await {
+            let wave = self
+                .resolve_refs(history, &mut answers, wave, dispatch)
+                .await?;
+            self.run_wave(history, &mut answers, wave, dispatch).await?;
+        }
         Ok(scheduled)
     }
 
-    /// Runs calls `0..len` of the request at `history[request]`, at most
-    /// the parallel cap at a time, saving each result as it arrives.
+    /// The waves calls `0..len` run in. Calls whose references cannot be
+    /// ordered run as one wave, where the bad references fail on their own.
+    async fn plan_waves(
+        &mut self,
+        history: &[Message],
+        request: usize,
+        len: usize,
+    ) -> Vec<Vec<usize>> {
+        let calls = history
+            .get(request)
+            .and_then(|m| m.tool_calls.get(..len))
+            .unwrap_or_default();
+        match chain::schedule(calls) {
+            Ok(waves) => waves,
+            Err(err) => {
+                let message = text::schedule_failed(&err);
+                self.sink.emit(ThoughtEvent { message }.into()).await;
+                vec![(0..len).collect()]
+            }
+        }
+    }
+
+    /// Resolves the references of `wave`'s calls against the results so
+    /// far. A call whose reference names no successful call gets an error
+    /// result and is left out of the wave.
+    async fn resolve_refs(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        wave: Vec<usize>,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<Vec<usize>, AgentError> {
+        let request = answers.request;
+        let mut runnable = Vec::with_capacity(wave.len());
+        for index in wave {
+            let Some(call) = call_at(history, request, index) else {
+                continue;
+            };
+            if !chain::has_refs(&call.arguments) {
+                runnable.push(index);
+                continue;
+            }
+            match chain::substitute(&call.arguments, |id| result_of(history, request, id)) {
+                Ok(arguments) => {
+                    dispatch.set_arguments(index, arguments);
+                    runnable.push(index);
+                }
+                Err(err) => {
+                    let message = text::substitution_failed_notice(&call.name, &err);
+                    let result = Message::tool_error(
+                        call.id.clone(),
+                        text::substitution_failed(&call.name, &err),
+                    );
+                    self.sink.emit(ThoughtEvent { message }.into()).await;
+                    answers.record(history, index, result);
+                    self.save(history).await?;
+                }
+            }
+        }
+        Ok(runnable)
+    }
+
+    /// Runs `wave`'s calls of the request, at most the parallel cap at a
+    /// time, saving each result as it arrives.
     async fn run_wave(
         &mut self,
         history: &mut Vec<Message>,
-        request: usize,
-        len: usize,
+        answers: &mut Answers,
+        wave: impl IntoIterator<Item = usize>,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<(), AgentError> {
-        let mut answers = Answers::new(request, len);
-        let mut next = 0;
+        let request = answers.request;
+        let mut pending = wave.into_iter().peekable();
         loop {
-            while next < len && self.admits(dispatch, next) {
+            while let Some(&next) = pending.peek() {
+                if !self.admits(dispatch, next) {
+                    break;
+                }
+                pending.next();
                 if let Some(result) = self.begin(history, request, next, dispatch).await {
                     answers.record(history, next, result);
                     self.save(history).await?;
                 }
-                next += 1;
             }
             let Some((index, outcome)) = dispatch.running.next().await else {
                 return Ok(());
@@ -220,7 +358,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             let Some(call) = call_at(history, request, index) else {
                 continue;
             };
-            let result = self.conclude(call, correlation_id, outcome).await;
+            let arguments = dispatch.arguments(index, call);
+            let result = self
+                .conclude(call, arguments, correlation_id, outcome)
+                .await;
             answers.record(history, index, result);
             self.save(history).await?;
         }
@@ -247,13 +388,19 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Slot::Speculated {
             correlation_id,
             outcome,
+            ..
         } = mem::take(slot)
         {
-            self.announce(call, &correlation_id, true).await;
+            // A speculated call has no references: its arguments are final.
+            self.announce(call, &call.arguments, &correlation_id, true)
+                .await;
             let message = text::reusing_speculative(&call.name);
             self.sink.emit(ThoughtEvent { message }.into()).await;
             if let Some(outcome) = outcome {
-                return Some(self.conclude(call, correlation_id, outcome).await);
+                let result = self
+                    .conclude(call, &call.arguments, correlation_id, outcome)
+                    .await;
+                return Some(result);
             }
             *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
             return None;
@@ -270,31 +417,44 @@ impl<'a, S: Sink> Turn<'a, S> {
             return Some(self.refuse_unconfirmed(call).await);
         }
         let correlation_id = new_correlation_id();
-        self.announce(call, &correlation_id, false).await;
+        let arguments = dispatch.arguments(index, call);
+        self.announce(call, arguments, &correlation_id, false).await;
+        let args = parse_arguments(arguments);
         let mut cx = ToolCx::new(correlation_id.as_str());
         if let Some(progress) = self.sink.progress(&call.name) {
             cx = cx.with_progress(progress);
         }
-        dispatch.start(index, tool, &call.arguments, cx);
+        dispatch.start(index, tool, args, cx);
         *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
         None
     }
 
-    async fn announce(&mut self, call: &ToolCall, correlation_id: &str, reused: bool) {
+    /// Announces `call`, running with `arguments` (its references
+    /// resolved; the history keeps the model's text).
+    async fn announce(
+        &mut self,
+        call: &ToolCall,
+        arguments: &str,
+        correlation_id: &str,
+        reused: bool,
+    ) {
         let announce = ToolCallEvent {
             id: correlation_id.to_owned(),
             name: call.name.clone(),
-            args: call.arguments.clone(),
+            args: arguments.to_owned(),
             reused,
         };
         self.sink.emit(announce.into()).await;
     }
 
     /// Turns a finished call into its result message. Every failure
-    /// becomes an error result the model reads; none ends the run.
+    /// becomes an error result the model reads; none ends the run. A
+    /// half-success says so in the result and is kept for the run's
+    /// `DegradedEvent`.
     async fn conclude(
         &mut self,
         call: &ToolCall,
+        arguments: &str,
         correlation_id: String,
         outcome: Outcome,
     ) -> Message {
@@ -304,16 +464,31 @@ impl<'a, S: Sink> Turn<'a, S> {
             .get(&call.name)
             .is_some_and(|t| t.descriptor().inline);
         let mut result = match outcome {
-            Ok(output) if inline => {
-                let text = format!("\n\n{}\n\n", output.text);
-                self.sink.emit(ContentEvent { text }.into()).await;
-                let mut msg = Message::tool_result(call.id.clone(), output.text);
-                msg.is_inline_result = true;
+            Ok(output) => {
+                let mut text = output.text;
+                if let Some(degradation) = output.degraded {
+                    text.push_str(&text::degradation_note(&degradation));
+                    self.degraded.push(unit(call.name.clone(), degradation));
+                }
+                if inline {
+                    let shown = format!("\n\n{text}\n\n");
+                    self.sink.emit(ContentEvent { text: shown }.into()).await;
+                }
+                let mut msg = Message::tool_result(call.id.clone(), text);
+                msg.is_inline_result = inline;
                 msg
             }
-            Ok(output) => Message::tool_result(call.id.clone(), output.text),
-            Err(err) => {
-                Message::tool_error(call.id.clone(), text::tool_error_hint(&call.name, &err))
+            Err(error) => {
+                let text = match &self.inner.error_formatter {
+                    Some(formatter) => formatter.format(&ToolErrorContext {
+                        tool: &call.name,
+                        arguments,
+                        iteration: self.iteration,
+                        error: &error,
+                    }),
+                    None => text::tool_error_hint(&call.name, &error),
+                };
+                Message::tool_error(call.id.clone(), text)
             }
         };
         result.correlation_id = Some(correlation_id);
@@ -346,6 +521,24 @@ impl Answers {
         }
         let at = (self.request + 1 + before).min(history.len());
         history.insert(at, result);
+    }
+}
+
+/// The output of the request's call `id`, if it succeeded.
+fn result_of<'h>(history: &'h [Message], request: usize, id: &str) -> Option<&'h str> {
+    history
+        .get(request + 1..)?
+        .iter()
+        .find(|m| !m.is_error && m.tool_call_id.as_deref() == Some(id))
+        .map(|m| m.content.as_str())
+}
+
+fn unit(tool: String, degradation: suada_tools::Degradation) -> ToolDegradation {
+    ToolDegradation {
+        tool,
+        reason: degradation.reason,
+        artifacts: degradation.artifacts,
+        unreliable: degradation.unreliable,
     }
 }
 

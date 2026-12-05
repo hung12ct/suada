@@ -1,6 +1,6 @@
 //! Behavior the Go fixtures cannot show: cancellation by drop, progress
 //! from other tasks, the blocking API, concurrent sessions, and where
-//! speculative tool calls deliberately depart from Go.
+//! speculative tool calls and model-call retry deliberately depart from Go.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used)]
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures_util::{FutureExt as _, StreamExt as _, stream};
 use serde_json::value::RawValue;
-use suada_agent::{Agent, AgentError};
+use suada_agent::{Agent, AgentError, RetryPolicy};
 use suada_core::event::{Event, EventKind};
 use suada_core::{
     BoxFuture, BoxStream, Delta, GenerateRequest, INTERRUPTED_TOOL_RESULT, LlmError, LlmProvider,
@@ -20,7 +20,9 @@ use suada_core::{
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
-use suada_tools::{Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema};
+use suada_tools::{
+    Degradation, Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema,
+};
 
 /// A tool whose body is a closure over its context, for tests that need to
 /// see or hold the call.
@@ -586,4 +588,121 @@ async fn a_cap_on_the_last_iteration_ends_without_another_call() {
         "no closing call is announced when none can happen"
     );
     assert_eq!(kinds.last(), Some(&"error"));
+}
+
+fn retrying(llm: ScriptedProvider, policy: RetryPolicy) -> (Agent, Arc<InMemorySessions>) {
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(Arc::new(llm), sessions.clone())
+        .retry(policy)
+        .build();
+    (agent, sessions)
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_skips_errors_that_fail_the_same_way_every_time() {
+    // Go retries these too; a bad key or request would fail every attempt.
+    let auth = || LlmError::Auth {
+        provider: "test",
+        message: "invalid x-api-key".into(),
+    };
+    let llm = ScriptedProvider::new([Turn::fail(auth), Turn::text("never sent")]);
+    let (agent, _) = retrying(llm, RetryPolicy::new(3));
+    let events: Vec<_> = agent.run("s", Message::user("hi")).collect().await;
+    assert_eq!(kinds(&events), ["session_created", "error"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_waits_as_long_as_the_server_asks() {
+    let busy = || LlmError::Status {
+        provider: "test",
+        status: 429,
+        message: "slow down".into(),
+        retry_after: Some(Duration::from_secs(3)),
+    };
+    let llm = ScriptedProvider::new([Turn::fail(busy), Turn::text("ok")]);
+    let policy = RetryPolicy::new(1).with_base_delay(Duration::from_millis(10));
+    let (agent, _) = retrying(llm, policy);
+    let start = tokio::time::Instant::now();
+    let answer = agent.answer("s", Message::user("hi")).await.unwrap();
+    assert_eq!(answer, "ok");
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_reports_what_its_discarded_speculations_half_did() {
+    let publish = TestTool::new("publish", |_| {
+        Box::pin(async {
+            let partial = Degradation::new("index not updated");
+            Ok(ToolOutput::text("posted").with_degradation(partial))
+        })
+    });
+    // The call completes and the speculation finishes during the stall;
+    // then the response fails and the retry answers without tools.
+    let flaky = Turn::func(|_| {
+        let call = stream::iter([Ok(Delta::ToolCall(ToolCall::new("c1", "publish", "{}")))]);
+        let fail = stream::once(async {
+            tokio::task::yield_now().await;
+            Err(LlmError::Status {
+                provider: "test",
+                status: 503,
+                message: "unavailable".into(),
+                retry_after: None,
+            })
+        });
+        Box::pin(call.chain(fail))
+    });
+    let llm = ScriptedProvider::new([flaky, Turn::text("done")]);
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(Arc::new(llm), sessions.clone())
+        .tools(registry(publish))
+        .speculative_tools(true)
+        .retry(RetryPolicy::new(1))
+        .build();
+    let events: Vec<_> = agent.run("s", Message::user("go")).collect().await;
+    // A tool call reached the consumer, so the response is not retried:
+    // the run fails, and still reports the work the speculation did.
+    assert_eq!(
+        kinds(&events),
+        ["session_created", "tool_call_ready", "degraded", "error"]
+    );
+    let history = sessions.history("s").await.unwrap();
+    assert_eq!(
+        history,
+        [Message::user("go")],
+        "the speculation's result was never stored"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_fails_before_any_output_is_retried_with_fresh_speculation() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let r = runs.clone();
+    let lookup = TestTool::new("lookup", move |_| {
+        r.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(ToolOutput::text("found")) })
+    });
+    let fail = || LlmError::Transport {
+        provider: "test",
+        source: "connection reset".into(),
+    };
+    let llm = ScriptedProvider::new([Turn::fail(fail), call("lookup"), Turn::text("found it")]);
+    let agent = Agent::builder(Arc::new(llm), Arc::new(InMemorySessions::new()))
+        .tools(registry(lookup))
+        .speculative_tools(true)
+        .retry(RetryPolicy::new(2))
+        .build();
+    let events: Vec<_> = agent.run("s", Message::user("go")).collect().await;
+    assert_eq!(
+        kinds(&events),
+        [
+            "session_created",
+            "thought",
+            "tool_call_ready",
+            "tool_call",
+            "thought",
+            "content",
+            "done"
+        ]
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "the call ran once");
 }
