@@ -44,6 +44,7 @@ mod error;
 mod hint;
 mod reflect;
 mod retry;
+mod session_lock;
 mod sink;
 mod text;
 mod turn;

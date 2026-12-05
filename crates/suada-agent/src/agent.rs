@@ -17,6 +17,7 @@ use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
 use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
+use crate::session_lock::SessionLocks;
 use crate::sink::{AnswerSink, Queue, RunStream, Sink as _, StreamSink};
 use crate::turn::Turn;
 
@@ -30,6 +31,12 @@ const DEFAULT_MAX_PARALLEL_TOOL_CALLS: NonZeroUsize = NonZeroUsize::MIN.saturati
 /// An agent: a model, its tools and a session store, driven as a `ReAct`
 /// loop. Cheap to clone and safe to share; one `Agent` serves any number of
 /// concurrent sessions.
+///
+/// Runs on one session key take turns: a run started while another on the
+/// key is in progress waits for it to end (or for its stream to be
+/// dropped), so neither saves over the other's turn. This holds for one
+/// `Agent` and its clones; agents in other processes sharing a store are
+/// not coordinated.
 ///
 /// ```
 /// # futures_executor::block_on(async {
@@ -68,6 +75,7 @@ pub(crate) struct Inner {
     pub(crate) error_formatter: Option<Box<dyn ToolErrorFormatter>>,
     pub(crate) reflection: Option<Reflection>,
     pub(crate) loop_policy: LoopPolicy,
+    pub(crate) session_locks: SessionLocks,
     pub(crate) context: ContextConfig,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
@@ -445,6 +453,7 @@ impl AgentBuilder {
                 error_formatter: self.error_formatter,
                 reflection: self.reflection,
                 loop_policy: self.loop_policy,
+                session_locks: SessionLocks::default(),
                 context: ContextConfig {
                     policy: Policy {
                         // A compactor alone still bounds the request.

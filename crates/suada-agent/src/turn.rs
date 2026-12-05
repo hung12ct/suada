@@ -66,6 +66,9 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// Runs `input` to a final answer. A run that half-succeeded reports it
     /// before its last event: the answer's `done`, or the error.
     pub(crate) async fn run(&mut self, input: Message) -> Result<(), AgentError> {
+        // Held to the end of the run, so another run on the key cannot
+        // save over this one's turn.
+        let _session = self.inner.session_locks.lock(self.key).await;
         let mut history = self.start(input).await?;
         let result = self.iterate(&mut history).await;
         if result.is_err() {

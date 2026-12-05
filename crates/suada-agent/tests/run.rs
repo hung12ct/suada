@@ -230,6 +230,38 @@ async fn answer_returns_the_text_or_the_typed_error() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_runs_on_one_session_keep_every_turn() {
+    // Each reply takes a while, so without the per-key lock every run
+    // loads the same history and the last save wins.
+    let llm = Arc::new(ScriptedProvider::new([]).with_default(Turn::func(|_| {
+        Box::pin(stream::once(async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            Ok(Delta::Text("ok".into()))
+        }))
+    })));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone()).build();
+    let runs: Vec<_> = (0..8)
+        .map(|i| {
+            let agent = agent.clone();
+            tokio::spawn(async move { agent.answer("s", Message::user(format!("q{i}"))).await })
+        })
+        .collect();
+    for run in runs {
+        assert_eq!(run.await.unwrap().unwrap(), "ok");
+    }
+    let stored = sessions.history("s").await.unwrap();
+    let mut asked: Vec<_> = stored
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    asked.sort_unstable();
+    assert_eq!(asked, ["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"]);
+    assert_eq!(stored.len(), 16);
+}
+
 #[tokio::test]
 async fn an_input_that_cannot_start_a_run_is_refused_and_not_stored() {
     let llm = Arc::new(ScriptedProvider::new([Turn::text("unused")]));
