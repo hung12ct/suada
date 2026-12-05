@@ -142,10 +142,11 @@ impl Agent {
         RunStream::new(Box::pin(run), queue)
     }
 
-    /// Runs `input` to completion and returns the answer text: every
-    /// [`ContentEvent`](suada_core::event::ContentEvent) of the run,
-    /// concatenated, or the self-critique revision that replaced it (see
-    /// [`AgentBuilder::reflect`]).
+    /// Runs `input` to completion and returns the answer text: the
+    /// content of the run's last model response, or the self-critique
+    /// revision that replaced it (see [`AgentBuilder::reflect`]). Text a
+    /// response streamed before calling tools is left out; [`Agent::run`]
+    /// shows every [`ContentEvent`](suada_core::event::ContentEvent).
     ///
     /// # Errors
     ///

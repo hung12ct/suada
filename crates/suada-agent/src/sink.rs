@@ -259,17 +259,26 @@ impl ProgressSink for ProgressRelay {
 }
 
 /// Collects the answer text for [`Agent::answer`](crate::Agent::answer):
-/// the run's own content, replaced by an adopted self-critique revision.
+/// the content of the run's last model response, replaced by an adopted
+/// self-critique revision. Text a response streamed before calling tools
+/// ("Let me look that up.") is not the answer: the next response's text
+/// replaces it.
 #[derive(Default)]
 pub(crate) struct AnswerSink {
     pub(crate) text: String,
+    /// The text so far belongs to a response that called tools.
+    stale: bool,
 }
 
 impl Sink for AnswerSink {
     fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send {
         match kind {
-            EventKind::Content(c) if self.text.is_empty() => self.text = c.text,
+            EventKind::Content(c) if self.stale || self.text.is_empty() => {
+                self.text = c.text;
+                self.stale = false;
+            }
             EventKind::Content(c) => self.text.push_str(&c.text),
+            EventKind::ToolCall(_) => self.stale = true,
             EventKind::Reflected(r) => self.text = r.text,
             _ => {}
         }
