@@ -243,7 +243,7 @@ pub(crate) fn snap_to_user(stored: &[Message], from: usize, cut: usize) -> Optio
 /// message right after a tool result, where a cut separates no call from
 /// its result. More than one message after `after` is needed for the cut
 /// to drop anything.
-fn snap_to_round(stored: &[Message], after: usize, cut: usize) -> Option<usize> {
+pub(crate) fn snap_to_round(stored: &[Message], after: usize, cut: usize) -> Option<usize> {
     (after + 1..=cut).rev().find(|&i| {
         stored.get(i).is_some_and(|m| m.role == Role::Assistant)
             && stored.get(i - 1).is_some_and(|m| m.role == Role::Tool)

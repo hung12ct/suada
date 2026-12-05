@@ -51,6 +51,15 @@ pub(crate) struct Turn<'a, S> {
     detector: LoopDetector,
 }
 
+/// What a compaction check may fold in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Whatever the plan cuts: at run start.
+    Any,
+    /// Only rounds of the turn in progress: between calls of a run.
+    CurrentTurn,
+}
+
 impl<'a, S: Sink> Turn<'a, S> {
     pub(crate) const fn new(inner: &'a Inner, key: &'a str, sink: &'a mut S) -> Self {
         Self {
@@ -102,7 +111,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .emit(SessionCreatedEvent { session_key }.into())
                 .await;
         }
-        self.compact(&mut history).await;
+        self.compact(&mut history, Scope::Any).await;
         history.push(input);
         patch_dangling_tool_calls(&mut history);
         // Seeded from the stored calls since the last user message, so a
@@ -115,9 +124,10 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// Folds the turns the window drops into the running summary, when a
     /// compactor is set and the conversation outgrew the window since the
     /// last summary: inserts the new compaction record, saved with the
-    /// run's input. A failed summary is reported and changes nothing; the
-    /// window still bounds the request, and the next run tries again.
-    async fn compact(&mut self, history: &mut Vec<Message>) {
+    /// run's input, or mid-run with the next result. A failed summary is
+    /// reported and changes nothing; the window still bounds the request,
+    /// and the next check tries again.
+    async fn compact(&mut self, history: &mut Vec<Message>, scope: Scope) {
         let config = &self.inner.context;
         let (Some(compactor), Some(window)) = (&config.compactor, config.policy.window) else {
             return;
@@ -125,6 +135,9 @@ impl<'a, S: Sink> Turn<'a, S> {
         let Some(plan) = compaction::plan(history, window) else {
             return;
         };
+        if scope == Scope::CurrentTurn && plan.task.is_none() {
+            return;
+        }
         let (span, omitted) = compaction::bound_span(history.get(plan.span).unwrap_or_default());
         let previous = plan
             .previous
@@ -144,7 +157,10 @@ impl<'a, S: Sink> Turn<'a, S> {
                 event.summary_runes = summary.chars().count();
                 let mut record = Message::system(summary);
                 record.compaction = Some(Compaction::new(summarized));
-                history.insert(plan.at, record);
+                // A cut inside a turn keeps the task after the record, so
+                // the requests that follow still open with it.
+                let task = plan.task.and_then(|t| history.get(t)).cloned();
+                history.splice(plan.at..plan.at, std::iter::once(record).chain(task));
             }
             Err(error) => {
                 event.index = 0;
@@ -164,6 +180,12 @@ impl<'a, S: Sink> Turn<'a, S> {
         let mut spent: Option<u32> = None;
         for iteration in 0..limit {
             self.iteration = iteration;
+            // A long tool loop outgrows the window within one run; the
+            // first call's check ran with the input. Older turns wait for
+            // the next run, as in Go: the window already leaves them out.
+            if iteration > 0 {
+                self.compact(history, Scope::CurrentTurn).await;
+            }
             let choice = if spent.is_some() {
                 ToolChoice::None
             } else {

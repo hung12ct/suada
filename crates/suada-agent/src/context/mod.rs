@@ -21,7 +21,7 @@ use suada_core::event::{ContextPolicy, ContextRef, ContextTraceEvent};
 use suada_core::{ContentPart, Message, ToolSpec};
 
 pub(crate) use layout::Layout;
-pub(crate) use layout::snap_to_user;
+pub(crate) use layout::{snap_to_round, snap_to_user};
 pub(crate) use request::{Report, Request};
 
 /// Where each request asks the provider for prompt-cache breakpoints

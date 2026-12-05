@@ -7,8 +7,8 @@
 #![expect(clippy::unwrap_used)]
 
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{FutureExt as _, StreamExt as _, stream};
@@ -920,6 +920,49 @@ async fn a_summary_cut_by_its_token_cap_is_kept() {
     assert_eq!(kinds(&events), ["compacted", "content", "done"]);
     let stored = sessions.history("s").await.unwrap();
     assert_eq!(stored[2].content, "a long summ");
+}
+
+#[tokio::test]
+async fn a_long_tool_loop_is_compacted_mid_run_and_keeps_its_task() {
+    let lookup = TestTool::new("lookup", |_| Box::pin(async { Ok(ToolOutput::text("r")) }));
+    // Six rounds, then an answer; each request is recorded.
+    let sent = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
+    let turns: Vec<Turn> = (0..7)
+        .map(|i| {
+            let sent = Arc::clone(&sent);
+            Turn::func(move |req| {
+                sent.lock().unwrap().push(req.messages.to_vec());
+                let delta = if i < 6 {
+                    let args = format!(r#"{{"n":{i}}}"#);
+                    Delta::ToolCall(ToolCall::new(format!("c{i}"), "lookup", args))
+                } else {
+                    Delta::Text("done".into())
+                };
+                stream::iter([Ok(delta)]).boxed()
+            })
+        })
+        .collect();
+    let summarizer = ScriptedProvider::new([]).with_default(Turn::text("rounds so far"));
+    let sessions = Arc::new(InMemorySessions::new().with_system_prompt("s"));
+    let agent = Agent::builder(Arc::new(ScriptedProvider::new(turns)), sessions.clone())
+        .tools(registry(lookup))
+        .history_window(NonZeroUsize::new(4).unwrap())
+        .compactor(suada_agent::Compactor::new(Arc::new(summarizer)))
+        // Every result reads "r", which is what the detector looks for.
+        .loop_detection(suada_agent::LoopPolicy::off())
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("task")).collect().await;
+    assert!(kinds(&events).contains(&"compacted"));
+    // Every request after the first compaction still opens with the task.
+    for request in sent.lock().unwrap().iter() {
+        let first = request.iter().find(|m| m.role != Role::System).unwrap();
+        assert_eq!((first.role, first.content.as_str()), (Role::User, "task"));
+    }
+    // The record is stored with a copy of the task right after it.
+    let stored = sessions.history("s").await.unwrap();
+    let record = stored.iter().rposition(|m| m.compaction.is_some()).unwrap();
+    assert_eq!(stored[record + 1].content, "task");
+    assert_eq!(stored.last().unwrap().content, "done");
 }
 
 #[tokio::test]

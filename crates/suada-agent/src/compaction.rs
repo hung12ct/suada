@@ -10,10 +10,10 @@ use std::sync::Arc;
 use futures_util::StreamExt as _;
 use suada_core::event::ErrorEvent;
 use suada_core::{
-    Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, TokenUsage,
+    Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, Role, TokenUsage,
 };
 
-use crate::context::{Layout, snap_to_user};
+use crate::context::{Layout, snap_to_round, snap_to_user};
 use crate::text;
 
 /// The summary cap when none is set: about 1.5k tokens. The summary rides
@@ -205,13 +205,22 @@ pub(crate) struct Plan {
     pub(crate) previous: Option<usize>,
     /// The stored messages moving into the summary.
     pub(crate) span: Range<usize>,
+    /// For a cut inside one turn: the stored index of its user message,
+    /// copied after the record so requests still open with the task.
+    pub(crate) task: Option<usize>,
 }
 
 /// Whether `stored` needs compacting under `window`, and what to fold in.
 /// The newest half window stays verbatim, so a compaction runs about every
 /// half window of messages, and the cut is at a user message, so no tool
-/// call is separated from its result. `None` when the conversation still
-/// fits or there is no user message to cut at.
+/// call is separated from its result.
+///
+/// When the cut falls inside one long turn (an agent working through many
+/// tool rounds), it is at the start of a round instead, and the turn's
+/// user message is folded into the summary and also copied after the
+/// record, so the requests that follow still open with the task. Go cuts
+/// only at user messages, so a long turn is never summarized. `None` when
+/// the conversation still fits or there is nowhere to cut.
 pub(crate) fn plan(stored: &[Message], window: NonZeroUsize) -> Option<Plan> {
     let layout = Layout::compacted(stored);
     let from = layout.conversation;
@@ -220,11 +229,26 @@ pub(crate) fn plan(stored: &[Message], window: NonZeroUsize) -> Option<Plan> {
         return None;
     }
     let keep = (window / 2).max(1);
-    let cut = snap_to_user(stored, from, stored.len().saturating_sub(keep))?;
+    let cut = stored.len().saturating_sub(keep);
+    if let Some(at) = snap_to_user(stored, from, cut) {
+        return Some(Plan {
+            at,
+            previous: layout.record,
+            span: from..at,
+            task: None,
+        });
+    }
+    // No user message after `from` up to the cut: the turn opened by the
+    // last one at or after `from` runs past it.
+    let task = (from..stored.len())
+        .rev()
+        .find(|&i| stored.get(i).is_some_and(|m| m.role == Role::User))?;
+    let at = snap_to_round(stored, task, cut)?;
     Some(Plan {
-        at: cut,
+        at,
         previous: layout.record,
-        span: from..cut,
+        span: from..at,
+        task: Some(task),
     })
 }
 
@@ -312,6 +336,31 @@ mod tests {
     }
 
     #[test]
+    fn a_long_turn_is_compacted_at_a_round_start_and_keeps_its_task() {
+        let window = NonZeroUsize::new(4).unwrap();
+        let mut stored = vec![Message::system("s"), Message::user("task")];
+        for i in 0..4 {
+            stored.push(Message::assistant_tool_calls(
+                "",
+                vec![suada_core::ToolCall::new(format!("c{i}"), "t", "{}")],
+            ));
+            stored.push(Message::tool_result(format!("c{i}"), "r"));
+        }
+        // [s, task, c0, r0, c1, r1, c2, r2, c3, r3]: 9 conversation
+        // messages; keeping 2 cuts at 10 - 2 = 8, c3's call, which follows
+        // a result and so starts a round.
+        assert_eq!(
+            plan(&stored, window),
+            Some(Plan {
+                at: 8,
+                previous: None,
+                span: 1..8,
+                task: Some(1),
+            })
+        );
+    }
+
+    #[test]
     fn compaction_keeps_half_the_window_from_a_user_message() {
         let window = NonZeroUsize::new(4).unwrap();
         let mut stored = vec![Message::system("s")];
@@ -323,7 +372,8 @@ mod tests {
             Some(Plan {
                 at: 5,
                 previous: None,
-                span: 1..5
+                span: 1..5,
+                task: None,
             })
         );
     }
@@ -379,7 +429,8 @@ mod tests {
             Some(Plan {
                 at: 8,
                 previous: Some(2),
-                span: 3..8
+                span: 3..8,
+                task: None,
             })
         );
     }
