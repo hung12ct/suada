@@ -128,7 +128,12 @@ macro_rules! event_kinds {
             /// cannot end a consumer's stream; nothing is lost because the
             /// raw payload is kept.
             fn decode(event_type: String, payload: Option<Box<RawValue>>) -> Self {
-                let raw = payload.as_deref().map_or("{}", RawValue::get);
+                // A missing or null payload is an empty one to a known kind.
+                let raw = payload
+                    .as_deref()
+                    .map(RawValue::get)
+                    .filter(|raw| *raw != "null")
+                    .unwrap_or("{}");
                 let decoded = match event_type.as_str() {
                     $( $wire => serde_json::from_str::<$payload>(raw).map(Self::$variant), )*
                     _ => return Self::Unknown(UnknownEvent { event_type, payload }),
@@ -245,8 +250,14 @@ impl<'de> Deserialize<'de> for Event {
             source: Option<Arc<str>>,
             #[serde(default)]
             parent_id: Option<Arc<str>>,
-            #[serde(default)]
+            // `Some` whenever the key is present, `null` included, so an
+            // unknown event re-encodes as it came.
+            #[serde(default, deserialize_with = "present")]
             payload: Option<Box<RawValue>>,
+        }
+
+        fn present<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Box<RawValue>>, D::Error> {
+            Box::<RawValue>::deserialize(de).map(Some)
         }
 
         let env = Envelope::deserialize(de)?;
@@ -274,6 +285,14 @@ mod tests {
         assert!(!ev.kind.is_known());
         assert_eq!(ev.wire_type(), "future_kind");
         assert_eq!(serde_json::to_string(&ev).unwrap(), json);
+    }
+
+    #[test]
+    fn a_null_payload_survives_a_round_trip_and_reads_as_empty() {
+        let json = r#"{"type":"future_kind","payload":null}"#;
+        assert_eq!(serde_json::to_string(&decode(json)).unwrap(), json);
+        let done = decode(r#"{"type":"done","payload":null}"#);
+        assert!(done.kind.is_known());
     }
 
     #[test]
