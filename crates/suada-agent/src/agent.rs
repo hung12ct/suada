@@ -11,7 +11,7 @@ use suada_tools::Registry;
 
 use crate::anti_loop::LoopPolicy;
 use crate::compaction::Compactor;
-use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache};
+use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache, tool_tokens};
 use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
@@ -394,6 +394,10 @@ impl AgentBuilder {
     /// token). Off by default; long tool and assistant messages outside
     /// the last three are trimmed either way.
     ///
+    /// The estimate counts four bytes of text or tool-call arguments a
+    /// token and 1600 tokens an image; the tools' definitions, counted the
+    /// same way, are taken off the budget up front.
+    ///
     /// Past 85% of the budget, every tool result is clipped to its first
     /// 500 characters; if the request is still over it, everything but
     /// the last message is trimmed. The stored history keeps every
@@ -438,6 +442,11 @@ impl AgentBuilder {
 
     /// The agent.
     pub fn build(self) -> Agent {
+        // The tool definitions ride on every request.
+        let token_budget = self.token_budget.map(|budget| {
+            let tools = tool_tokens(self.tools.specs());
+            NonZeroU64::new(budget.get().saturating_sub(tools)).unwrap_or(NonZeroU64::MIN)
+        });
         Agent {
             inner: Arc::new(Inner {
                 llm: self.llm,
@@ -457,7 +466,7 @@ impl AgentBuilder {
                         window: self
                             .history_window
                             .or_else(|| self.compactor.as_ref().map(|_| DEFAULT_COMPACTION_WINDOW)),
-                        token_budget: self.token_budget,
+                        token_budget,
                     },
                     prompt_cache: self.prompt_cache,
                     dynamic: self.dynamic,

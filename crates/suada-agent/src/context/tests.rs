@@ -2,10 +2,11 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt as _;
+use serde_json::value::RawValue;
 use suada_core::event::{ContextChangeReason, EventKind};
 use suada_core::{
-    BoxFuture, BoxStream, Compaction, Delta, GenerateRequest, LlmError, LlmProvider, Message, Role,
-    SessionError, SessionManager, ToolCall,
+    BoxFuture, BoxStream, Compaction, ContentPart, Delta, GenerateRequest, ImagePart, ImageSource,
+    LlmError, LlmProvider, Message, Role, SessionError, SessionManager, ToolCall, ToolSpec,
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
@@ -848,4 +849,31 @@ async fn every_request_is_the_derivation_of_the_history_it_was_built_from() {
         }
     }
     assert_eq!(checked, 8);
+}
+
+#[test]
+fn images_and_text_parts_count_toward_the_estimate() {
+    let mut shot = Message::user("look");
+    shot.parts = vec![
+        ContentPart::Text {
+            text: "x".repeat(40),
+        },
+        ContentPart::Image(ImagePart::new(
+            "image/png",
+            ImageSource::Url("https://example.com/a.png".into()),
+        )),
+    ];
+    // "look" is 1, the text part 10, the image IMAGE_TOKENS.
+    assert_eq!(estimate_tokens(&[shot]), 1 + 10 + IMAGE_TOKENS);
+}
+
+#[test]
+fn tool_definitions_are_counted_four_bytes_a_token() {
+    let spec = ToolSpec::new(
+        "t",
+        "d".repeat(39),
+        RawValue::from_string("{}".into()).unwrap(),
+    );
+    // 1 + 39 + 2 bytes.
+    assert_eq!(tool_tokens(&[spec]), 10);
 }

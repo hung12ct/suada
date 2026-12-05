@@ -17,8 +17,8 @@ mod request;
 
 use std::num::{NonZeroU64, NonZeroUsize};
 
-use suada_core::Message;
 use suada_core::event::{ContextPolicy, ContextRef, ContextTraceEvent};
+use suada_core::{ContentPart, Message, ToolSpec};
 
 pub(crate) use layout::Layout;
 pub(crate) use layout::snap_to_user;
@@ -128,15 +128,22 @@ impl Derivation {
     }
 }
 
-/// The request-size estimate the budget works from: four bytes of content
-/// or tool-call arguments per token, rounded down per message and call, as
-/// in Go.
+/// The request-size estimate the budget works from: four bytes of content,
+/// text parts or tool-call arguments per token, rounded down per message
+/// and call, as in Go, plus [`IMAGE_TOKENS`] per image (Go counts images as
+/// nothing, so a screenshot-heavy session never trips its budget).
 pub(crate) fn estimate_tokens(messages: &[Message]) -> u64 {
     messages
         .iter()
         .map(|m| message_tokens(m, m.content.len()))
         .sum()
 }
+
+/// What one image is counted as: about what Anthropic bills for a
+/// full-size image (1092 x 1092 pixels at 750 pixels a token), and above
+/// `OpenAI`'s high-detail tile cost. Sizes are not read: a source may be a
+/// URL, and the estimate must stay cheap.
+pub(crate) const IMAGE_TOKENS: u64 = 1600;
 
 /// The estimate for `message` with content `content_len` bytes long.
 fn message_tokens(message: &Message, content_len: usize) -> u64 {
@@ -145,7 +152,27 @@ fn message_tokens(message: &Message, content_len: usize) -> u64 {
         .iter()
         .map(|c| c.arguments.len() / 4)
         .sum();
-    to_u64(content_len / 4 + calls)
+    let mut parts = 0;
+    let mut images = 0;
+    for part in &message.parts {
+        match part {
+            ContentPart::Text { text } => parts += text.len() / 4,
+            ContentPart::Image(_) => images += 1,
+            // Unknown parts are kept but rarely sent; not worth sizing.
+            _ => {}
+        }
+    }
+    to_u64(content_len / 4 + calls + parts)
+        .saturating_add(to_u64(images).saturating_mul(IMAGE_TOKENS))
+}
+
+/// The tokens a request's tool definitions take, four bytes a token: the
+/// same for every request of an agent, so it is taken off the budget once.
+pub(crate) fn tool_tokens(specs: &[ToolSpec]) -> u64 {
+    specs
+        .iter()
+        .map(|s| to_u64((s.name.len() + s.description.len() + s.parameters.get().len()) / 4))
+        .sum()
 }
 
 fn to_u64(n: usize) -> u64 {

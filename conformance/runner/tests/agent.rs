@@ -803,8 +803,17 @@ fn build_agent(
     for spec in case.tools.iter().flatten() {
         tools.register(StubTool::new(spec, state)).unwrap();
     }
+    let registry = tools.build().unwrap();
+    // Rust takes the tool definitions off the budget; Go does not count
+    // them. Adding them back gives the same effective budget, so the
+    // fixtures still pin Go's pruning.
+    let tool_tokens: u64 = registry
+        .specs()
+        .iter()
+        .map(|s| ((s.name.len() + s.description.len() + s.parameters.get().len()) / 4) as u64)
+        .sum();
     let mut builder = Agent::builder(llm, sessions)
-        .tools(tools.build().unwrap())
+        .tools(registry)
         .max_iters(NonZeroU32::new(case.max_iters).unwrap())
         .speculative_tools(case.speculative_tools)
         .tool_chaining_hint(case.resilience.chaining_hint)
@@ -814,7 +823,7 @@ fn build_agent(
         } else {
             PromptCache::Off
         });
-    builder = context_knobs(builder, &case.context, summarizer);
+    builder = context_knobs(builder, &case.context, tool_tokens, summarizer);
     if let Some(retry) = &case.resilience.retry {
         let policy = RetryPolicy::new(retry.max_retries)
             .with_base_delay(Duration::from_millis(retry.base_delay_ms))
@@ -864,9 +873,12 @@ fn build_agent(
 fn context_knobs(
     mut builder: suada_agent::AgentBuilder,
     knobs: &ContextKnobs,
+    tool_tokens: u64,
     summarizer: Option<Arc<Recording>>,
 ) -> suada_agent::AgentBuilder {
-    if let Some(budget) = NonZeroU64::new(knobs.max_token_budget) {
+    if let Some(budget) =
+        NonZeroU64::new(knobs.max_token_budget).and_then(|b| b.checked_add(tool_tokens))
+    {
         builder = builder.max_token_budget(budget);
     }
     if let Some(window) = NonZeroUsize::new(knobs.history_window) {
