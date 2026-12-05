@@ -50,6 +50,10 @@ pub enum ToolErrorKind {
     Permanent,
     /// A budget the framework imposed elapsed (tool-call timeout).
     Timeout,
+    /// The call was dropped before it finished: the run was cancelled, or
+    /// an outer layer gave up on it. Middleware reports it; the model never
+    /// sees it.
+    Cancelled,
     /// Unclassified.
     Other,
 }
@@ -117,6 +121,12 @@ impl ToolError {
     /// Only `err`'s top-level message is shown; its causes stay in logs.
     pub fn from_error(kind: ToolErrorKind, err: impl StdError + Send + Sync + 'static) -> Self {
         Self::new(kind, err.to_string()).with_source(err)
+    }
+
+    /// The call was dropped before it finished; see
+    /// [`ToolErrorKind::Cancelled`].
+    pub fn cancelled() -> Self {
+        Self::new(ToolErrorKind::Cancelled, "tools: call cancelled")
     }
 
     /// Attaches the underlying cause.

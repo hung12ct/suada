@@ -303,7 +303,10 @@ impl Tool for ValidatingTool {
 // Timing
 
 /// Reports each call's tool name, wall time and error to a callback; wire
-/// it to any metrics system.
+/// it to any metrics system. A call dropped before it finishes is reported
+/// too, with a [`ToolErrorKind::Cancelled`](crate::ToolErrorKind::Cancelled)
+/// error, so a call cut off by an outer timeout or a cancelled run still
+/// shows up.
 pub struct Timing<F> {
     on_done: Arc<F>,
 }
@@ -312,7 +315,8 @@ impl<F> Timing<F>
 where
     F: Fn(&str, Duration, Option<&ToolError>) + Send + Sync + 'static,
 {
-    /// Calls `on_done(tool_name, elapsed, error)` after every call.
+    /// Calls `on_done(tool_name, elapsed, error)` after every call, or when
+    /// one is dropped.
     pub fn new(on_done: F) -> Self {
         Self {
             on_done: Arc::new(on_done),
@@ -353,13 +357,16 @@ where
 
     fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
         Box::pin(async move {
-            let start = Instant::now();
+            let mut pending = Pending::new(|elapsed| {
+                (self.on_done)(
+                    &self.descriptor().name,
+                    elapsed,
+                    Some(&ToolError::cancelled()),
+                );
+            });
             let result = self.next.call(args, cx).await;
-            (self.on_done)(
-                &self.descriptor().name,
-                start.elapsed(),
-                result.as_ref().err(),
-            );
+            let elapsed = pending.finish();
+            (self.on_done)(&self.descriptor().name, elapsed, result.as_ref().err());
             result
         })
     }
@@ -447,9 +454,12 @@ impl Tool for LoggingTool {
                 max: self.cfg.max_args_bytes,
             };
             event_at!(self.cfg.level, tool, call_id, args = %shown, "tool call");
-            let start = Instant::now();
+            let mut pending = Pending::new(|elapsed| {
+                let ms = elapsed.as_millis();
+                tracing::warn!(tool, call_id, ms, "tool call cancelled");
+            });
             let result = self.next.call(args, cx).await;
-            let ms = start.elapsed().as_millis();
+            let ms = pending.finish().as_millis();
             match &result {
                 Ok(out) => {
                     let result_bytes = out.text.len();
@@ -459,6 +469,36 @@ impl Tool for LoggingTool {
             }
             result
         })
+    }
+}
+
+/// A call in flight: runs `on_drop` with the elapsed time if the call is
+/// dropped before [`finish`](Self::finish).
+struct Pending<F: FnMut(Duration)> {
+    start: Instant,
+    on_drop: Option<F>,
+}
+
+impl<F: FnMut(Duration)> Pending<F> {
+    fn new(on_drop: F) -> Self {
+        Self {
+            start: Instant::now(),
+            on_drop: Some(on_drop),
+        }
+    }
+
+    /// The call finished: disarms the report and returns the elapsed time.
+    fn finish(&mut self) -> Duration {
+        self.on_drop = None;
+        self.start.elapsed()
+    }
+}
+
+impl<F: FnMut(Duration)> Drop for Pending<F> {
+    fn drop(&mut self) {
+        if let Some(mut report) = self.on_drop.take() {
+            report(self.start.elapsed());
+        }
     }
 }
 
@@ -626,6 +666,25 @@ mod tests {
         let tool = chain(Echo::new(Duration::ZERO), &[&timing]);
         tool.call(&raw("{}"), &ToolCx::default()).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), [("echo".to_owned(), false)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timing_reports_a_call_cut_off_by_an_outer_timeout() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let timing = Timing::new(move |_: &str, elapsed: Duration, err: Option<&ToolError>| {
+            sink.lock()
+                .unwrap()
+                .push((elapsed, err.map(ToolError::kind)));
+        });
+        let timeout = Timeout::new(Duration::from_secs(1));
+        let tool = chain(Echo::new(Duration::from_secs(5)), &[&timeout, &timing]);
+        let err = tool.call(&raw("{}"), &ToolCx::default()).await.unwrap_err();
+        assert_eq!(err.kind(), ToolErrorKind::Timeout);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(Duration::from_secs(1), Some(ToolErrorKind::Cancelled))]
+        );
     }
 
     #[test]
