@@ -14,11 +14,20 @@
 //! before it, and calls still running leave no gap the model could read as
 //! an answer. A run cut off mid-wave keeps every result that came in.
 //!
+//! Each executed call's result goes past the loop detector in call order
+//! (whatever order calls finish in), so the same turn always warns on the
+//! same result: a result is checked once every call before it in the wave
+//! has one. A warning is appended to the result before it is saved. When
+//! the detector stops the run, no further call starts; calls already
+//! running finish and keep their results, and the rest are answered as
+//! never run.
+//!
 //! The wave is not polled while a save or an event is pending, so a slow
 //! store delays the completion of calls running alongside it; calls are
 //! slow next to a save, and the alternative (cloning history into a save
 //! task per result) costs more than it buys.
 
+use std::iter::Peekable;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -33,6 +42,7 @@ use suada_tools::{Tool, ToolCx, ToolError, ToolOutput};
 
 use super::Turn;
 use super::chain;
+use crate::anti_loop::Verdict;
 use crate::error::AgentError;
 use crate::hint::ToolErrorContext;
 use crate::sink::Sink;
@@ -82,6 +92,12 @@ impl<'a> Dispatch<'a> {
             self.slots.resize_with(index + 1, Slot::default);
         }
         self.slots.get_mut(index)
+    }
+
+    fn set_slot(&mut self, index: usize, slot: Slot) {
+        if let Some(at) = self.slot_mut(index) {
+            *at = slot;
+        }
     }
 
     /// The arguments call `index` runs with: resolved, if it had
@@ -246,23 +262,43 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
         self.save(history).await?;
         let mut answers = Answers::new(request, scheduled);
+        let result = self
+            .run_waves(history, &mut answers, scheduled, dispatch)
+            .await;
+        if let Err(AgentError::LoopDetected { .. }) = &result {
+            answers.seal(history, text::LOOP_ABORTED);
+            self.save(history).await?;
+            let discarded = mem::take(dispatch).discard();
+            self.degraded.extend(discarded);
+        }
+        result.map(|()| scheduled)
+    }
+
+    /// Runs calls `0..scheduled` of the request: one wave when none
+    /// references another, the usual turn, which needs no planning;
+    /// otherwise the waves their references order them into.
+    async fn run_waves(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        scheduled: usize,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<(), AgentError> {
+        let request = answers.request;
         let chained = history
             .get(request)
             .and_then(|m| m.tool_calls.get(..scheduled))
             .is_some_and(|calls| calls.iter().any(|c| chain::has_refs(&c.arguments)));
         if !chained {
-            // The usual turn: one wave, nothing to plan or resolve.
-            self.run_wave(history, &mut answers, 0..scheduled, dispatch)
-                .await?;
-            return Ok(scheduled);
+            return self
+                .run_wave(history, answers, 0..scheduled, dispatch)
+                .await;
         }
         for wave in self.plan_waves(history, request, scheduled).await {
-            let wave = self
-                .resolve_refs(history, &mut answers, wave, dispatch)
-                .await?;
-            self.run_wave(history, &mut answers, wave, dispatch).await?;
+            let wave = self.resolve_refs(history, answers, wave, dispatch).await?;
+            self.run_wave(history, answers, wave, dispatch).await?;
         }
-        Ok(scheduled)
+        Ok(())
     }
 
     /// The waves calls `0..len` run in. Calls whose references cannot be
@@ -319,7 +355,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                         text::substitution_failed(&call.name, &err),
                     );
                     self.sink.emit(ThoughtEvent { message }.into()).await;
-                    answers.record(history, index, result);
+                    answers.record(history, index, result, Answer::Refused);
                     self.save(history).await?;
                 }
             }
@@ -328,29 +364,45 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 
     /// Runs `wave`'s calls of the request, at most the parallel cap at a
-    /// time, saving each result as it arrives.
-    async fn run_wave(
+    /// time, saving each result as it arrives. Ends with
+    /// [`AgentError::LoopDetected`] once the calls that were running when
+    /// the detector stopped the run have finished.
+    async fn run_wave<W>(
         &mut self,
         history: &mut Vec<Message>,
         answers: &mut Answers,
-        wave: impl IntoIterator<Item = usize>,
+        wave: W,
         dispatch: &mut Dispatch<'a>,
-    ) -> Result<(), AgentError> {
+    ) -> Result<(), AgentError>
+    where
+        W: IntoIterator<Item = usize>,
+        W::IntoIter: Clone,
+    {
         let request = answers.request;
-        let mut pending = wave.into_iter().peekable();
+        let wave = wave.into_iter();
+        // The calls not yet past the detector, in call order.
+        let mut unchecked = wave.clone().peekable();
+        let mut pending = wave.peekable();
+        let mut stopped: Option<AgentError> = None;
         loop {
-            while let Some(&next) = pending.peek() {
+            while stopped.is_none()
+                && let Some(&next) = pending.peek()
+            {
                 if !self.admits(dispatch, next) {
                     break;
                 }
                 pending.next();
-                if let Some(result) = self.begin(history, request, next, dispatch).await {
-                    answers.record(history, next, result);
-                    self.save(history).await?;
-                }
+                let (result, answer) = match self.begin(history, request, next, dispatch).await {
+                    Begun::Running => continue,
+                    Begun::Refused(result) => (result, Answer::Refused),
+                    Begun::Finished(result) => (result, Answer::Ran),
+                };
+                answers.record(history, next, result, answer);
+                stopped = self.check_loops(history, answers, &mut unchecked).await;
+                self.save(history).await?;
             }
             let Some((index, outcome)) = dispatch.running.next().await else {
-                return Ok(());
+                return stopped.map_or(Ok(()), Err);
             };
             let Some((correlation_id, outcome)) = dispatch.finished(index, outcome) else {
                 continue;
@@ -362,9 +414,60 @@ impl<'a, S: Sink> Turn<'a, S> {
             let result = self
                 .conclude(call, arguments, correlation_id, outcome)
                 .await;
-            answers.record(history, index, result);
+            answers.record(history, index, result, Answer::Ran);
+            if stopped.is_none() {
+                stopped = self.check_loops(history, answers, &mut unchecked).await;
+            }
             self.save(history).await?;
         }
+    }
+
+    /// Passes the wave's results to the loop detector in call order, as far
+    /// as every call before them has one. Appends a warning to a result
+    /// that earns one. Returns the error that stops the run, if a result
+    /// earned that.
+    async fn check_loops(
+        &mut self,
+        history: &mut [Message],
+        answers: &Answers,
+        unchecked: &mut Peekable<impl Iterator<Item = usize>>,
+    ) -> Option<AgentError> {
+        // Stops at the first call still waiting for its result.
+        while let Some((index, at)) = unchecked
+            .peek()
+            .and_then(|&index| Some((index, answers.position(index)?)))
+        {
+            unchecked.next();
+            if !answers.ran(index) {
+                continue;
+            }
+            let (Some(call), Some(result)) =
+                (call_at(history, answers.request, index), history.get(at))
+            else {
+                continue;
+            };
+            self.detector
+                .record(&call.name, &call.arguments, &result.content);
+            match self.detector.check() {
+                Verdict::Quiet => {}
+                Verdict::Warn { kind, count } => {
+                    let warning = text::loop_warning(&call.name, kind, count);
+                    if let Some(result) = history.get_mut(at) {
+                        result.content.push_str(&warning);
+                    }
+                    let message = text::LOOP_WARNING_NOTICE.to_owned();
+                    self.sink.emit(ThoughtEvent { message }.into()).await;
+                }
+                Verdict::Kill { kind, count } => {
+                    return Some(AgentError::LoopDetected {
+                        tool: call.name.clone(),
+                        kind,
+                        calls: count,
+                    });
+                }
+            }
+        }
+        None
     }
 
     /// Whether call `index` may start now. A speculated call is already
@@ -374,17 +477,21 @@ impl<'a, S: Sink> Turn<'a, S> {
             || !exceeds(self.inner.limits.parallel, dispatch.in_flight())
     }
 
-    /// Announces and starts call `index`. Returns its result when there
-    /// is nothing to wait for: a refusal, or a speculation that finished.
+    /// Announces and starts call `index`, or answers it at once: a
+    /// refusal, or a speculation that already finished.
     async fn begin(
         &mut self,
         history: &[Message],
         request: usize,
         index: usize,
         dispatch: &mut Dispatch<'a>,
-    ) -> Option<Message> {
-        let call = call_at(history, request, index)?;
-        let slot = dispatch.slot_mut(index)?;
+    ) -> Begun {
+        let Some(call) = call_at(history, request, index) else {
+            return Begun::Running;
+        };
+        let Some(slot) = dispatch.slot_mut(index) else {
+            return Begun::Running;
+        };
         if let Slot::Speculated {
             correlation_id,
             outcome,
@@ -400,10 +507,10 @@ impl<'a, S: Sink> Turn<'a, S> {
                 let result = self
                     .conclude(call, &call.arguments, correlation_id, outcome)
                     .await;
-                return Some(result);
+                return Begun::Finished(result);
             }
-            *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
-            return None;
+            dispatch.set_slot(index, Slot::Started { correlation_id });
+            return Begun::Running;
         }
 
         let inner = self.inner;
@@ -411,10 +518,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             let message = text::tool_not_found(&call.name);
             let result = Message::tool_error(call.id.clone(), message.clone());
             self.sink.emit(ThoughtEvent { message }.into()).await;
-            return Some(result);
+            return Begun::Refused(result);
         };
         if tool.descriptor().requires_confirmation {
-            return Some(self.refuse_unconfirmed(call).await);
+            return Begun::Refused(self.refuse_unconfirmed(call).await);
         }
         let correlation_id = new_correlation_id();
         let arguments = dispatch.arguments(index, call);
@@ -425,8 +532,8 @@ impl<'a, S: Sink> Turn<'a, S> {
             cx = cx.with_progress(progress);
         }
         dispatch.start(index, tool, args, cx);
-        *dispatch.slot_mut(index)? = Slot::Started { correlation_id };
-        None
+        dispatch.set_slot(index, Slot::Started { correlation_id });
+        Begun::Running
     }
 
     /// Announces `call`, running with `arguments` (its references
@@ -496,31 +603,89 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 }
 
-/// Where the results of one wave go: right after the request, in call
+/// How [`Turn::begin`] left a call.
+enum Begun {
+    /// Started (or not found in the request); its result comes later.
+    Running,
+    /// Answered without running: unknown tool, or no way to approve it.
+    Refused(Message),
+    /// A speculation that already finished.
+    Finished(Message),
+}
+
+/// Where the results of one turn go: right after the request, in call
 /// order among the results recorded so far.
 struct Answers {
     request: usize,
-    done: Vec<bool>,
+    /// Per call: whether it has a result, and whether the tool ran for it.
+    done: Vec<Answer>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Answer {
+    #[default]
+    Pending,
+    /// Answered without running the tool.
+    Refused,
+    /// Answered by the tool.
+    Ran,
 }
 
 impl Answers {
     fn new(request: usize, len: usize) -> Self {
         Self {
             request,
-            done: vec![false; len],
+            done: vec![Answer::Pending; len],
         }
     }
 
-    fn record(&mut self, history: &mut Vec<Message>, index: usize, result: Message) {
+    /// Puts the result of call `index` in place. `answer` says whether
+    /// the tool produced it, which is what the loop detector watches.
+    fn record(
+        &mut self,
+        history: &mut Vec<Message>,
+        index: usize,
+        result: Message,
+        answer: Answer,
+    ) {
+        let at = self.slot(index).min(history.len());
+        if let Some(done) = self.done.get_mut(index) {
+            *done = answer;
+        }
+        history.insert(at, result);
+    }
+
+    /// Where call `index`'s result is (or goes): after the request and
+    /// the results of the calls before it.
+    fn slot(&self, index: usize) -> usize {
         let before = self
             .done
             .get(..index)
-            .map_or(0, |d| d.iter().filter(|&&d| d).count());
-        if let Some(done) = self.done.get_mut(index) {
-            *done = true;
+            .map_or(0, |d| d.iter().filter(|&&a| a != Answer::Pending).count());
+        self.request + 1 + before
+    }
+
+    /// Where call `index`'s result is, once it has one.
+    fn position(&self, index: usize) -> Option<usize> {
+        (self.done.get(index)? != &Answer::Pending).then(|| self.slot(index))
+    }
+
+    fn ran(&self, index: usize) -> bool {
+        self.done.get(index) == Some(&Answer::Ran)
+    }
+
+    /// Answers every call still without a result with `reason`.
+    fn seal(&mut self, history: &mut Vec<Message>, reason: &str) {
+        for index in 0..self.done.len() {
+            if self.done.get(index) != Some(&Answer::Pending) {
+                continue;
+            }
+            let Some(id) = call_at(history, self.request, index).map(|c| c.id.clone()) else {
+                continue;
+            };
+            let result = Message::tool_error(id, reason);
+            self.record(history, index, result, Answer::Refused);
         }
-        let at = (self.request + 1 + before).min(history.len());
-        history.insert(at, result);
     }
 }
 
@@ -601,9 +766,13 @@ mod tests {
             Message::tool_error("c4", "dropped"),
         ];
         let mut answers = Answers::new(1, 3);
-        answers.record(&mut history, 2, Message::tool_result("c3", "3"));
-        answers.record(&mut history, 0, Message::tool_result("c1", "1"));
-        answers.record(&mut history, 1, Message::tool_result("c2", "2"));
+        let result = |id: &str| Message::tool_result(id, id);
+        answers.record(&mut history, 2, result("c3"), Answer::Ran);
+        answers.record(&mut history, 0, result("c1"), Answer::Refused);
+        assert_eq!(answers.position(1), None);
+        answers.record(&mut history, 1, result("c2"), Answer::Ran);
+        assert_eq!(answers.position(1), Some(3));
+        assert!(answers.ran(1) && !answers.ran(0));
         let ids: Vec<_> = history
             .iter()
             .filter_map(|m| m.tool_call_id.as_deref())

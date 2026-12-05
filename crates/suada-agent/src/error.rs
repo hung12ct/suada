@@ -40,4 +40,39 @@ pub enum AgentError {
         /// The configured cap.
         limit: u32,
     },
+    /// The model kept calling one tool to no effect, and the loop detector
+    /// stopped the run (see [`LoopKind`]). Every call the model asked for
+    /// has a result on record, so the session continues cleanly.
+    #[error("agent: infinite loop detected: {}", kind.describe(tool))]
+    LoopDetected {
+        /// The tool the model kept calling.
+        tool: String,
+        /// What repeated.
+        kind: LoopKind,
+        /// How many calls the streak counted.
+        calls: u32,
+    },
+}
+
+/// What the loop detector saw repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LoopKind {
+    /// The same tool called with the same arguments, whatever it returned.
+    SameArguments,
+    /// The same tool called with other arguments, returning the same
+    /// result each time.
+    SameResult,
+}
+
+impl LoopKind {
+    /// The cause as Go words it, which conformance compares.
+    fn describe(self, tool: &str) -> String {
+        match self {
+            Self::SameArguments => {
+                format!("agent stuck in identical loop calling {tool} with same args")
+            }
+            Self::SameResult => format!("agent stuck in identical-result loop calling {tool}"),
+        }
+    }
 }

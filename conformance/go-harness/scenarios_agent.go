@@ -48,6 +48,25 @@ type agentCase struct {
 	ChainingHint bool `json:"chaining_hint,omitempty"`
 	// CustomErrorHint installs customErrorHint as the tool-error formatter.
 	CustomErrorHint bool `json:"custom_error_hint,omitempty"`
+
+	// Self-critique knobs (Phase 4d). Reflect is the number of rounds;
+	// Scores, when set, installs a scorer that ranks an answer by this
+	// table and fails with "unscored" for any answer it does not list.
+	Reflect       int                `json:"reflect,omitempty"`
+	ReflectPrompt string             `json:"reflect_prompt,omitempty"`
+	Scores        map[string]float64 `json:"scores,omitempty"`
+}
+
+// tableScorer ranks an answer by a fixed table, the scorer Scores
+// installs; the Rust runner installs the same one.
+func tableScorer(scores map[string]float64) agent.Scorer {
+	return agent.ScorerFunc(func(_ context.Context, r agent.RunResult) (float64, error) {
+		s, ok := scores[r.Answer]
+		if !ok {
+			return 0, errors.New("unscored")
+		}
+		return s, nil
+	})
 }
 
 // retrySpec is AgentLoop.Retry with the delay in milliseconds.
@@ -357,6 +376,11 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	}
 	if c.CustomErrorHint {
 		loop.ToolErrorHintFormatter = customErrorHint
+	}
+	loop.Reflect = c.Reflect
+	loop.ReflectPrompt = c.ReflectPrompt
+	if c.Scores != nil {
+		loop.Scorer = tableScorer(c.Scores)
 	}
 
 	labels := map[string]string{}

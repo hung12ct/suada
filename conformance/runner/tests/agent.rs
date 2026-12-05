@@ -1,9 +1,9 @@
-//! Phase 4a–4c gate: the agent loop streams the same events, sends the
+//! Phase 4a–4d gate: the agent loop streams the same events, sends the
 //! same requests and stores the same history as the Go reference's
 //! `AgentLoop`, including concurrent tool waves, call caps, speculative
 //! tool execution, model-call retry, tool chaining through `<output_of:>`
-//! references, partial-success (degraded) results and a custom tool-error
-//! formatter.
+//! references, partial-success (degraded) results, a custom tool-error
+//! formatter, the loop detector, and self-critique rounds with a scorer.
 //!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
@@ -11,7 +11,7 @@
 //! virtual time, and a wait that would deadlock times out and fails the
 //! case. Correlation IDs are labelled after the call they answered
 //! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
-//! wave events is sorted, as the harness does. Five documented departures
+//! wave events is sorted, as the harness does. Seven documented departures
 //! are mapped before comparing:
 //! - At the per-run tool-call cap Go ends the run with an error; Rust asks
 //!   the model once more with tools forbidden and the tool-budget hint, and
@@ -26,6 +26,12 @@
 //!   retry thought quotes the model-call error the same way.
 //! - Go reports a run's degradations after the terminal error (from a
 //!   defer); Rust keeps the error last and reports them just before it.
+//! - When the loop detector stops a run, Go discards the result of the call
+//!   that tripped it and records it as never run; Rust keeps it, as Go's
+//!   own comment intends (see `loop_kill`). The fixture's kill cases have
+//!   one call per wave, so the tripping call is the one Go aborted.
+//! - A failed self-critique round's thought quotes the model-call error as
+//!   a chain ending in Go's error, like the retry thought.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
@@ -39,7 +45,7 @@ use futures_util::{StreamExt as _, stream};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use suada_agent::{Agent, RetryPolicy, ToolErrorContext};
+use suada_agent::{Agent, Candidate, Reflection, RetryPolicy, ScoreError, ToolErrorContext};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
     BoxFuture, BoxStream, Delta, GenerateRequest, LlmError, LlmProvider, Message, SessionError,
@@ -61,6 +67,11 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(5);
 const TOOL_BUDGET_NOTICE: &str = "System: Tool-call budget for this run is used up; asking the agent for a final answer without tools.";
 const TOOL_BUDGET_HINT: &str = "[tool-budget] The tool-call budget for this run is used up, so no more tools can run. Write the final answer to the user now, using only the conversation and the tool results above. If part of the request is unfinished, say so plainly and say what is missing. Do not claim work that did not happen, do not invent results, and do not ask to call a tool.";
 const TOOL_CAP_ERROR: &str = "agent: cumulative tool-call cap exceeded";
+
+/// Go's error when the loop detector stops a run, and the result it
+/// records for the call that tripped it.
+const LOOP_ERROR: &str = "agent: infinite loop detected";
+const LOOP_ABORTED: &str = "tools: not executed — the turn was aborted mid-wave after a repeated-call loop was detected; do not repeat the same call.";
 
 /// The events a tool wave emits per call; runs of them are sorted in
 /// cases with concurrent waves.
@@ -89,13 +100,16 @@ struct Case {
     resilience: Resilience,
 }
 
-/// The Phase 4c knobs of a case.
+/// The Phase 4c and 4d knobs of a case.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Resilience {
     retry: Option<RetrySpec>,
     chaining_hint: bool,
     custom_error_hint: bool,
+    reflect: u32,
+    reflect_prompt: String,
+    scores: Option<HashMap<String, f64>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -465,6 +479,26 @@ fn assert_error_message(want: &str, got: &str, label: &str) {
     }
 }
 
+/// Checks a failed self-critique round's thought: Go's text, with the
+/// model-call error quoted as a chain that ends in Go's error.
+fn assert_reflect_thought(want: &str, got: &str, label: &str) -> bool {
+    let split = |s: &str| -> Option<(String, String)> {
+        let rest = s.strip_prefix("Self-critique aborted: agent: reflect round ")?;
+        let (round, cause) = rest.split_once(": ")?;
+        Some((round.to_owned(), cause.to_owned()))
+    };
+    let Some((want_round, want_cause)) = split(want) else {
+        return false;
+    };
+    let (got_round, got_cause) = split(got).unwrap_or_else(|| panic!("{label}: {got:?}"));
+    assert_eq!(got_round, want_round, "{label}: reflect round");
+    assert!(
+        got_cause == want_cause || got_cause.ends_with(&format!(": {want_cause}")),
+        "{label}: reflect cause {got_cause:?} does not wrap {want_cause:?}"
+    );
+    true
+}
+
 /// Checks a retry thought: Go's text, with the model-call error quoted
 /// as a chain that ends in Go's error.
 fn assert_retry_thought(want: &str, got: &str, label: &str) -> bool {
@@ -516,7 +550,10 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
         let at = format!("{label}: event {i}");
         if w["type"] == "error" {
             assert_error_message(&text(w), &text(g), &at);
-        } else if w["type"] == "thought" && assert_retry_thought(&text(w), &text(g), &at) {
+        } else if w["type"] == "thought"
+            && (assert_retry_thought(&text(w), &text(g), &at)
+                || assert_reflect_thought(&text(w), &text(g), &at))
+        {
         } else {
             assert_eq!(g, w, "{label}: event {i}");
         }
@@ -557,6 +594,55 @@ fn closing_call(want: &Run, turn: Option<&TurnSpec>) -> Run {
     want
 }
 
+/// What Rust records where the loop detector stopped a Go run: the call
+/// that tripped it keeps its result (the stub's), with its correlation ID,
+/// where Go recorded it as never run and never labelled its dispatch.
+fn loop_kill(want: &Run, case: &Case) -> Run {
+    let mut want = want.clone();
+    let killed = want.events.last().is_some_and(|e| {
+        e["type"] == "error"
+            && e["payload"]["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with(LOOP_ERROR))
+    });
+    if !killed {
+        return want;
+    }
+    let calls: Vec<Value> = want
+        .history
+        .iter()
+        .flat_map(|m| m["tool_calls"].as_array().cloned().unwrap_or_default())
+        .collect();
+    let aborted = want
+        .history
+        .iter_mut()
+        .find(|m| m["content"] == LOOP_ABORTED)
+        .unwrap_or_else(|| panic!("{}: no aborted call", case.name));
+    let id = aborted["tool_call_id"].as_str().unwrap().to_owned();
+    let call = calls.iter().find(|c| c["id"] == id.as_str()).unwrap();
+    let spec = case
+        .tools
+        .iter()
+        .flatten()
+        .find(|t| t.name == call["name"].as_str().unwrap())
+        .unwrap();
+    assert!(spec.error.is_empty(), "{}: map a failing stub", case.name);
+    let mut content = spec.result.clone();
+    if spec.echo {
+        content = format!("{content}:{}", call["arguments"].as_str().unwrap());
+    }
+    let label = format!("corr-{id}");
+    *aborted = serde_json::json!({
+        "role": "tool", "content": content, "tool_call_id": id, "correlation_id": label,
+    });
+    for ev in &mut want.events {
+        if ev["type"] == "tool_call" && ev["payload"]["id"] == "corr-unrecorded" {
+            ev["payload"]["id"] = Value::String(label.clone());
+        }
+    }
+    want
+}
+
 async fn replay(case: &Case) {
     let state = Arc::new(CaseState::default());
     let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
@@ -586,7 +672,7 @@ async fn replay(case: &Case) {
             .script
             .as_ref()
             .and_then(|s| s.get(played + want.requests.len()));
-        let want = &closing_call(want, next_turn);
+        let want = &loop_kill(&closing_call(want, next_turn), case);
         played += want.requests.len();
         let events: Vec<_> = agent.run(SESSION, Message::user(input)).collect().await;
         let mut history = values(&sessions.history(SESSION).await.unwrap());
@@ -657,6 +743,22 @@ fn build_agent(
             )
         });
     }
+    if let Some(rounds) = NonZeroU32::new(case.resilience.reflect) {
+        let mut reflection = Reflection::new(rounds);
+        if !case.resilience.reflect_prompt.is_empty() {
+            reflection = reflection.with_prompt(case.resilience.reflect_prompt.clone());
+        }
+        if let Some(scores) = case.resilience.scores.clone() {
+            // The harness's `tableScorer`.
+            reflection = reflection.with_scorer(move |c: Candidate<'_>| {
+                scores
+                    .get(c.answer)
+                    .copied()
+                    .ok_or_else(|| ScoreError::new("unscored"))
+            });
+        }
+        builder = builder.reflect(reflection);
+    }
     if let Some(parallel) = case.max_parallel_tool_calls {
         // Go: 0 means unlimited.
         builder = builder.max_parallel_tool_calls(NonZeroUsize::new(parallel));
@@ -701,6 +803,24 @@ async fn agent_tool_execution_matches_go() {
 async fn agent_resilience_matches_go() {
     let cases = load_cases("agent.resilience");
     assert!(cases.len() >= 12, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_anti_loop_matches_go() {
+    let cases = load_cases("agent.anti_loop");
+    assert!(cases.len() >= 5, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_reflect_matches_go() {
+    let cases = load_cases("agent.reflect");
+    assert!(cases.len() >= 7, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }

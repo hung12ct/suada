@@ -11,6 +11,7 @@ use suada_tools::Registry;
 
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
+use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
 use crate::sink::{AnswerSink, Queue, RunStream, Sink as _, StreamSink};
 use crate::turn::Turn;
@@ -61,6 +62,7 @@ pub(crate) struct Inner {
     /// agent has two or more tools to chain.
     pub(crate) chaining_hint: bool,
     pub(crate) error_formatter: Option<Box<dyn ToolErrorFormatter>>,
+    pub(crate) reflection: Option<Reflection>,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -78,6 +80,7 @@ impl Agent {
             retry: None,
             chaining_hint: true,
             error_formatter: None,
+            reflection: None,
             emit_thoughts: true,
         }
     }
@@ -129,7 +132,8 @@ impl Agent {
 
     /// Runs `input` to completion and returns the answer text: every
     /// [`ContentEvent`](suada_core::event::ContentEvent) of the run,
-    /// concatenated.
+    /// concatenated, or the self-critique revision that replaced it (see
+    /// [`AgentBuilder::reflect`]).
     ///
     /// # Errors
     ///
@@ -156,6 +160,7 @@ impl fmt::Debug for Agent {
                 "tool_error_formatter",
                 &self.inner.error_formatter.is_some(),
             )
+            .field("reflection", &self.inner.reflection)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -172,6 +177,7 @@ pub struct AgentBuilder {
     retry: Option<RetryPolicy>,
     chaining_hint: bool,
     error_formatter: Option<Box<dyn ToolErrorFormatter>>,
+    reflection: Option<Reflection>,
     emit_thoughts: bool,
 }
 
@@ -292,6 +298,19 @@ impl AgentBuilder {
         self
     }
 
+    /// Reviews each final answer in self-critique rounds before the run
+    /// ends; see [`Reflection`]. Off by default.
+    ///
+    /// Each round streams its draft as
+    /// [`ContentEvent`](suada_core::event::ContentEvent)s tagged with the
+    /// source `reflect:<round>`, and a revision that is kept arrives as a
+    /// [`ReflectedEvent`](suada_core::event::ReflectedEvent): the last one
+    /// is the answer, and the one stored. [`Agent::answer`] returns it.
+    pub fn reflect(mut self, reflection: Reflection) -> Self {
+        self.reflection = Some(reflection);
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -312,6 +331,7 @@ impl AgentBuilder {
                 limits: self.limits,
                 retry: self.retry,
                 error_formatter: self.error_formatter,
+                reflection: self.reflection,
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -328,6 +348,7 @@ impl fmt::Debug for AgentBuilder {
             .field("retry", &self.retry)
             .field("chaining_hint", &self.chaining_hint)
             .field("tool_error_formatter", &self.error_formatter.is_some())
+            .field("reflection", &self.reflection)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

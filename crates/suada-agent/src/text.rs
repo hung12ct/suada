@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use suada_tools::Degradation;
 
+use crate::error::LoopKind;
+
 /// How many iterations before the cap the soft landing starts.
 pub(crate) const SOFT_LANDING_MARGIN: u32 = 2;
 
@@ -133,6 +135,120 @@ pub(crate) fn degradation_note(degradation: &Degradation) -> String {
     note
 }
 
+/// Opens every loop warning; [`strip_loop_warning`] cuts at it.
+const LOOP_WARNING_PREFIX: &str = "[SYSTEM WARNING:";
+
+/// Where a loop warning starts in a stored tool result.
+const LOOP_WARNING_MARKER: &str = "\n\n[SYSTEM WARNING:";
+
+/// Appended to a tool result that extends a streak of `count` repeated
+/// calls, starting with [`LOOP_WARNING_MARKER`].
+pub(crate) fn loop_warning(tool: &str, kind: LoopKind, count: u32) -> String {
+    match kind {
+        LoopKind::SameResult => format!(
+            "\n\n{LOOP_WARNING_PREFIX} You have called {tool} with different arguments, but the outcome is identically unhelpful {count} times in a row. Re-evaluate your overall strategy.]"
+        ),
+        LoopKind::SameArguments => format!(
+            "\n\n{LOOP_WARNING_PREFIX} You have called {tool} with the exact same arguments {count} times consecutively. STOP doing this and try a different approach.]"
+        ),
+    }
+}
+
+/// A stored tool result without the loop warning appended to it.
+pub(crate) fn strip_loop_warning(content: &str) -> &str {
+    content
+        .split_once(LOOP_WARNING_MARKER)
+        .map_or(content, |(result, _)| result)
+}
+
+/// Thought announcing a loop warning.
+pub(crate) const LOOP_WARNING_NOTICE: &str =
+    "System inserted an anti-loop warning into context window.";
+
+/// The result of a call that never started because the loop detector
+/// stopped the run first.
+pub(crate) const LOOP_ABORTED: &str = "tools: not executed — the turn was aborted mid-wave after a repeated-call loop was detected; do not repeat the same call.";
+
+/// The critique instruction sent after the answer in each self-critique
+/// round, unless the agent sets its own. Asking for a verbatim repeat of a
+/// correct answer lets an unchanged round be recognized.
+pub(crate) const REFLECT_PROMPT: &str = "Review your previous answer against the user's original question. If it is incomplete, incorrect, or can be materially improved, produce the revised answer and nothing else. If the current answer is already correct, repeat it verbatim — no commentary, no preface, no mention of this review. Output only the final answer text.";
+
+/// Thought opening self-critique round `round` of `rounds`.
+pub(crate) fn reflect_pass(round: u32, rounds: u32) -> String {
+    format!("Self-critique pass {round}/{rounds}...")
+}
+
+/// The source tag on what self-critique round `round` streams.
+pub(crate) fn reflect_source(round: u32) -> String {
+    format!("reflect:{round}")
+}
+
+/// Thought when a self-critique round fails; the answer so far stands.
+pub(crate) fn reflect_aborted(round: u32, error: &str) -> String {
+    format!("Self-critique aborted: agent: reflect round {round}: {error}")
+}
+
+/// Thought when the scorer cannot rank round `round` (0: the original).
+pub(crate) fn scorer_failed(round: u32, error: impl Display) -> String {
+    format!("Scorer failed on round {round}: {error}")
+}
+
+/// Thought when a revision loses to the answer kept so far: unranked
+/// (`lost_to` is `None`), or its score and the kept answer's.
+pub(crate) fn reflect_discarded(round: u32, lost_to: Option<(f64, f64)>) -> String {
+    match lost_to {
+        None => format!("Self-critique pass {round} discarded: the scorer could not rank it."),
+        Some((score, kept)) => format!(
+            "Self-critique pass {round} discarded: scored {}, not better than the kept {}.",
+            go_g4(score),
+            go_g4(kept)
+        ),
+    }
+}
+
+/// Why a non-finite score counts as unranked.
+pub(crate) fn non_finite_score(score: f64) -> String {
+    format!("score {} is not a finite number", go_g4(score))
+}
+
+/// `value` as Go's `%.4g` prints it: four significant digits, trailing
+/// zeros dropped, exponent form outside `1e-4 ≤ |value| < 1e4`.
+fn go_g4(value: f64) -> String {
+    const PRECISION: i32 = 4;
+    if value == 0.0 || !value.is_finite() {
+        return match value {
+            v if v.is_nan() => "NaN".to_owned(),
+            v if v == f64::INFINITY => "+Inf".to_owned(),
+            v if v == f64::NEG_INFINITY => "-Inf".to_owned(),
+            _ => "0".to_owned(),
+        };
+    }
+    // Round to the precision first: the exponent is that of the rounded
+    // value (9999.5 prints as 1e+04).
+    let sci = format!("{:.*e}", (PRECISION - 1) as usize, value);
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return sci;
+    };
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if !(-4..PRECISION).contains(&exp) {
+        let mantissa = trim_fraction(mantissa);
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{mantissa}e{sign}{:02}", exp.abs());
+    }
+    let decimals = usize::try_from(PRECISION - 1 - exp).unwrap_or(0);
+    trim_fraction(&format!("{value:.decimals$}")).to_owned()
+}
+
+/// `number` without trailing fractional zeros (or a bare point).
+fn trim_fraction(number: &str) -> &str {
+    if number.contains('.') {
+        number.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        number
+    }
+}
+
 /// Thought before a retried model call.
 pub(crate) fn retrying(error: &str, delay: Duration, attempt: u32, max: u32) -> String {
     format!(
@@ -207,6 +323,39 @@ mod tests {
         for (d, want) in cases {
             assert_eq!(go_duration(d), want, "{d:?}");
         }
+    }
+
+    #[test]
+    fn scores_print_as_go_percent_point_4g() {
+        let cases = [
+            (0.0, "0"),
+            (5.5, "5.5"),
+            (2.25, "2.25"),
+            (80.0, "80"),
+            (-3.0, "-3"),
+            (1234.0, "1234"),
+            (12345.0, "1.234e+04"),
+            (9999.5, "1e+04"),
+            (0.123_456_7, "0.1235"),
+            (0.0001, "0.0001"),
+            (0.000_012_34, "1.234e-05"),
+            (1e100, "1e+100"),
+            (f64::NAN, "NaN"),
+            (f64::NEG_INFINITY, "-Inf"),
+        ];
+        for (v, want) in cases {
+            assert_eq!(go_g4(v), want, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_loop_warning_is_cut_back_off() {
+        let result = "nothing found";
+        for kind in [LoopKind::SameArguments, LoopKind::SameResult] {
+            let stored = format!("{result}{}", loop_warning("search", kind, 3));
+            assert_eq!(strip_loop_warning(&stored), result);
+        }
+        assert_eq!(strip_loop_warning(result), result);
     }
 
     #[test]

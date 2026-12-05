@@ -12,6 +12,7 @@
 //! touched by a request, on any path out of the call.
 
 mod chain;
+mod reflect;
 mod wave;
 
 use std::num::NonZeroU32;
@@ -23,11 +24,12 @@ use suada_core::event::{
     ToolDegradation, UsageEvent,
 };
 use suada_core::{
-    Delta, GenerateRequest, LlmError, LlmResult, Message, Role, ToolCall, ToolChoice,
+    Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall, ToolChoice,
     patch_dangling_tool_calls,
 };
 
 use crate::agent::Inner;
+use crate::anti_loop::LoopDetector;
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
@@ -42,6 +44,8 @@ pub(crate) struct Turn<'a, S> {
     iteration: u32,
     /// Tool calls that half-succeeded, in the order they finished.
     degraded: Vec<ToolDegradation>,
+    /// The session's recent tool calls, watched for loops.
+    detector: LoopDetector,
 }
 
 impl<'a, S: Sink> Turn<'a, S> {
@@ -52,6 +56,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             sink,
             iteration: 0,
             degraded: Vec::new(),
+            detector: LoopDetector::new(),
         }
     }
 
@@ -92,6 +97,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
         history.push(input);
         patch_dangling_tool_calls(&mut history);
+        // Seeded from the stored calls, so a loop across user turns counts.
+        self.detector = LoopDetector::from_history(&history);
         self.save(&history).await?;
         Ok(history)
     }
@@ -323,17 +330,24 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         }
         drop(stream);
-        let usage = reply.usage;
-        if usage.total_tokens > 0 || usage.cost_usd > 0.0 {
-            self.sink.emit(UsageEvent { usage }.into()).await;
-        }
+        self.report_usage(reply.usage).await;
         match failure {
             Some(error) => Err(Failed { error, streamed }),
             None => Ok(reply),
         }
     }
 
-    /// Records the final answer and ends the run.
+    /// Reports a model call's usage, if the provider reported any.
+    async fn report_usage(&mut self, usage: TokenUsage) {
+        if usage.total_tokens > 0 || usage.cost_usd > 0.0 {
+            self.sink.emit(UsageEvent { usage }.into()).await;
+        }
+    }
+
+    /// Records the final answer, runs the self-critique rounds if any, and
+    /// ends the run. The answer is saved before the critique, which takes
+    /// a model call per round: a run cut off meanwhile keeps the answer
+    /// the consumer already saw.
     async fn finish(
         &mut self,
         history: &mut Vec<Message>,
@@ -341,6 +355,15 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<(), AgentError> {
         history.push(reply.into_message());
         self.save(history).await?;
+        if let Some(reflection) = &self.inner.reflection
+            && self.reflect(reflection, history).await
+        {
+            // What the provider kept for the reply describes the draft.
+            if let Some(answer) = history.last_mut() {
+                answer.provider_state = None;
+            }
+            self.save(history).await?;
+        }
         self.report_degraded().await;
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())

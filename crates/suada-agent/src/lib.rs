@@ -17,21 +17,30 @@
 //! that half-succeeds is reported on a `DegradedEvent` before the run
 //! ends.
 //!
+//! A model that keeps calling one tool to no effect is warned in the tool
+//! result after three such calls and stopped after five
+//! ([`AgentError::LoopDetected`]); the count carries across user turns.
+//! An answer can be reviewed in self-critique rounds before it is stored
+//! ([`AgentBuilder::reflect`]).
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
 
 mod agent;
+mod anti_loop;
 mod error;
 mod hint;
+mod reflect;
 mod retry;
 mod sink;
 mod text;
 mod turn;
 
 pub use agent::{Agent, AgentBuilder};
-pub use error::AgentError;
+pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
+pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
 pub use retry::RetryPolicy;
 pub use sink::RunStream;
 
@@ -44,6 +53,10 @@ mod tests {
         check::<crate::Agent>();
         check::<crate::AgentError>();
         check::<crate::RetryPolicy>();
+        check::<crate::Reflection>();
+        check::<crate::ScoreError>();
+        check::<crate::Candidate<'_>>();
+        check::<Box<dyn crate::Scorer>>();
         check::<crate::ToolErrorContext<'_>>();
         check::<Box<dyn crate::ToolErrorFormatter>>();
         check_send::<crate::RunStream>();

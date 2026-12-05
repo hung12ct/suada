@@ -28,6 +28,10 @@ pub(crate) trait Sink: Send {
     /// Delivers one event. Resolves once the consumer may have seen it.
     fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send;
 
+    /// Delivers one event tagged with `source`: part of the run, but not
+    /// its answer (a self-critique round's draft).
+    fn emit_from(&mut self, source: &Arc<str>, kind: EventKind) -> impl Future<Output = ()> + Send;
+
     /// A progress sink for one dispatch of `tool`, or `None` when nobody
     /// listens.
     fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>>;
@@ -183,13 +187,31 @@ impl StreamSink {
     }
 }
 
+impl StreamSink {
+    /// Queues `ev` unless thoughts are off and it is one. Returns whether
+    /// it was queued, in which case the run must yield for the consumer.
+    fn enqueue(&self, ev: Event) -> bool {
+        if !self.emit_thoughts && matches!(ev.kind, EventKind::Thought(_)) {
+            return false;
+        }
+        self.queue.push(ev);
+        true
+    }
+}
+
 impl Sink for StreamSink {
     async fn emit(&mut self, kind: EventKind) {
-        if !self.emit_thoughts && matches!(kind, EventKind::Thought(_)) {
-            return;
+        if self.enqueue(Event::new(kind)) {
+            YieldOnce(false).await;
         }
-        self.queue.push(Event::new(kind));
-        YieldOnce(false).await;
+    }
+
+    async fn emit_from(&mut self, source: &Arc<str>, kind: EventKind) {
+        let mut ev = Event::new(kind);
+        ev.source = Some(Arc::clone(source));
+        if self.enqueue(ev) {
+            YieldOnce(false).await;
+        }
     }
 
     fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>> {
@@ -236,7 +258,8 @@ impl ProgressSink for ProgressRelay {
     }
 }
 
-/// Collects the answer text for [`Agent::answer`](crate::Agent::answer).
+/// Collects the answer text for [`Agent::answer`](crate::Agent::answer):
+/// the run's own content, replaced by an adopted self-critique revision.
 #[derive(Default)]
 pub(crate) struct AnswerSink {
     pub(crate) text: String,
@@ -244,13 +267,17 @@ pub(crate) struct AnswerSink {
 
 impl Sink for AnswerSink {
     fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send {
-        if let EventKind::Content(c) = kind {
-            if self.text.is_empty() {
-                self.text = c.text;
-            } else {
-                self.text.push_str(&c.text);
-            }
+        match kind {
+            EventKind::Content(c) if self.text.is_empty() => self.text = c.text,
+            EventKind::Content(c) => self.text.push_str(&c.text),
+            EventKind::Reflected(r) => self.text = r.text,
+            _ => {}
         }
+        std::future::ready(())
+    }
+
+    fn emit_from(&mut self, _: &Arc<str>, _: EventKind) -> impl Future<Output = ()> + Send {
+        // Tagged events are drafts, never the answer.
         std::future::ready(())
     }
 
@@ -289,6 +316,32 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["a", "b"]);
+    }
+
+    #[test]
+    fn tagged_events_carry_their_source_and_stay_out_of_the_answer() {
+        let queue = Arc::new(Queue::default());
+        let mut sink = StreamSink::new(Arc::clone(&queue), true);
+        let source: Arc<str> = "reflect:1".into();
+        let run = async move { sink.emit_from(&source, content("draft")).await };
+        let events =
+            futures_executor::block_on(RunStream::new(Box::pin(run), queue).collect::<Vec<_>>());
+        assert_eq!(events[0].source.as_deref(), Some("reflect:1"));
+
+        let mut answer = AnswerSink::default();
+        futures_executor::block_on(async {
+            answer.emit(content("draft")).await;
+            answer
+                .emit_from(&"reflect:1".into(), content(" ignored"))
+                .await;
+            let reflected = suada_core::event::ReflectedEvent {
+                text: "revised".into(),
+                round: 1,
+                score: None,
+            };
+            answer.emit(reflected.into()).await;
+        });
+        assert_eq!(answer.text, "revised");
     }
 
     #[test]
