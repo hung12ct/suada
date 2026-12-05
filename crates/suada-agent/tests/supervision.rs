@@ -138,7 +138,7 @@ async fn a_stop_mid_wave_lets_running_calls_finish_and_answers_the_rest_as_never
     assert!(
         matches!(
             &err,
-            AgentError::LoopDetected { tool, kind: LoopKind::SameArguments, calls: 5 } if tool == "search"
+            AgentError::LoopDetected { tool, kind: LoopKind::SameArguments, repeats: 5 } if tool == "search"
         ),
         "{err:?}"
     );
@@ -364,4 +364,98 @@ fn a_scorer_sees_the_conversation_it_ranks() {
     };
     let candidate = Candidate::new("a", &messages, 0);
     assert_eq!(seen(candidate).unwrap(), 1.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_keeps_the_results_of_speculations_that_already_ran() {
+    // All seven calls finish while the response is still open, so each is
+    // a finished speculation when the wave reaches it; the stop at c5
+    // must not store c6 and c7 as never run.
+    let started = Arc::new(AtomicUsize::new(0));
+    let search = Search::new(&started, |_| Duration::ZERO);
+    let calls: Vec<_> = (1..=7)
+        .map(|i| Delta::ToolCall(ToolCall::new(format!("c{i}"), "search", r#"{"q":"x"}"#)))
+        .collect();
+    let llm = Arc::new(ScriptedProvider::new([Turn::func(move |_| {
+        let open = stream::once(async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(Delta::Usage(TokenUsage::new(1, 1)))
+        });
+        Box::pin(stream::iter(calls.clone()).map(Ok).chain(open))
+    })]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
+        .speculative_tools(true)
+        .build();
+    let err = agent
+        .answer("s", Message::user("find x"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AgentError::LoopDetected { .. }), "{err:?}");
+    assert_eq!(started.load(Ordering::SeqCst), 7);
+    let stored = sessions.history("s").await.unwrap();
+    let results = results(&stored);
+    assert_eq!(results.len(), 7);
+    assert!(results.iter().all(|(_, r)| *r != ABORTED), "{results:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_cut_off_at_a_loop_warning_keeps_the_warned_result() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let search = Search::new(&started, |_| Duration::ZERO);
+    let llm = Arc::new(ScriptedProvider::new([repeated_search(3)]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
+        .build();
+    let mut run = agent.run("s", Message::user("find x"));
+    while let Some(ev) = run.next().await {
+        if matches!(&ev.kind, EventKind::Thought(t) if t.message.contains("anti-loop warning")) {
+            break;
+        }
+    }
+    drop(run);
+    let stored = sessions.history("s").await.unwrap();
+    let results = results(&stored);
+    assert_eq!(results.len(), 3);
+    assert!(results[2].1.contains(WARNING));
+}
+
+#[tokio::test]
+async fn a_run_cut_off_after_an_adopted_revision_stores_the_revision() {
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::text("A"),
+        Turn::text("B"),
+        Turn::func(|_| Box::pin(stream::pending())),
+    ]));
+    let (agent, sessions) = reflecting(llm, Reflection::new(NonZeroU32::new(2).unwrap()));
+    let mut run = agent.run("s", Message::user("hi"));
+    while let Some(ev) = run.next().await {
+        if matches!(ev.kind, EventKind::Reflected(_)) {
+            break;
+        }
+    }
+    drop(run);
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored.last().unwrap().content, "B");
+}
+
+#[tokio::test]
+async fn a_verbatim_repeat_of_an_answer_with_trailing_whitespace_is_no_change() {
+    let state = ProviderState::new("anthropic", &b"[1]"[..]);
+    let draft = Turn::deltas([
+        Delta::Text("Paris.\n".into()),
+        Delta::ProviderState(state.clone()),
+    ]);
+    let llm = Arc::new(ScriptedProvider::new([draft, Turn::text("Paris.")]));
+    let (agent, sessions) = reflecting(llm, Reflection::new(NonZeroU32::MIN));
+    let events: Vec<Event> = agent.run("s", Message::user("hi")).collect().await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Reflected(_)))
+    );
+    let stored = sessions.history("s").await.unwrap();
+    assert_eq!(stored.last().unwrap().provider_state, Some(state));
 }

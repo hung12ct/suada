@@ -48,7 +48,7 @@ pub struct Reflection {
 
 impl Reflection {
     /// `rounds` critique rounds with the default prompt and no scorer.
-    pub fn new(rounds: NonZeroU32) -> Self {
+    pub const fn new(rounds: NonZeroU32) -> Self {
         Self {
             rounds,
             prompt: Cow::Borrowed(crate::text::REFLECT_PROMPT),
@@ -118,7 +118,8 @@ impl<'a> Candidate<'a> {
 /// tokens the agent does not see.
 ///
 /// Any `Fn(Candidate) -> Result<f64, ScoreError>` is a scorer; implement
-/// the trait for one that awaits.
+/// the trait for one that awaits. An `Arc` of a scorer is one too, so a
+/// judge can be shared across agents.
 pub trait Scorer: Send + Sync {
     /// The candidate's score.
     fn score<'a>(&'a self, candidate: Candidate<'a>) -> BoxFuture<'a, Result<f64, ScoreError>>;
@@ -130,6 +131,12 @@ where
 {
     fn score<'a>(&'a self, candidate: Candidate<'a>) -> BoxFuture<'a, Result<f64, ScoreError>> {
         Box::pin(std::future::ready(self(candidate)))
+    }
+}
+
+impl<T: Scorer + ?Sized> Scorer for Arc<T> {
+    fn score<'a>(&'a self, candidate: Candidate<'a>) -> BoxFuture<'a, Result<f64, ScoreError>> {
+        (**self).score(candidate)
     }
 }
 
@@ -175,6 +182,15 @@ mod tests {
             |round| futures_executor::block_on(scorer.score(Candidate::new("a", &[], round)));
         assert_eq!(score(0).unwrap(), 1.5);
         assert_eq!(score(1).unwrap_err().to_string(), "unscored");
+    }
+
+    #[test]
+    fn a_shared_scorer_is_a_scorer() {
+        let shared: Arc<dyn Scorer> = Arc::new(|_: Candidate<'_>| Ok(2.0));
+        let reflection = Reflection::new(NonZeroU32::MIN).with_scorer(Arc::clone(&shared));
+        assert!(reflection.scorer.is_some());
+        let score = futures_executor::block_on(shared.score(Candidate::new("a", &[], 0)));
+        assert_eq!(score.unwrap(), 2.0);
     }
 
     #[test]

@@ -19,8 +19,8 @@
 //! same result: a result is checked once every call before it in the wave
 //! has one. A warning is appended to the result before it is saved. When
 //! the detector stops the run, no further call starts; calls already
-//! running finish and keep their results, and the rest are answered as
-//! never run.
+//! running (speculations included) finish and keep their results, and the
+//! rest are answered as never run.
 //!
 //! The wave is not polled while a save or an event is pending, so a slow
 //! store delays the completion of calls running alongside it; calls are
@@ -92,6 +92,12 @@ impl<'a> Dispatch<'a> {
             self.slots.resize_with(index + 1, Slot::default);
         }
         self.slots.get_mut(index)
+    }
+
+    /// Whether call `index` was started while the model streamed and has
+    /// not been announced yet.
+    fn is_speculated(&self, index: usize) -> bool {
+        matches!(self.slots.get(index), Some(Slot::Speculated { .. }))
     }
 
     fn set_slot(&mut self, index: usize, slot: Slot) {
@@ -385,21 +391,26 @@ impl<'a, S: Sink> Turn<'a, S> {
         let mut pending = wave.peekable();
         let mut stopped: Option<AgentError> = None;
         loop {
-            while stopped.is_none()
-                && let Some(&next) = pending.peek()
-            {
+            while let Some(&next) = pending.peek() {
+                if stopped.is_some() && !dispatch.is_speculated(next) {
+                    // Never started: answered as such once the wave ends.
+                    pending.next();
+                    continue;
+                }
                 if !self.admits(dispatch, next) {
                     break;
                 }
                 pending.next();
+                // After a stop only speculations get here: they already
+                // ran, so they keep their results, unchecked.
                 let (result, answer) = match self.begin(history, request, next, dispatch).await {
                     Begun::Running => continue,
                     Begun::Refused(result) => (result, Answer::Refused),
                     Begun::Finished(result) => (result, Answer::Ran),
                 };
                 answers.record(history, next, result, answer);
-                stopped = self.check_loops(history, answers, &mut unchecked).await;
-                self.save(history).await?;
+                self.settle(history, answers, &mut unchecked, &mut stopped)
+                    .await?;
             }
             let Some((index, outcome)) = dispatch.running.next().await else {
                 return stopped.map_or(Ok(()), Err);
@@ -415,23 +426,47 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .conclude(call, arguments, correlation_id, outcome)
                 .await;
             answers.record(history, index, result, Answer::Ran);
-            if stopped.is_none() {
-                stopped = self.check_loops(history, answers, &mut unchecked).await;
-            }
-            self.save(history).await?;
+            self.settle(history, answers, &mut unchecked, &mut stopped)
+                .await?;
         }
     }
 
-    /// Passes the wave's results to the loop detector in call order, as far
-    /// as every call before them has one. Appends a warning to a result
-    /// that earns one. Returns the error that stops the run, if a result
-    /// earned that.
-    async fn check_loops(
+    /// After a result is recorded: checks it (unless the run is already
+    /// stopping), saves, then announces any warning. Nothing is awaited
+    /// between recording and saving, so a run cut off here keeps the
+    /// result, warning included.
+    async fn settle(
         &mut self,
         history: &mut [Message],
         answers: &Answers,
         unchecked: &mut Peekable<impl Iterator<Item = usize>>,
-    ) -> Option<AgentError> {
+        stopped: &mut Option<AgentError>,
+    ) -> Result<(), AgentError> {
+        let warnings = if stopped.is_none() {
+            let check = self.check_loops(history, answers, unchecked);
+            *stopped = check.stop;
+            check.warnings
+        } else {
+            0
+        };
+        self.save(history).await?;
+        for _ in 0..warnings {
+            let message = text::LOOP_WARNING_NOTICE.to_owned();
+            self.sink.emit(ThoughtEvent { message }.into()).await;
+        }
+        Ok(())
+    }
+
+    /// Passes the wave's results to the loop detector in call order, as far
+    /// as every call before them has one, and appends a warning to each
+    /// result that earns one.
+    fn check_loops(
+        &mut self,
+        history: &mut [Message],
+        answers: &Answers,
+        unchecked: &mut Peekable<impl Iterator<Item = usize>>,
+    ) -> LoopCheck {
+        let mut check = LoopCheck::default();
         // Stops at the first call still waiting for its result.
         while let Some((index, at)) = unchecked
             .peek()
@@ -455,26 +490,25 @@ impl<'a, S: Sink> Turn<'a, S> {
                     if let Some(result) = history.get_mut(at) {
                         result.content.push_str(&warning);
                     }
-                    let message = text::LOOP_WARNING_NOTICE.to_owned();
-                    self.sink.emit(ThoughtEvent { message }.into()).await;
+                    check.warnings += 1;
                 }
                 Verdict::Kill { kind, count } => {
-                    return Some(AgentError::LoopDetected {
+                    check.stop = Some(AgentError::LoopDetected {
                         tool: call.name.clone(),
                         kind,
-                        calls: count,
+                        repeats: count,
                     });
+                    return check;
                 }
             }
         }
-        None
+        check
     }
 
     /// Whether call `index` may start now. A speculated call is already
     /// running, so it never waits for a slot.
     fn admits(&self, dispatch: &Dispatch<'a>, index: usize) -> bool {
-        matches!(dispatch.slots.get(index), Some(Slot::Speculated { .. }))
-            || !exceeds(self.inner.limits.parallel, dispatch.in_flight())
+        dispatch.is_speculated(index) || !exceeds(self.inner.limits.parallel, dispatch.in_flight())
     }
 
     /// Announces and starts call `index`, or answers it at once: a
@@ -603,9 +637,20 @@ impl<'a, S: Sink> Turn<'a, S> {
     }
 }
 
+/// What the loop detector made of the results checked after one arrival.
+#[derive(Default)]
+struct LoopCheck {
+    /// Results that got a warning appended.
+    warnings: u32,
+    /// The run must stop.
+    stop: Option<AgentError>,
+}
+
 /// How [`Turn::begin`] left a call.
 enum Begun {
-    /// Started (or not found in the request); its result comes later.
+    /// Started; its result comes later. Also returned for an index past
+    /// the request's calls, which cannot happen: waves only hold indices
+    /// below the scheduled count, and slots grow on demand.
     Running,
     /// Answered without running: unknown tool, or no way to approve it.
     Refused(Message),

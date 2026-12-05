@@ -346,8 +346,8 @@ impl<'a, S: Sink> Turn<'a, S> {
 
     /// Records the final answer, runs the self-critique rounds if any, and
     /// ends the run. The answer is saved before the critique, which takes
-    /// a model call per round: a run cut off meanwhile keeps the answer
-    /// the consumer already saw.
+    /// a model call per round, and again for each kept revision: a run cut
+    /// off meanwhile keeps the last answer the consumer saw.
     async fn finish(
         &mut self,
         history: &mut Vec<Message>,
@@ -355,14 +355,8 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<(), AgentError> {
         history.push(reply.into_message());
         self.save(history).await?;
-        if let Some(reflection) = &self.inner.reflection
-            && self.reflect(reflection, history).await
-        {
-            // What the provider kept for the reply describes the draft.
-            if let Some(answer) = history.last_mut() {
-                answer.provider_state = None;
-            }
-            self.save(history).await?;
+        if let Some(reflection) = &self.inner.reflection {
+            self.reflect(reflection, history).await?;
         }
         self.report_degraded().await;
         self.sink.emit(DoneEvent {}.into()).await;

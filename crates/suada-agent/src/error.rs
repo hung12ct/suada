@@ -1,5 +1,7 @@
 //! [`AgentError`]: why a run ended without an answer.
 
+use std::fmt;
+
 use suada_core::{LlmError, SessionError};
 
 /// A run ended without a final answer.
@@ -49,8 +51,11 @@ pub enum AgentError {
         tool: String,
         /// What repeated.
         kind: LoopKind,
-        /// How many calls the streak counted.
-        calls: u32,
+        /// The streak's length as the detector counts it: for
+        /// [`LoopKind::SameArguments`] every call in it, the last one
+        /// included; for [`LoopKind::SameResult`] the earlier calls whose
+        /// result matched the last one's.
+        repeats: u32,
     },
 }
 
@@ -63,6 +68,15 @@ pub enum LoopKind {
     /// The same tool called with other arguments, returning the same
     /// result each time.
     SameResult,
+}
+
+impl fmt::Display for LoopKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::SameArguments => "same arguments",
+            Self::SameResult => "same result",
+        })
+    }
 }
 
 impl LoopKind {

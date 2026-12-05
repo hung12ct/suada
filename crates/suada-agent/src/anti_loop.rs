@@ -40,6 +40,12 @@ struct Entry {
 }
 
 impl Entry {
+    const EMPTY: Self = Self {
+        tool: 0,
+        args: 0,
+        result: 0,
+    };
+
     fn new(tool: &str, args: &str, result: &str) -> Self {
         Self {
             tool: hash(tool),
@@ -67,7 +73,7 @@ pub(crate) enum Verdict {
 }
 
 /// The run's most recent tool calls. Owned by one run, so no lock.
-#[derive(Debug, Clone)]
+#[derive(Debug, Default)]
 pub(crate) struct LoopDetector {
     ring: [Entry; RING],
     /// Where the next call goes.
@@ -76,31 +82,25 @@ pub(crate) struct LoopDetector {
     len: usize,
 }
 
-impl Default for LoopDetector {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl LoopDetector {
     pub(crate) const fn new() -> Self {
         Self {
-            ring: [Entry {
-                tool: 0,
-                args: 0,
-                result: 0,
-            }; RING],
+            ring: [Entry::EMPTY; RING],
             head: 0,
             len: 0,
         }
     }
 
     /// A detector that already holds the stored tool calls of `history`
-    /// with their results, so a loop that spans user turns is caught. A
-    /// call without a result is skipped. A warning the detector appended
-    /// to a stored result is cut off first: its text names the streak
-    /// length, so each warned result would otherwise hash differently and
-    /// a streak would never reach the kill threshold across turns.
+    /// with their results, so a loop that spans user turns is caught. It
+    /// counts what the live run counts, calls the tool ran: a call without
+    /// a result is skipped, and so is one the loop answered itself (an
+    /// error result without a correlation ID: dropped by a cap, refused,
+    /// never started, or patched after an interruption). A warning the
+    /// detector appended to a stored result is cut off first: its text
+    /// names the streak length, so each warned result would otherwise hash
+    /// differently and a streak would never reach the kill threshold
+    /// across turns.
     pub(crate) fn from_history(history: &[Message]) -> Self {
         // Only the newest calls matter, so walk back from the end and stop
         // once the ring is full: an old, long session hashes 30 results,
@@ -112,11 +112,19 @@ impl LoopDetector {
                 continue;
             }
             let after = history.get(at + 1..).unwrap_or_default();
-            for call in msg.tool_calls.iter().rev() {
-                let Some(result) = result_for(after, &call.id) else {
+            for (i, call) in msg.tool_calls.iter().enumerate().rev() {
+                // A provider may reuse an ID within a turn: the k-th call
+                // with it pairs with the k-th result for it.
+                let nth = msg.tool_calls.get(..i).map_or(0, |before| {
+                    before.iter().filter(|c| c.id == call.id).count()
+                });
+                let Some(result) = result_for(after, &call.id, nth) else {
                     continue;
                 };
-                let result = text::strip_loop_warning(result);
+                if result.is_error && result.correlation_id.is_none() {
+                    continue;
+                }
+                let result = text::strip_loop_warning(&result.content);
                 if let Some(slot) = detector.ring.get_mut(held) {
                     *slot = Entry::new(&call.name, &call.arguments, result);
                 }
@@ -194,14 +202,14 @@ fn judge(kind: LoopKind, count: u32) -> Option<Verdict> {
     }
 }
 
-/// The result of call `id` among the messages after its request: the
-/// first tool message answering it before the next model turn.
-fn result_for<'h>(after: &'h [Message], id: &str) -> Option<&'h str> {
+/// The `nth` (from 0) tool message answering call `id` among the messages
+/// after its request, before the next model turn.
+fn result_for<'h>(after: &'h [Message], id: &str, nth: usize) -> Option<&'h Message> {
     after
         .iter()
         .take_while(|m| m.role != Role::Assistant)
-        .find(|m| m.role == Role::Tool && m.tool_call_id.as_deref() == Some(id))
-        .map(|m| m.content.as_str())
+        .filter(|m| m.role == Role::Tool && m.tool_call_id.as_deref() == Some(id))
+        .nth(nth)
 }
 
 #[cfg(test)]
@@ -354,6 +362,58 @@ mod tests {
         let last = (RING + 2).to_string();
         assert_eq!(newest[0], Entry::new("search", &last, "r"));
         assert_eq!(newest[RING - 1], Entry::new("search", "3", "r"));
+    }
+
+    #[test]
+    fn history_counts_only_calls_the_tool_ran() {
+        // Two ran (they have correlation IDs); two were dropped by the
+        // per-turn cap. Live, the next identical call makes three.
+        let calls: Vec<_> = (1..=4)
+            .map(|i| ToolCall::new(format!("c{i}"), "search", "x"))
+            .collect();
+        let ran = |id: &str| {
+            let mut m = Message::tool_result(id, "r");
+            m.correlation_id = Some(format!("corr-{id}"));
+            m
+        };
+        let history = vec![
+            Message::assistant_tool_calls("", calls),
+            ran("c1"),
+            ran("c2"),
+            Message::tool_error("c3", "dropped"),
+            Message::tool_error("c4", "dropped"),
+        ];
+        let mut d = LoopDetector::from_history(&history);
+        d.record("search", "x", "r");
+        assert_eq!(
+            d.check(),
+            Verdict::Warn {
+                kind: LoopKind::SameArguments,
+                count: 3
+            }
+        );
+    }
+
+    #[test]
+    fn a_reused_call_id_pairs_each_call_with_its_own_result() {
+        let calls = vec![
+            ToolCall::new("search", "search", "a"),
+            ToolCall::new("search", "search", "b"),
+        ];
+        let history = vec![
+            Message::assistant_tool_calls("", calls),
+            Message::tool_result("search", "ra"),
+            Message::tool_result("search", "rb"),
+        ];
+        let d = LoopDetector::from_history(&history);
+        let newest: Vec<_> = d.newest_first().collect();
+        assert_eq!(
+            newest,
+            [
+                Entry::new("search", "b", "rb"),
+                Entry::new("search", "a", "ra")
+            ]
+        );
     }
 
     #[test]

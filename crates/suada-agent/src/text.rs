@@ -135,10 +135,8 @@ pub(crate) fn degradation_note(degradation: &Degradation) -> String {
     note
 }
 
-/// Opens every loop warning; [`strip_loop_warning`] cuts at it.
-const LOOP_WARNING_PREFIX: &str = "[SYSTEM WARNING:";
-
-/// Where a loop warning starts in a stored tool result.
+/// Opens every loop warning appended to a tool result; both
+/// [`loop_warning`] and [`strip_loop_warning`] use it, so they cannot drift.
 const LOOP_WARNING_MARKER: &str = "\n\n[SYSTEM WARNING:";
 
 /// Appended to a tool result that extends a streak of `count` repeated
@@ -146,19 +144,23 @@ const LOOP_WARNING_MARKER: &str = "\n\n[SYSTEM WARNING:";
 pub(crate) fn loop_warning(tool: &str, kind: LoopKind, count: u32) -> String {
     match kind {
         LoopKind::SameResult => format!(
-            "\n\n{LOOP_WARNING_PREFIX} You have called {tool} with different arguments, but the outcome is identically unhelpful {count} times in a row. Re-evaluate your overall strategy.]"
+            "{LOOP_WARNING_MARKER} You have called {tool} with different arguments, but the outcome is identically unhelpful {count} times in a row. Re-evaluate your overall strategy.]"
         ),
         LoopKind::SameArguments => format!(
-            "\n\n{LOOP_WARNING_PREFIX} You have called {tool} with the exact same arguments {count} times consecutively. STOP doing this and try a different approach.]"
+            "{LOOP_WARNING_MARKER} You have called {tool} with the exact same arguments {count} times consecutively. STOP doing this and try a different approach.]"
         ),
     }
 }
 
-/// A stored tool result without the loop warning appended to it.
+/// A stored tool result without the loop warning appended to it. The
+/// warning is always last and one line, so the cut is at the last marker
+/// followed by a closed warning: a result that merely quotes the marker
+/// (a log, a transcript) keeps its text.
 pub(crate) fn strip_loop_warning(content: &str) -> &str {
-    content
-        .split_once(LOOP_WARNING_MARKER)
-        .map_or(content, |(result, _)| result)
+    match content.rsplit_once(LOOP_WARNING_MARKER) {
+        Some((result, warning)) if warning.ends_with(']') && !warning.contains('\n') => result,
+        _ => content,
+    }
 }
 
 /// Thought announcing a loop warning.
@@ -356,6 +358,11 @@ mod tests {
             assert_eq!(strip_loop_warning(&stored), result);
         }
         assert_eq!(strip_loop_warning(result), result);
+        // A result that quotes the marker keeps its text.
+        let quoted = "log:\n\n[SYSTEM WARNING: disk low]\nmore";
+        assert_eq!(strip_loop_warning(quoted), quoted);
+        let warned = format!("{quoted}{}", loop_warning("t", LoopKind::SameArguments, 3));
+        assert_eq!(strip_loop_warning(&warned), quoted);
     }
 
     #[test]

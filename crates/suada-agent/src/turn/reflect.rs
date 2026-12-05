@@ -14,23 +14,26 @@ use suada_core::event::{ContentEvent, ErrorEvent, ReflectedEvent, ThoughtEvent};
 use suada_core::{Delta, GenerateRequest, LlmError, LlmResult, Message, ToolChoice};
 
 use super::{Hinted, Turn};
+use crate::error::AgentError;
 use crate::reflect::{Candidate, Reflection, Scorer};
 use crate::sink::Sink;
 use crate::text;
 
 impl<S: Sink> Turn<'_, S> {
-    /// Runs the configured rounds over the answer ending `history`. Returns
-    /// whether a revision replaced it; the kept answer is the last message
-    /// either way. Without a scorer, every non-empty revision that differs
-    /// is kept; with one, only a revision that scores strictly higher than
-    /// the best so far. A failed round ends the critique.
+    /// Runs the configured rounds over the answer ending `history`, which
+    /// is saved. The kept answer is the last message. Without a scorer,
+    /// every non-empty revision that differs is kept; with one, only a
+    /// revision that scores strictly higher than the best so far. A kept
+    /// revision is saved before it is announced, so the stored answer is
+    /// always the last one the consumer saw. A failed round ends the
+    /// critique; only a failed save fails the run.
     pub(super) async fn reflect(
         &mut self,
         reflection: &Reflection,
         history: &mut Vec<Message>,
-    ) -> bool {
+    ) -> Result<(), AgentError> {
         if history.last().is_none_or(|m| m.content.is_empty()) {
-            return false;
+            return Ok(());
         }
         let scorer = reflection.scorer.as_deref();
         let mut best_score = match scorer {
@@ -38,7 +41,6 @@ impl<S: Sink> Turn<'_, S> {
             None => None,
         };
         let rounds = reflection.rounds.get();
-        let mut revised_any = false;
         for round in 1..=rounds {
             let message = text::reflect_pass(round, rounds);
             self.sink.emit(ThoughtEvent { message }.into()).await;
@@ -53,30 +55,38 @@ impl<S: Sink> Turn<'_, S> {
             let Some(answer) = history.last_mut() else {
                 break;
             };
-            if revision.is_empty() || revision == answer.content {
+            // The revision is trimmed, so a verbatim repeat of an answer
+            // with surrounding whitespace is no change.
+            if revision.is_empty() || revision == answer.content.trim() {
                 continue;
             }
             let kept = mem::replace(&mut answer.content, revision);
             let adopted = match self.rank(scorer, history, round, best_score).await {
-                Ranking::Unranked => None,
+                Ranking::NoScorer => None,
                 Ranking::Wins(score) => {
                     best_score = Some(score);
                     Some(score)
                 }
-                Ranking::Loses(lost_to) => {
+                lost => {
                     if let Some(answer) = history.last_mut() {
                         answer.content = kept;
                     }
+                    let lost_to = match lost {
+                        Ranking::Loses { score, kept } => Some((score, kept)),
+                        _ => None,
+                    };
                     let message = text::reflect_discarded(round, lost_to);
                     self.sink.emit(ThoughtEvent { message }.into()).await;
                     continue;
                 }
             };
-            revised_any = true;
-            let text = history
-                .last()
-                .map(|m| m.content.clone())
-                .unwrap_or_default();
+            let Some(answer) = history.last_mut() else {
+                break;
+            };
+            // What the provider kept for the reply describes the draft.
+            answer.provider_state = None;
+            let text = answer.content.clone();
+            self.save(history).await?;
             let reflected = ReflectedEvent {
                 text,
                 round,
@@ -84,7 +94,7 @@ impl<S: Sink> Turn<'_, S> {
             };
             self.sink.emit(reflected.into()).await;
         }
-        revised_any
+        Ok(())
     }
 
     /// Whether the revision ending `history` beats the best score so far.
@@ -97,13 +107,13 @@ impl<S: Sink> Turn<'_, S> {
         best: Option<f64>,
     ) -> Ranking {
         let Some(scorer) = scorer else {
-            return Ranking::Unranked;
+            return Ranking::NoScorer;
         };
         match (self.score(scorer, history, round).await, best) {
-            (Some(score), Some(best)) if score <= best => Ranking::Loses(Some((score, best))),
+            (Some(score), Some(kept)) if score <= kept => Ranking::Loses { score, kept },
             (Some(score), _) => Ranking::Wins(score),
             // An unranked revision cannot be shown to be better.
-            (None, _) => Ranking::Loses(None),
+            (None, _) => Ranking::Unscored,
         }
     }
 
@@ -178,11 +188,13 @@ impl<S: Sink> Turn<'_, S> {
 /// How a revision fared against the answer kept so far.
 enum Ranking {
     /// No scorer: a revision that differs is kept.
-    Unranked,
+    NoScorer,
     /// Strictly better than the best so far (or the first ranked one).
     Wins(f64),
-    /// Not better: its score and the kept one's, or `None` if unranked.
-    Loses(Option<(f64, f64)>),
+    /// Ranked, and not better than the kept answer.
+    Loses { score: f64, kept: f64 },
+    /// The scorer could not rank it, so it cannot be shown to be better.
+    Unscored,
 }
 
 /// `text` without surrounding whitespace, reusing its buffer.
