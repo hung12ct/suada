@@ -4,6 +4,15 @@
 //! survives wrapping. Apply middleware to one tool with [`chain`], or to a
 //! whole registry with [`RegistryBuilder::layer`](crate::RegistryBuilder::layer).
 //!
+//! Order matters, and the two read in opposite directions: [`chain`] lists
+//! layers outermost first, while each `layer` call wraps around the layers
+//! before it, so the *last* `layer` call is outermost and runs first. A
+//! usual stack, from the outside in: [`SchemaValidation`] (reject bad
+//! arguments before waiting for anything), [`RateLimit`] (space the calls
+//! that will run), [`Timeout`] (bound the call itself, not the queue in
+//! front of it), then the tool. Put [`Timing`] or [`Logging`] outermost to
+//! measure the whole stack, innermost to measure the tool alone.
+//!
 //! ```
 //! use std::time::Duration;
 //!
@@ -21,7 +30,8 @@
 //! let mut builder = Registry::builder();
 //! builder
 //!     .register(search)?
-//!     // Outermost first: validate, then rate-limit, then bound the call.
+//!     // Each call wraps the ones before it: validation (last) runs first,
+//!     // then the rate limit, then the timeout around the call itself.
 //!     .layer(&Timeout::new(Duration::from_secs(30)))
 //!     .layer(&RateLimit::per_second(2.0))
 //!     .layer(&SchemaValidation);

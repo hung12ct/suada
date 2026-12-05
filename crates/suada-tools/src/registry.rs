@@ -167,6 +167,11 @@ impl RegistryBuilder {
 
     /// Wraps every tool added so far with `middleware`; tools added later
     /// are not wrapped. The middleware must keep each tool's name.
+    ///
+    /// Each call wraps around the layers before it, so the last `layer`
+    /// call is outermost and runs first: the reverse of
+    /// [`chain`](crate::middleware::chain)'s order. See the
+    /// [`middleware`](crate::middleware) module for a usual stack.
     pub fn layer(&mut self, middleware: &dyn Middleware) -> &mut Self {
         for tool in self.tools.values_mut() {
             *tool = middleware.wrap(Arc::clone(tool));
