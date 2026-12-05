@@ -14,8 +14,8 @@ mod usage;
 mod wire;
 
 pub use llm::{
-    BoxStream, Delta, GenerateRequest, IncompleteKind, LlmCapabilities, LlmError, LlmProvider,
-    LlmResult, StructuredOutput, ToolSpec,
+    BoxFuture, BoxStream, Delta, Embedder, GenerateRequest, IncompleteKind, LlmCapabilities,
+    LlmError, LlmProvider, LlmResult, StructuredOutput, ToolSpec,
 };
 pub use message::{Compaction, ContentPart, ImagePart, ImageSource, Message, Role, ToolCall};
 pub use session::{AsyncTask, Session, TaskStatus};

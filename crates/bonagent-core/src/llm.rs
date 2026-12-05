@@ -16,6 +16,26 @@ use crate::usage::TokenUsage;
 /// A boxed, `Send` stream borrowing for `'a`.
 pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 
+/// A boxed, `Send` future borrowing for `'a`: the return type of async
+/// methods on object-safe traits.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Turns text into fixed-size vectors (tool selection, retrieval).
+///
+/// One call embeds a batch and returns one vector per input, in order; all
+/// vectors share one dimensionality. Provider crates implement it next to
+/// their [`LlmProvider`].
+pub trait Embedder: Send + Sync {
+    /// Embeds `texts`.
+    fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>>;
+}
+
+impl<E: Embedder + ?Sized> Embedder for Arc<E> {
+    fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
+        (**self).embed(texts)
+    }
+}
+
 /// A model backend.
 ///
 /// One method returns the response as a stream of [`Delta`]s. Dropping the
