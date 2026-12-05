@@ -53,7 +53,10 @@ impl ToolSchema {
     /// # Errors
     ///
     /// [`Error::InvalidSchema`] when `T` does not derive an object schema
-    /// (it is not a struct).
+    /// (it is not a struct), or is recursive: a recursive type cannot be
+    /// inlined, and the `$ref` it needs is rejected by Gemini and by
+    /// `OpenAI`'s strict mode. Write such a schema by hand and pass it to
+    /// [`from_value`](Self::from_value).
     pub fn for_type<T: JsonSchema>() -> Result<Self, Error> {
         let mut settings = SchemaSettings::draft07();
         settings.inline_subschemas = true;
@@ -66,6 +69,11 @@ impl ToolSchema {
             root.remove("title");
         }
         tidy(&mut value);
+        if has_ref(&value) {
+            return Err(Error::InvalidSchema(
+                "a recursive type needs a $ref, which providers reject; write the schema by hand",
+            ));
+        }
         Self::from_value(&value)
     }
 
@@ -138,6 +146,15 @@ impl PartialEq for ToolSchema {
 }
 
 impl Eq for ToolSchema {}
+
+/// Whether a `$ref` is left anywhere in `value`.
+fn has_ref(value: &Value) -> bool {
+    match value {
+        Value::Object(obj) => obj.contains_key("$ref") || obj.values().any(has_ref),
+        Value::Array(items) => items.iter().any(has_ref),
+        _ => false,
+    }
+}
 
 /// Rewrites a schemars schema into the Go reference's shape, recursively.
 fn tidy(value: &mut Value) {
@@ -285,6 +302,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[derive(schemars::JsonSchema)]
+    #[expect(dead_code, reason = "only its schema is derived")]
+    struct Tree {
+        label: String,
+        children: Vec<Tree>,
+    }
+
+    #[test]
+    fn a_recursive_type_is_rejected_not_sent_with_a_ref() {
+        assert!(matches!(
+            ToolSchema::for_type::<Tree>(),
+            Err(Error::InvalidSchema(_))
+        ));
+    }
 
     #[test]
     fn rejects_non_object_schemas() {

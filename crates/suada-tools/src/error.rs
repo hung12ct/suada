@@ -111,6 +111,14 @@ impl ToolError {
         )
     }
 
+    /// An error of `kind` whose model-facing message is `err`'s own, kept
+    /// as the source: `ToolError::from_error(ToolErrorKind::Transient, e)`
+    /// in place of `ToolError::transient(e.to_string()).with_source(e)`.
+    /// Only `err`'s top-level message is shown; its causes stay in logs.
+    pub fn from_error(kind: ToolErrorKind, err: impl StdError + Send + Sync + 'static) -> Self {
+        Self::new(kind, err.to_string()).with_source(err)
+    }
+
     /// Attaches the underlying cause.
     #[must_use]
     pub fn with_source(mut self, source: impl StdError + Send + Sync + 'static) -> Self {
@@ -146,6 +154,16 @@ impl StdError for ToolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_error_shows_the_message_and_keeps_the_source() {
+        let err = ToolError::from_error(ToolErrorKind::Transient, std::io::Error::other("429"));
+        assert_eq!(
+            (err.kind(), err.message()),
+            (ToolErrorKind::Transient, "429")
+        );
+        assert!(StdError::source(&err).is_some());
+    }
 
     #[test]
     fn timeout_names_the_budget() {
