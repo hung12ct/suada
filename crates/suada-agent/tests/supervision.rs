@@ -213,6 +213,38 @@ async fn polling_a_tool_once_per_user_turn_is_not_a_loop() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_panicking_tool_fails_its_call_not_the_run() {
+    // The second call to start panics; its sibling and the run carry on.
+    let started = Arc::new(AtomicUsize::new(0));
+    let search = Search::new(&started, |n| {
+        assert!(n != 1, "index out of range");
+        Duration::from_millis(5)
+    });
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls(vec![
+            ToolCall::new("c1", "search", r#"{"q":"a"}"#),
+            ToolCall::new("c2", "search", r#"{"q":"b"}"#),
+        ]),
+        Turn::text("Partly done."),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new());
+    let agent = Agent::builder(llm, sessions.clone())
+        .tools(registry([Arc::new(search) as Arc<dyn Tool>]))
+        .max_parallel_tool_calls(NonZeroUsize::new(1))
+        .build();
+    let answer = agent.answer("s", Message::user("go")).await.unwrap();
+    assert_eq!(answer, "Partly done.");
+    let stored = sessions.history("s").await.unwrap();
+    let results = results(&stored);
+    assert_eq!(results[0], ("c1", "nothing"));
+    assert_eq!(results[1].0, "c2");
+    assert!(
+        results[1].1.contains("tool panicked: index out of range"),
+        "{results:?}"
+    );
+}
+
 /// What one request asked of the model.
 #[derive(Debug, Clone)]
 struct Sent {

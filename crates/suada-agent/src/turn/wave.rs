@@ -27,14 +27,16 @@
 //! slow next to a save, and the alternative (cloning history into a save
 //! task per result) costs more than it buys.
 
+use std::any::Any;
 use std::iter::Peekable;
 use std::mem;
 use std::num::NonZeroUsize;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures_util::future::{Either, select};
 use futures_util::stream::FuturesUnordered;
-use futures_util::{Stream, StreamExt as _};
+use futures_util::{FutureExt as _, Stream, StreamExt as _};
 use serde_json::value::RawValue;
 use suada_core::event::{ContentEvent, ThoughtEvent, ToolCallEvent, ToolDegradation};
 use suada_core::{BoxFuture, Delta, LlmError, LlmResult, Message, ToolCall};
@@ -151,7 +153,17 @@ impl<'a> Dispatch<'a> {
     ) {
         self.running.push(Box::pin(async move {
             let outcome = match args {
-                Ok(args) => tool.call(&args, &cx).await,
+                // A tool that panics fails its own call, not the run:
+                // the model reads an error result, the other calls of the
+                // wave carry on, and the run's state (the history, the
+                // detector) is not touched by the tool, so nothing it
+                // shares is left half-updated. Go lets the panic kill the
+                // process. The call is made inside the caught future, so
+                // a panic before the tool's first await is caught too.
+                Ok(args) => AssertUnwindSafe(async { tool.call(&args, &cx).await })
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|panic| Err(panicked(&*panic))),
                 Err(err) => Err(err),
             };
             (index, outcome)
@@ -757,6 +769,19 @@ fn unit(tool: String, degradation: suada_tools::Degradation) -> ToolDegradation 
 }
 
 /// Call `index` of the request at `history[request]`.
+/// The error a panicking tool call ends with, carrying the panic message
+/// when it is a string (as `panic!` with a format makes it).
+fn panicked(payload: &(dyn Any + Send)) -> ToolError {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+    ToolError::other(match message {
+        Some(message) => format!("tool panicked: {message}"),
+        None => "tool panicked".to_owned(),
+    })
+}
+
 fn call_at(history: &[Message], request: usize, index: usize) -> Option<&ToolCall> {
     history.get(request)?.tool_calls.get(index)
 }
