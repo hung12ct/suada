@@ -91,6 +91,14 @@ enum Block<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
+    /// A system message after the conversation started, sent as text.
+    #[serde(rename = "text")]
+    Note {
+        #[serde(serialize_with = "serialize_display")]
+        text: SystemNote<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
     /// A tool result with no open call to answer, sent as text.
     #[serde(rename = "text")]
     OrphanResult {
@@ -118,7 +126,8 @@ impl Block<'_> {
         | Self::Image { cache_control, .. }
         | Self::ToolUse { cache_control, .. }
         | Self::ToolResult { cache_control, .. }
-        | Self::OrphanResult { cache_control, .. }) = self
+        | Self::OrphanResult { cache_control, .. }
+        | Self::Note { cache_control, .. }) = self
         else {
             return false;
         };
@@ -163,6 +172,16 @@ impl Serialize for ResultText<'_> {
             text: &'a str,
         }
         [Text { text: self.0 }].serialize(s)
+    }
+}
+
+/// The text a system message inside the conversation is sent as.
+#[derive(Debug)]
+struct SystemNote<'a>(&'a str);
+
+impl fmt::Display for SystemNote<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<system>\n{}\n</system>", self.0)
     }
 }
 
@@ -361,6 +380,11 @@ struct Converter<'a> {
     messages: Vec<WireMessage<'a>>,
     /// Calls of the last assistant turn still waiting for a result.
     pending: Vec<&'a ToolCall>,
+    /// System messages inside the conversation waiting for the open
+    /// calls' results.
+    notes: Vec<&'a Message>,
+    /// The last tool message answered the last open call.
+    answered_last: bool,
 }
 
 impl<'a> Converter<'a> {
@@ -369,6 +393,8 @@ impl<'a> Converter<'a> {
             system: Vec::new(),
             messages: Vec::with_capacity(len),
             pending: Vec::new(),
+            notes: Vec::new(),
+            answered_last: false,
         }
     }
 
@@ -381,6 +407,21 @@ impl<'a> Converter<'a> {
             )));
         }
         match msg.role {
+            // Once the conversation has started, a system message (a hint
+            // the loop added, an instruction mid-conversation) goes where
+            // it stands, as a note in the user turn: hoisting it into the
+            // system prompt would change the cached prefix of every
+            // message, and move it before the turns it follows.
+            Role::System if !self.messages.is_empty() => {
+                if !msg.content.is_empty() {
+                    // Tool results must open their user turn: a note that
+                    // arrives while calls await results waits for them.
+                    self.notes.push(msg);
+                    if self.pending.is_empty() {
+                        self.flush_notes();
+                    }
+                }
+            }
             Role::System => {
                 if !msg.content.is_empty() {
                     let mut block = text(&msg.content);
@@ -413,6 +454,7 @@ impl<'a> Converter<'a> {
                 let block = match self.pending.iter().position(|c| c.id == id) {
                     Some(i) => {
                         self.pending.remove(i);
+                        self.answered_last = self.pending.is_empty();
                         Block::ToolResult {
                             tool_use_id: id,
                             is_error: msg.is_error,
@@ -436,9 +478,23 @@ impl<'a> Converter<'a> {
                     },
                 };
                 self.push(WireRole::User, vec![block], msg.cache_hint);
+                if std::mem::take(&mut self.answered_last) {
+                    self.flush_notes();
+                }
             }
         }
         Ok(())
+    }
+
+    /// Sends the system notes waiting for the round's results.
+    fn flush_notes(&mut self) {
+        for msg in std::mem::take(&mut self.notes) {
+            let block = Block::Note {
+                text: SystemNote(&msg.content),
+                cache_control: None,
+            };
+            self.push(WireRole::User, vec![block], msg.cache_hint);
+        }
     }
 
     /// Answers every call of the last assistant turn that got no result
@@ -446,6 +502,7 @@ impl<'a> Converter<'a> {
     /// `tool_use` without a matching `tool_result`.
     fn flush_dangling(&mut self) {
         if self.pending.is_empty() {
+            self.flush_notes();
             return;
         }
         let blocks = self
@@ -459,6 +516,7 @@ impl<'a> Converter<'a> {
             })
             .collect();
         self.push(WireRole::User, blocks, false);
+        self.flush_notes();
     }
 
     /// Appends `blocks` as a turn of `role`, merging into the previous turn
@@ -668,6 +726,44 @@ mod tests {
         assert_eq!(none["tools"][0]["name"], "lookup");
         let bare = body(GenerateRequest::new(&msgs).with_tool_choice(ToolChoice::None));
         assert!(bare.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn system_messages_inside_the_conversation_stay_in_place_after_results() {
+        let settings = Settings {
+            model: "claude-test".into(),
+            max_tokens: 1024,
+            effort: None,
+            temperature: None,
+            top_p: None,
+            display: None,
+            budget_thinking: false,
+        };
+        let msgs = [
+            Message::system("s"),
+            Message::user("u"),
+            Message::system("late"),
+            Message::assistant_tool_calls("", vec![ToolCall::new("a", "t", "{}")]),
+            Message::system("mid"),
+            Message::tool_result("a", "r"),
+            Message::system("landing"),
+        ];
+        let body =
+            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let note = |t: &str| serde_json::json!({"type": "text", "text": format!("<system>\n{t}\n</system>")});
+        assert_eq!(
+            body["system"],
+            serde_json::json!([{"type": "text", "text": "s"}])
+        );
+        assert_eq!(
+            body["messages"][0]["content"],
+            serde_json::json!([{"type": "text", "text": "u"}, note("late")])
+        );
+        let results = &body["messages"][2]["content"];
+        assert_eq!(results[0]["type"], "tool_result");
+        assert_eq!(results[1], note("mid"));
+        assert_eq!(results[2], note("landing"));
+        assert_eq!(body["messages"].as_array().unwrap().len(), 3);
     }
 
     #[test]
