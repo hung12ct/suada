@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 bonagent-core.workspace = true
+bonagent-tools.workspace = true
 
 [lints]
 workspace = true

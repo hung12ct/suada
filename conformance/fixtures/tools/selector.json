@@ -1,0 +1,204 @@
+{
+  "name": "selector",
+  "kind": "tools.selector",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "cases": [
+      {
+        "query": "what is the weather in hanoi",
+        "top_k": 2,
+        "pinned": null,
+        "want": [
+          "get_weather",
+          "web_search"
+        ]
+      },
+      {
+        "query": "search recent news about rust",
+        "top_k": 1,
+        "pinned": [
+          "ask_user"
+        ],
+        "want": [
+          "ask_user",
+          "web_search"
+        ]
+      },
+      {
+        "query": "count rows in the orders table",
+        "top_k": 3,
+        "pinned": [
+          "missing_tool"
+        ],
+        "want": [
+          "ask_user",
+          "get_weather",
+          "web_search"
+        ]
+      },
+      {
+        "query": "   ",
+        "top_k": 2,
+        "pinned": null,
+        "want": [
+          "ask_user",
+          "get_weather",
+          "read_file",
+          "sql_query",
+          "web_search"
+        ]
+      },
+      {
+        "query": "anything",
+        "top_k": 0,
+        "pinned": null,
+        "want": [
+          "ask_user",
+          "get_weather",
+          "read_file",
+          "sql_query",
+          "web_search"
+        ]
+      },
+      {
+        "query": "anything",
+        "top_k": 5,
+        "pinned": null,
+        "want": [
+          "ask_user",
+          "get_weather",
+          "read_file",
+          "sql_query",
+          "web_search"
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "web_search",
+        "description": "Search the web for recent news",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "days": {
+              "description": "Limit to the last N days",
+              "type": "integer"
+            },
+            "exact": {
+              "description": "Match the phrase exactly",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "The search query",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "topic": {
+              "description": "Search category",
+              "enum": [
+                "general",
+                "news"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      },
+      {
+        "name": "read_file",
+        "description": "Read a file from disk",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "sql_query",
+        "description": "Run a SQL query against the warehouse",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer"
+            },
+            "sql": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "ask_user",
+        "description": "Ask the user a clarifying question",
+        "schema": {
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_weather",
+        "description": "Get the weather forecast for a city",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "center": {
+              "description": "Map center",
+              "properties": {
+                "lat": {
+                  "type": "number"
+                },
+                "lng": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "lat",
+                "lng"
+              ],
+              "type": "object"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "stops": {
+              "items": {
+                "properties": {
+                  "lat": {
+                    "type": "number"
+                  },
+                  "lng": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lng"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "center"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "registry",
+  "kind": "tools.registry",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "all": [
+      "alpha",
+      "beta",
+      "mid",
+      "zeta"
+    ],
+    "steps": [
+      {
+        "register": "zeta"
+      },
+      {
+        "register": "alpha"
+      },
+      {
+        "register": "mid"
+      },
+      {
+        "register": "alpha",
+        "duplicate": true
+      },
+      {
+        "register": "",
+        "empty": true
+      },
+      {
+        "register": "beta"
+      }
+    ]
+  }
+}

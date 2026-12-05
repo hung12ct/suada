@@ -1,0 +1,90 @@
+{
+  "name": "schema_for",
+  "kind": "tools.schema_for",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "place": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "description": "Map center",
+          "properties": {
+            "lat": {
+              "type": "number"
+            },
+            "lng": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "lat",
+            "lng"
+          ],
+          "type": "object"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "stops": {
+          "items": {
+            "properties": {
+              "lat": {
+                "type": "number"
+              },
+              "lng": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "lat",
+              "lng"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "center"
+      ]
+    },
+    "search": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "description": "Limit to the last N days",
+          "type": "integer"
+        },
+        "exact": {
+          "description": "Match the phrase exactly",
+          "type": "boolean"
+        },
+        "query": {
+          "description": "The search query",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "topic": {
+          "description": "Search category",
+          "enum": [
+            "general",
+            "news"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  }
+}

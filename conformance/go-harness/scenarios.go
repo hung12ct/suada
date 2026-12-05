@@ -11,6 +11,10 @@ func scenarios() []scenario {
 		{Dir: "smoke", Name: "history_roundtrip", Kind: "history.session", Run: historyRoundtrip},
 		{Dir: "core", Name: "messages", Kind: "core.messages", Run: coreMessages},
 		{Dir: "core", Name: "events", Kind: "core.events", Run: coreEvents},
+		{Dir: "tools", Name: "schema_for", Kind: "tools.schema_for", Run: toolsSchemaFor},
+		{Dir: "tools", Name: "selector", Kind: "tools.selector", Run: toolsSelector},
+		{Dir: "tools", Name: "schema_validation", Kind: "tools.schema_validation", Run: toolsSchemaValidation},
+		{Dir: "tools", Name: "registry", Kind: "tools.registry", Run: toolsRegistry},
 	}
 }
 

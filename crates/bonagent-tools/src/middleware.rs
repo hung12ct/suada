@@ -1,0 +1,539 @@
+//! Middleware: wrappers adding cross-cutting behavior to tools.
+//!
+//! A wrapper forwards [`Tool::descriptor`], so every capability flag
+//! survives wrapping. Apply middleware to one tool with [`chain`], or to a
+//! whole registry with [`RegistryBuilder::layer`](crate::RegistryBuilder::layer).
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use bonagent_core::BoxFuture;
+use serde_json::value::RawValue;
+use tokio::time::Instant;
+
+use crate::error::ToolError;
+use crate::schema::JsonType;
+use crate::tool::{Tool, ToolCx, ToolDescriptor, ToolOutput};
+
+/// Wraps a tool to add behavior around its calls.
+///
+/// Closures `Fn(Arc<dyn Tool>) -> Arc<dyn Tool>` are middleware too.
+pub trait Middleware: Send + Sync {
+    /// Returns `next` wrapped. Must keep `next`'s descriptor name.
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool>;
+}
+
+impl<F> Middleware for F
+where
+    F: Fn(Arc<dyn Tool>) -> Arc<dyn Tool> + Send + Sync,
+{
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        self(next)
+    }
+}
+
+/// Applies `layers` to `tool`, first layer outermost: `chain(t, &[a, b])`
+/// runs `a`, then `b`, then `t`.
+pub fn chain(tool: Arc<dyn Tool>, layers: &[&dyn Middleware]) -> Arc<dyn Tool> {
+    layers.iter().rev().fold(tool, |t, m| m.wrap(t))
+}
+
+type CallResult = Result<ToolOutput, ToolError>;
+
+// ---------------------------------------------------------------------------
+// Timeout
+
+/// Bounds each call to a budget. An expired call fails with
+/// [`ToolErrorKind::Timeout`](crate::ToolErrorKind::Timeout) naming the
+/// budget. An outer cancellation is a drop, so it never reads as a timeout.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeout {
+    budget: Duration,
+}
+
+impl Timeout {
+    /// A per-call budget.
+    pub const fn new(budget: Duration) -> Self {
+        Self { budget }
+    }
+}
+
+impl Middleware for Timeout {
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        Arc::new(TimeoutTool {
+            next,
+            budget: self.budget,
+        })
+    }
+}
+
+struct TimeoutTool {
+    next: Arc<dyn Tool>,
+    budget: Duration,
+}
+
+impl Tool for TimeoutTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        self.next.descriptor()
+    }
+
+    fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+        Box::pin(async move {
+            tokio::time::timeout(self.budget, self.next.call(args, cx))
+                .await
+                .unwrap_or_else(|_| Err(ToolError::timeout("tool call", self.budget)))
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rate limit
+
+/// Spaces calls at most `rps` per second; excess calls wait, none are
+/// dropped. Each [`wrap`](Middleware::wrap) gets its own limiter, so layering
+/// a registry limits each tool separately.
+///
+/// Concurrent calls each reserve the next free slot under a short lock and
+/// then sleep outside it, so a parallel burst is spaced too. A call
+/// cancelled while waiting still consumes its slot.
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimit {
+    interval: Option<Duration>,
+}
+
+impl RateLimit {
+    /// At most `rps` calls per second. A non-positive or non-finite rate
+    /// means no limit.
+    pub fn per_second(rps: f64) -> Self {
+        let interval = (rps > 0.0 && rps.is_finite())
+            .then(|| Duration::try_from_secs_f64(1.0 / rps).unwrap_or(Duration::MAX));
+        Self { interval }
+    }
+}
+
+impl Middleware for RateLimit {
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        match self.interval {
+            None => next,
+            Some(interval) => Arc::new(RateLimitTool {
+                next,
+                interval,
+                next_slot: Mutex::new(None),
+            }),
+        }
+    }
+}
+
+struct RateLimitTool {
+    next: Arc<dyn Tool>,
+    interval: Duration,
+    next_slot: Mutex<Option<Instant>>,
+}
+
+impl RateLimitTool {
+    /// Claims the earliest free slot and returns when it starts.
+    fn reserve(&self) -> Instant {
+        let now = Instant::now();
+        // The guarded value is a timestamp: a poisoned lock still holds a
+        // usable one.
+        let mut slot = self
+            .next_slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let start = slot.map_or(now, |s| s.max(now));
+        // An interval past `Instant`'s range means "effectively never again";
+        // keeping `start` avoids an overflow panic at the cost of one extra call.
+        *slot = Some(start.checked_add(self.interval).unwrap_or(start));
+        start
+    }
+}
+
+impl Tool for RateLimitTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        self.next.descriptor()
+    }
+
+    fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+        let start = self.reserve();
+        Box::pin(async move {
+            tokio::time::sleep_until(start).await;
+            self.next.call(args, cx).await
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Schema validation
+
+/// Checks arguments against the tool's schema before calling it: the
+/// arguments are an object, required properties are present, and each
+/// present property with a declared primitive `type` has that type.
+/// Unknown properties pass. Nested values are not checked; neither are
+/// `enum`, `pattern` or bounds. `integer` accepts any number.
+///
+/// Top-level values are inspected in place (no parse into a tree), and
+/// failures are [`ToolErrorKind::User`](crate::ToolErrorKind::User) errors
+/// the model can act on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SchemaValidation;
+
+impl Middleware for SchemaValidation {
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        let view = next.descriptor().parameters.view();
+        if view.is_empty() {
+            return next;
+        }
+        let typed = view
+            .properties
+            .iter()
+            .filter_map(|(name, p)| Some((name.clone(), p.json_type()?)))
+            .collect();
+        Arc::new(ValidatingTool {
+            check_object: view.is_object(),
+            required: view.required,
+            typed,
+            next,
+        })
+    }
+}
+
+struct ValidatingTool {
+    next: Arc<dyn Tool>,
+    check_object: bool,
+    required: Vec<String>,
+    /// Declared property types, in name order so the first reported
+    /// mismatch is deterministic.
+    typed: Vec<(String, JsonType)>,
+}
+
+impl ValidatingTool {
+    fn validate(&self, args: &RawValue) -> Result<(), String> {
+        if !self.check_object {
+            return Ok(());
+        }
+        let Ok(obj) = serde_json::from_str::<HashMap<Cow<'_, str>, &RawValue>>(args.get()) else {
+            return Err("expected JSON object".to_owned());
+        };
+        if let Some(missing) = self.required.iter().find(|r| !obj.contains_key(r.as_str())) {
+            return Err(format!("missing required property {missing:?}"));
+        }
+        for (name, declared) in &self.typed {
+            if let Some(value) = obj.get(name.as_str()) {
+                let actual = JsonType::of_raw(value);
+                if !declared.accepts(actual) {
+                    return Err(format!(
+                        "property {name:?}: expected {}, got {}",
+                        declared.name(),
+                        actual.name()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Tool for ValidatingTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        self.next.descriptor()
+    }
+
+    fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+        match self.validate(args) {
+            Ok(()) => self.next.call(args, cx),
+            Err(why) => {
+                let name = &self.descriptor().name;
+                let err =
+                    ToolError::user(format!("tools: schema validation failed for {name}: {why}"));
+                Box::pin(std::future::ready(Err(err)))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Timing
+
+/// Reports each call's tool name, wall time and error to a callback; wire
+/// it to any metrics system.
+pub struct Timing<F> {
+    on_done: Arc<F>,
+}
+
+impl<F> Timing<F>
+where
+    F: Fn(&str, Duration, Option<&ToolError>) + Send + Sync + 'static,
+{
+    /// Calls `on_done(tool_name, elapsed, error)` after every call.
+    pub fn new(on_done: F) -> Self {
+        Self {
+            on_done: Arc::new(on_done),
+        }
+    }
+}
+
+impl<F> std::fmt::Debug for Timing<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Timing").finish_non_exhaustive()
+    }
+}
+
+impl<F> Middleware for Timing<F>
+where
+    F: Fn(&str, Duration, Option<&ToolError>) + Send + Sync + 'static,
+{
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        Arc::new(TimingTool {
+            next,
+            on_done: Arc::clone(&self.on_done),
+        })
+    }
+}
+
+struct TimingTool<F> {
+    next: Arc<dyn Tool>,
+    on_done: Arc<F>,
+}
+
+impl<F> Tool for TimingTool<F>
+where
+    F: Fn(&str, Duration, Option<&ToolError>) + Send + Sync,
+{
+    fn descriptor(&self) -> &ToolDescriptor {
+        self.next.descriptor()
+    }
+
+    fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+        Box::pin(async move {
+            let start = Instant::now();
+            let result = self.next.call(args, cx).await;
+            (self.on_done)(
+                &self.descriptor().name,
+                start.elapsed(),
+                result.as_ref().err(),
+            );
+            result
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Logging
+
+/// Logs each call's entry and exit through `tracing`, with the tool name
+/// and correlation ID so parallel calls pair up. Context such as trace or
+/// tenant IDs comes from the caller's enclosing spans, which `tracing`
+/// attaches to every event.
+#[derive(Debug, Clone, Copy)]
+pub struct Logging {
+    level: tracing::Level,
+    max_args_bytes: Option<usize>,
+}
+
+impl Default for Logging {
+    fn default() -> Self {
+        Self {
+            level: tracing::Level::INFO,
+            max_args_bytes: None,
+        }
+    }
+}
+
+impl Logging {
+    /// Entry and success lines at `INFO`, full arguments.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Level of the entry and success lines. Failures always log at `ERROR`.
+    #[must_use]
+    pub const fn with_success_level(mut self, level: tracing::Level) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// Caps the logged arguments at `max_bytes`, cut on a character
+    /// boundary.
+    #[must_use]
+    pub const fn with_args_truncation(mut self, max_bytes: usize) -> Self {
+        self.max_args_bytes = Some(max_bytes);
+        self
+    }
+}
+
+impl Middleware for Logging {
+    fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        Arc::new(LoggingTool { next, cfg: *self })
+    }
+}
+
+struct LoggingTool {
+    next: Arc<dyn Tool>,
+    cfg: Logging,
+}
+
+/// `tracing` levels are compile-time; dispatch a runtime level to them.
+macro_rules! event_at {
+    ($level:expr, $($rest:tt)+) => {
+        match $level {
+            tracing::Level::TRACE => tracing::trace!($($rest)+),
+            tracing::Level::DEBUG => tracing::debug!($($rest)+),
+            tracing::Level::INFO => tracing::info!($($rest)+),
+            tracing::Level::WARN => tracing::warn!($($rest)+),
+            tracing::Level::ERROR => tracing::error!($($rest)+),
+        }
+    };
+}
+
+impl Tool for LoggingTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        self.next.descriptor()
+    }
+
+    fn call<'a>(&'a self, args: &'a RawValue, cx: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+        Box::pin(async move {
+            let tool = self.descriptor().name.as_str();
+            let call_id = &*cx.call_id;
+            let shown = Truncated {
+                s: args.get(),
+                max: self.cfg.max_args_bytes,
+            };
+            event_at!(self.cfg.level, tool, call_id, args = %shown, "tool call");
+            let start = Instant::now();
+            let result = self.next.call(args, cx).await;
+            let ms = start.elapsed().as_millis();
+            match &result {
+                Ok(out) => {
+                    let result_bytes = out.text.len();
+                    event_at!(self.cfg.level, tool, call_id, ms, result_bytes, "tool ok");
+                }
+                Err(e) => tracing::error!(tool, call_id, ms, error = %e, "tool error"),
+            }
+            result
+        })
+    }
+}
+
+/// `s` cut to at most `max` bytes on a char boundary, with a marker naming
+/// the full length. Formats lazily, so a filtered-out log line costs nothing.
+struct Truncated<'a> {
+    s: &'a str,
+    max: Option<usize>,
+}
+
+impl std::fmt::Display for Truncated<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.s;
+        match self.max {
+            Some(max) if s.len() > max => {
+                let cut = (0..=max)
+                    .rev()
+                    .find(|&i| s.is_char_boundary(i))
+                    .unwrap_or(0);
+                let head = s.get(..cut).unwrap_or_default();
+                write!(f, "{head}...(truncated, {} bytes total)", s.len())
+            }
+            _ => f.write_str(s),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::schema::ToolSchema;
+    use crate::{ToolErrorKind, ToolOutput};
+
+    /// Sleeps `delay`, then echoes its arguments; counts calls.
+    struct Echo {
+        descriptor: ToolDescriptor,
+        delay: Duration,
+        calls: AtomicUsize,
+    }
+
+    impl Echo {
+        fn new(delay: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                descriptor: ToolDescriptor::new("echo", "echo", ToolSchema::object()),
+                delay,
+                calls: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl Tool for Echo {
+        fn descriptor(&self) -> &ToolDescriptor {
+            &self.descriptor
+        }
+
+        fn call<'a>(&'a self, args: &'a RawValue, _: &'a ToolCx) -> BoxFuture<'a, CallResult> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                tokio::time::sleep(self.delay).await;
+                Ok(ToolOutput::text(args.get()))
+            })
+        }
+    }
+
+    fn raw(json: &str) -> Box<RawValue> {
+        RawValue::from_string(json.to_owned()).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_reports_its_own_budget() {
+        let tool = chain(
+            Echo::new(Duration::from_secs(10)),
+            &[&Timeout::new(Duration::from_secs(2))],
+        );
+        let err = tool.call(&raw("{}"), &ToolCx::default()).await.unwrap_err();
+        assert_eq!(err.kind(), ToolErrorKind::Timeout);
+        assert_eq!(err.message(), "tools: tool call exceeded its 2s budget");
+    }
+
+    /// Regression for the Go limiter, which let a concurrent burst through
+    /// at once (see the gopheragent backlog).
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_spaces_a_concurrent_burst() {
+        let tool = chain(Echo::new(Duration::ZERO), &[&RateLimit::per_second(1.0)]);
+        let args = raw("{}");
+        let cx = ToolCx::default();
+        let call = || tool.call(&args, &cx);
+        let start = Instant::now();
+        let results = tokio::join!(call(), call(), call(), call(), call());
+        assert_eq!(start.elapsed(), Duration::from_secs(4));
+        for r in <[_; 5]>::from(results) {
+            r.unwrap();
+        }
+    }
+
+    #[test]
+    fn non_positive_rate_means_no_limit() {
+        let echo: Arc<dyn Tool> = Echo::new(Duration::ZERO);
+        let wrapped = RateLimit::per_second(0.0).wrap(Arc::clone(&echo));
+        assert!(Arc::ptr_eq(&echo, &wrapped));
+    }
+
+    #[tokio::test]
+    async fn timing_sees_name_and_error() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let timing = Timing::new(move |name: &str, _: Duration, err: Option<&ToolError>| {
+            sink.lock().unwrap().push((name.to_owned(), err.is_some()));
+        });
+        let tool = chain(Echo::new(Duration::ZERO), &[&timing]);
+        tool.call(&raw("{}"), &ToolCx::default()).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [("echo".to_owned(), false)]);
+    }
+
+    #[test]
+    fn truncation_respects_char_boundaries() {
+        let show = |s, max| Truncated { s, max }.to_string();
+        assert_eq!(show("héllo", Some(2)), "h...(truncated, 6 bytes total)");
+        assert_eq!(show("abc", Some(3)), "abc");
+        assert_eq!(show("abc", None), "abc");
+    }
+}
