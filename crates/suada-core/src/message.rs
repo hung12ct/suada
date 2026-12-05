@@ -62,7 +62,7 @@ impl fmt::Display for Role {
 /// msg.cache_hint = true;
 /// assert_eq!(msg.role, suada_core::Role::System);
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Message {
     /// Author of the message.
@@ -71,13 +71,21 @@ pub struct Message {
     #[serde(default)]
     pub content: String,
     /// Multimodal parts; see the type-level docs for precedence.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "wire::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub parts: Vec<ContentPart>,
     /// For [`Role::Tool`]: the provider's ID of the call this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     /// For [`Role::Assistant`]: the tools the model asked to run.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "wire::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub tool_calls: Vec<ToolCall>,
     /// For [`Role::Tool`]: the tool failed and `content` is its error.
     #[serde(default, skip_serializing_if = "wire::is_false")]
@@ -206,18 +214,72 @@ impl Compaction {
 /// Audio and video are deliberately absent: most providers reject them in a
 /// message, and history is re-sent every turn, so long media would be billed
 /// again on each one. Transcribe audio, analyze video with a tool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+///
+/// A part of a type this version does not know (written by a newer one)
+/// decodes as [`ContentPart::Unknown`] and encodes back unchanged, so one
+/// new part type never makes a whole session unreadable. Providers refuse
+/// to send it rather than drop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ContentPart {
     /// A text fragment, useful interleaved with images.
     Text {
         /// The text.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
         text: String,
     },
     /// An image.
     Image(ImagePart),
+    /// A part of a type this version does not know, kept as stored.
+    Unknown {
+        /// Its `type` tag.
+        part_type: String,
+        /// The whole part, tag included.
+        raw: serde_json::Value,
+    },
+}
+
+/// The parts this version knows, as they sit on the wire.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum KnownPart<T: AsRef<str>, I> {
+    Text {
+        #[serde(default, skip_serializing_if = "is_empty_text")]
+        text: T,
+    },
+    Image(I),
+}
+
+fn is_empty_text<T: AsRef<str>>(text: &T) -> bool {
+    text.as_ref().is_empty()
+}
+
+impl Serialize for ContentPart {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Text { text } => KnownPart::<&String, &ImagePart>::Text { text }.serialize(ser),
+            Self::Image(image) => KnownPart::<&String, &ImagePart>::Image(image).serialize(ser),
+            Self::Unknown { raw, .. } => raw.serialize(ser),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentPart {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let raw = serde_json::Value::deserialize(de)?;
+        let part_type = match raw.get("type").and_then(serde_json::Value::as_str) {
+            Some("text" | "image") => None,
+            Some(other) => Some(other.to_owned()),
+            None => return Err(D::Error::missing_field("type")),
+        };
+        if let Some(part_type) = part_type {
+            return Ok(Self::Unknown { part_type, raw });
+        }
+        match KnownPart::<String, ImagePart>::deserialize(raw).map_err(D::Error::custom)? {
+            KnownPart::Text { text } => Ok(Self::Text { text }),
+            KnownPart::Image(image) => Ok(Self::Image(image)),
+        }
+    }
 }
 
 impl ContentPart {
@@ -240,7 +302,12 @@ impl ContentPart {
 }
 
 /// An image part: a MIME type and exactly one source.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Decoding accepts history that carries both `url` and `data` (Go's
+/// `MediaPart` can): the bytes win, as every Go provider prefers them, and
+/// an empty field counts as absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ImageWire")]
 #[non_exhaustive]
 pub struct ImagePart {
     /// MIME type, e.g. `image/png`.
@@ -261,10 +328,33 @@ impl ImagePart {
     }
 }
 
+/// An image part as stored: either source may be missing or empty.
+#[derive(Deserialize)]
+struct ImageWire {
+    #[serde(default)]
+    mime: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default, with = "wire::base64_bytes::option")]
+    data: Option<Bytes>,
+}
+
+impl TryFrom<ImageWire> for ImagePart {
+    type Error = &'static str;
+
+    fn try_from(wire: ImageWire) -> Result<Self, Self::Error> {
+        let source = match (wire.data, wire.url) {
+            (Some(data), _) if !data.is_empty() => ImageSource::Data(data),
+            (_, url) if !url.is_empty() => ImageSource::Url(url),
+            _ => return Err("image part has neither url nor data"),
+        };
+        Ok(Self::new(wire.mime, source))
+    }
+}
+
 /// Where an [`ImagePart`]'s bytes come from.
 ///
-/// An enum rather than two optional fields, so "neither" and "both" cannot
-/// be represented.
+/// An enum rather than two optional fields, so a part holds exactly one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -368,9 +458,29 @@ mod tests {
     }
 
     #[test]
-    fn unknown_part_type_is_rejected() {
-        let err = serde_json::from_str::<ContentPart>(r#"{"type":"audio","mime":"audio/wav"}"#);
-        assert!(err.is_err());
+    fn an_unknown_part_type_is_kept_and_encodes_back_unchanged() {
+        let json = r#"{"type":"audio","mime":"audio/wav","data":"AAAA"}"#;
+        let part: ContentPart = serde_json::from_str(json).unwrap();
+        assert!(matches!(&part, ContentPart::Unknown { part_type, .. } if part_type == "audio"));
+        let back: serde_json::Value = serde_json::to_value(&part).unwrap();
+        assert_eq!(
+            back,
+            serde_json::from_str::<serde_json::Value>(json).unwrap()
+        );
+        assert!(serde_json::from_str::<ContentPart>(r#"{"mime":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn an_image_with_both_sources_keeps_the_bytes() {
+        let both = r#"{"type":"image","mime":"image/png","url":"https://x","data":"AAAA"}"#;
+        let part: ContentPart = serde_json::from_str(both).unwrap();
+        assert_eq!(part, ContentPart::image_bytes("image/png", vec![0u8, 0, 0]));
+        let empty_url = r#"{"type":"image","mime":"image/png","url":"","data":"AAAA"}"#;
+        let part: ContentPart = serde_json::from_str(empty_url).unwrap();
+        assert_eq!(part, ContentPart::image_bytes("image/png", vec![0u8, 0, 0]));
+        let url_only = r#"{"type":"image","url":"https://x"}"#;
+        let part: ContentPart = serde_json::from_str(url_only).unwrap();
+        assert_eq!(part, ContentPart::image_url("", "https://x"));
     }
 
     #[test]
