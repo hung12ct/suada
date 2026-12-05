@@ -147,7 +147,7 @@ func toolsSchemaValidation() (any, error) {
 		`{"q":"x","flag":"yes"}`,
 		`{"q":"x","tags":{}}`,
 		`{"q":"x","opts":[]}`,
-		`{"q":"x","n":null}`,
+		`{"q":null}`,
 	}
 	out := make([]validationCase, 0, len(argsList))
 	for _, a := range argsList {

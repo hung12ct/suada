@@ -200,25 +200,29 @@ impl Tool for RateLimitTool {
 /// Unknown properties pass. Nested values are not checked; neither are
 /// `enum`, `pattern` or bounds. `integer` accepts any number.
 ///
-/// Top-level values are inspected in place (no parse into a tree), and
-/// failures are [`ToolErrorKind::User`](crate::ToolErrorKind::User) errors
+/// A `null` for an optional property passes: models send it for an
+/// absent `Option`, and the tool's own decoding reads it as `None`.
+///
+/// Top-level values are borrowed as raw JSON, not parsed into a tree
+/// (keys are copied), and failures are [`ToolErrorKind::User`](crate::ToolErrorKind::User) errors
 /// the model can act on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SchemaValidation;
 
 impl Middleware for SchemaValidation {
     fn wrap(&self, next: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        // A `ToolSchema` always declares an object, so only the
+        // properties are left to check.
         let view = next.descriptor().parameters.view();
-        if view.is_empty() {
-            return next;
-        }
-        let typed = view
+        let typed: Vec<_> = view
             .properties
             .iter()
             .filter_map(|(name, p)| Some((name.clone(), p.json_type()?)))
             .collect();
+        if typed.is_empty() && view.required.is_empty() {
+            return next;
+        }
         Arc::new(ValidatingTool {
-            check_object: view.is_object(),
             required: view.required,
             typed,
             next,
@@ -228,7 +232,6 @@ impl Middleware for SchemaValidation {
 
 struct ValidatingTool {
     next: Arc<dyn Tool>,
-    check_object: bool,
     required: Vec<String>,
     /// Declared property types, in name order so the first reported
     /// mismatch is deterministic. Errors name JSON types. (The Go reference
@@ -238,9 +241,6 @@ struct ValidatingTool {
 
 impl ValidatingTool {
     fn validate(&self, args: &RawValue) -> Result<(), String> {
-        if !self.check_object {
-            return Ok(());
-        }
         let Ok(obj) = serde_json::from_str::<HashMap<Cow<'_, str>, &RawValue>>(args.get()) else {
             return Err("expected JSON object".to_owned());
         };
@@ -250,7 +250,9 @@ impl ValidatingTool {
         for (name, declared) in &self.typed {
             if let Some(value) = obj.get(name.as_str()) {
                 let actual = JsonType::of_raw(value);
-                if !declared.accepts(actual) {
+                let optional_null =
+                    actual == JsonType::Null && !self.required.iter().any(|r| r == name);
+                if !optional_null && !declared.accepts(actual) {
                     return Err(format!(
                         "property {name:?}: expected {}, got {}",
                         declared.name(),
@@ -521,6 +523,28 @@ mod tests {
         let err = tool.call(&raw("{}"), &ToolCx::default()).await.unwrap_err();
         assert_eq!(err.kind(), ToolErrorKind::Timeout);
         assert_eq!(err.message(), "tools: tool call exceeded its 2s budget");
+    }
+
+    #[tokio::test]
+    async fn validation_lets_null_through_for_optional_properties_only() {
+        let schema = ToolSchema::from_value(&serde_json::json!({
+            "type": "object",
+            "properties": {"q": {"type": "string"}, "days": {"type": "integer"}},
+            "required": ["q"],
+        }))
+        .unwrap();
+        let echo = Arc::new(Echo {
+            descriptor: ToolDescriptor::new("echo", "echo", schema),
+            delay: Duration::ZERO,
+            calls: AtomicUsize::new(0),
+        });
+        let tool = chain(echo, &[&SchemaValidation]);
+        let cx = ToolCx::default();
+        tool.call(&raw(r#"{"q":"x","days":null}"#), &cx)
+            .await
+            .unwrap();
+        let err = tool.call(&raw(r#"{"q":null}"#), &cx).await.unwrap_err();
+        assert_eq!(err.kind(), ToolErrorKind::User);
     }
 
     /// Regression for the Go limiter, which let a concurrent burst through

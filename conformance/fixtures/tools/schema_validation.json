@@ -52,9 +52,9 @@
         "error": "tools: schema validation failed for v: property \"opts\": expected object, got []interface {}"
       },
       {
-        "args": "{\"q\":\"x\",\"n\":null}",
+        "args": "{\"q\":null}",
         "ok": false,
-        "error": "tools: schema validation failed for v: property \"n\": expected integer, got <nil>"
+        "error": "tools: schema validation failed for v: property \"q\": expected string, got <nil>"
       }
     ],
     "schema": {

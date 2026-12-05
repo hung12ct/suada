@@ -195,8 +195,6 @@ fn collapse_nullable(obj: &mut Map<String, Value>) {
 /// oddly typed keywords read as absent, never as an error.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct SchemaView {
-    #[serde(default, rename = "type")]
-    pub(crate) ty: Option<Value>,
     #[serde(default)]
     pub(crate) properties: BTreeMap<String, PropertyView>,
     #[serde(default)]
@@ -208,18 +206,6 @@ pub(crate) struct SchemaView {
 pub(crate) struct PropertyView {
     #[serde(default, rename = "type")]
     pub(crate) ty: Option<Value>,
-}
-
-impl SchemaView {
-    /// Whether the schema declares nothing to validate against.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ty.is_none() && self.properties.is_empty() && self.required.is_empty()
-    }
-
-    /// Whether the schema says the arguments are an object.
-    pub(crate) fn is_object(&self) -> bool {
-        self.ty.as_ref().and_then(Value::as_str) == Some("object")
-    }
 }
 
 impl PropertyView {
