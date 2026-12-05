@@ -395,6 +395,10 @@ impl LlmCapabilities {
 pub enum IncompleteKind {
     /// An output-length cap cut the response.
     Truncated,
+    /// The model's context window filled up mid-response. A larger output
+    /// cap cannot help: shorten the conversation (a history window,
+    /// compaction) and send it again.
+    ContextWindow,
     /// A content policy stopped it. Deterministic for a given prompt.
     Blocked,
     /// Neither: a malformed tool call, or a stop the provider does not
@@ -466,6 +470,17 @@ pub enum LlmError {
         /// Server's `Retry-After`, when sent.
         retry_after: Option<Duration>,
     },
+    /// The provider answered in a way this adapter cannot read: an event
+    /// of a known type that does not decode, or one past the adapter's
+    /// size limit (or, for the test fake, a script run out). Not
+    /// transient: the same request meets the same answer.
+    #[error("{provider}: response breaks the protocol")]
+    Protocol {
+        /// Adapter name.
+        provider: &'static str,
+        /// What could not be read.
+        source: Box<dyn StdError + Send + Sync>,
+    },
     /// The request did not complete: connection, TLS, decoding, and so on.
     #[error("{provider}: request did not complete")]
     Transport {
@@ -492,7 +507,8 @@ impl LlmError {
             Self::Auth { .. }
             | Self::Incomplete { .. }
             | Self::UnrenderablePart { .. }
-            | Self::InvalidRequest { .. } => false,
+            | Self::InvalidRequest { .. }
+            | Self::Protocol { .. } => false,
         }
     }
 
@@ -512,6 +528,7 @@ impl LlmError {
             | Self::UnrenderablePart { provider, .. }
             | Self::InvalidRequest { provider, .. }
             | Self::Status { provider, .. }
+            | Self::Protocol { provider, .. }
             | Self::Transport { provider, .. } => provider,
         }
     }

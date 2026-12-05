@@ -247,7 +247,9 @@ impl LlmProvider for ScriptedProvider {
             Some(turn) => turn.play(req),
             None if self.strict => {
                 let turns = self.turns.len();
-                Box::pin(IterStream::new(vec![Err(LlmError::Transport {
+                // Not transient: a retry policy must not paper over a
+                // script that is too short.
+                Box::pin(IterStream::new(vec![Err(LlmError::Protocol {
                     provider: "llmfake",
                     source: Box::new(ScriptExhausted { turns }),
                 })]))
