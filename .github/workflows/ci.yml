@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features
+      - run: cargo nextest run --workspace --all-features
+      - run: cargo test --workspace --doc --all-features
+      - run: cargo doc --workspace --no-deps --all-features
+      - run: cargo deny check
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-features
+
+  fixtures:
+    # Fixtures must be exactly what the pinned Go reference produces.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: conformance/go-harness/go.mod
+      - working-directory: conformance/go-harness
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go run . -out ../fixtures
+      # Catches both modified and newly generated (untracked) fixtures.
+      - run: test -z "$(git status --porcelain -- conformance/fixtures)"

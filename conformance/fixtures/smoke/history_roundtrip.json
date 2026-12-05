@@ -1,0 +1,68 @@
+{
+  "name": "history_roundtrip",
+  "kind": "history.session",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "key": "smoke-1",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are terse.",
+        "cache_hint": true
+      },
+      {
+        "role": "user",
+        "content": "What is in this picture?",
+        "parts": [
+          {
+            "type": "text",
+            "text": "What is in this picture?"
+          },
+          {
+            "type": "image",
+            "mime": "image/png",
+            "data": "iVBORw=="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "name": "lookup",
+            "arguments": "{\"q\":\"cat\"}",
+            "provider_meta": "c2ln"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "timeout",
+        "tool_call_id": "call_1",
+        "is_error": true,
+        "correlation_id": "corr-1"
+      },
+      {
+        "role": "system",
+        "content": "Summary of earlier turns.",
+        "compaction": {
+          "summarized": 3
+        }
+      },
+      {
+        "role": "assistant",
+        "content": "A cat."
+      }
+    ],
+    "async_tasks": {
+      "t1": {
+        "task_id": "t1",
+        "agent_name": "worker",
+        "status": "success",
+        "result": "ok"
+      }
+    }
+  }
+}

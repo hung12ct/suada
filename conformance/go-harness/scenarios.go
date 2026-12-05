@@ -1,0 +1,40 @@
+package main
+
+import (
+	"github.com/hung12ct/gopheragent/pkg/history"
+)
+
+// scenarios lists every recorded scenario. Add new ones here; keep names
+// unique within a directory.
+func scenarios() []scenario {
+	return []scenario{
+		{Dir: "smoke", Name: "history_roundtrip", Kind: "history.session", Run: historyRoundtrip},
+	}
+}
+
+// historyRoundtrip records a session covering the Message fields the Rust
+// model must read and write byte-compatibly: text, multimodal parts, an
+// assistant tool call with provider metadata, a failed tool result, and a
+// compaction record.
+func historyRoundtrip() (any, error) {
+	return history.Session{
+		Key: "smoke-1",
+		Messages: []history.Message{
+			{Role: "system", Content: "You are terse.", CacheHint: true},
+			{Role: "user", Content: "What is in this picture?", Parts: []history.MediaPart{
+				history.NewTextPart("What is in this picture?"),
+				history.NewImagePartBytes("image/png", []byte{0x89, 'P', 'N', 'G'}),
+			}},
+			{Role: "assistant", ToolCalls: []history.ToolCall{{
+				ID: "call_1", Name: "lookup", Arguments: `{"q":"cat"}`,
+				ProviderMeta: []byte("sig"),
+			}}},
+			{Role: "tool", ToolCallID: "call_1", Content: "timeout", IsError: true, CorrelationID: "corr-1"},
+			{Role: "system", Content: "Summary of earlier turns.", Compaction: &history.Compaction{Summarized: 3}},
+			{Role: "assistant", Content: "A cat."},
+		},
+		AsyncTasks: map[string]history.AsyncTask{
+			"t1": {TaskID: "t1", AgentName: "worker", Status: "success", Result: "ok"},
+		},
+	}, nil
+}

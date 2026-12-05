@@ -1,0 +1,16 @@
+[package]
+name = "bonagent-conformance"
+description = "Replays fixtures recorded from the Go reference implementation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
