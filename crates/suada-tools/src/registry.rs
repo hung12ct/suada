@@ -165,6 +165,18 @@ impl RegistryBuilder {
         }
     }
 
+    /// Takes the tool called `name` out, returning it.
+    pub fn remove(&mut self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.remove(name)
+    }
+
+    /// Keeps only the tools `keep` accepts: a read-only subset for a
+    /// sub-agent, say, from `registry.to_builder()`.
+    pub fn retain(&mut self, mut keep: impl FnMut(&dyn Tool) -> bool) -> &mut Self {
+        self.tools.retain(|_, tool| keep(tool.as_ref()));
+        self
+    }
+
     /// Wraps every tool added so far with `middleware`; tools added later
     /// are not wrapped. The middleware must keep each tool's name.
     ///
@@ -210,5 +222,40 @@ impl RegistryBuilder {
 impl fmt::Debug for RegistryBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.tools.keys()).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FnTool, ToolCx, ToolError, ToolOutput};
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct NoArgs {}
+
+    fn tool(name: &str) -> impl Tool + 'static {
+        FnTool::new(name, "test", |_: NoArgs, _: ToolCx| async {
+            Ok::<_, ToolError>(ToolOutput::text(""))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_builder_can_drop_tools_by_name_or_predicate() {
+        let mut b = Registry::builder();
+        for name in ["read", "write", "search"] {
+            b.register(tool(name)).unwrap();
+        }
+        assert!(b.remove("write").is_some());
+        assert!(b.remove("write").is_none());
+        b.retain(|t| t.descriptor().name != "search");
+        let names: Vec<_> = b
+            .build()
+            .unwrap()
+            .specs()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(names, ["read"]);
     }
 }
