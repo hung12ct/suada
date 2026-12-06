@@ -64,6 +64,21 @@ type agentCase struct {
 	Compactor       *compactorSpec `json:"compactor,omitempty"`
 	DynamicContext  string         `json:"dynamic_context,omitempty"`
 	AutoCacheSystem bool           `json:"auto_cache_system,omitempty"`
+
+	// Budget and cost knobs (Phase 4f). Pricing installs a one-model price
+	// table; TokenBudget a BudgetTracker (its handler and its guard);
+	// ThinkingBudget the loop's hint, which the recording provider reads
+	// on every request.
+	Pricing        *pricingSpec `json:"pricing,omitempty"`
+	TokenBudget    int          `json:"token_budget,omitempty"`
+	ThinkingBudget int          `json:"thinking_budget,omitempty"`
+}
+
+// pricingSpec is agent.WithPriceTable over a one-entry table.
+type pricingSpec struct {
+	Model  string  `json:"model"`
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
 }
 
 // compactorSpec is an agent.Compactor whose summarizer plays Script.
@@ -165,6 +180,9 @@ type agentRun struct {
 	// CompactorRequests is every message list the compactor's summarizer
 	// was sent.
 	CompactorRequests [][]history.Message `json:"compactor_requests,omitempty"`
+	// ThinkingBudgets is the thinking budget each request carried, when
+	// any did.
+	ThinkingBudgets []int `json:"thinking_budgets,omitempty"`
 }
 
 // toTurn plays t the way a streaming provider does: text first, then one
@@ -336,16 +354,19 @@ func (t stubTool) Execute(ctx context.Context, args string) (tools.Result, error
 	return res, nil
 }
 
-// recordingProvider keeps a copy of every message list it is sent.
+// recordingProvider keeps a copy of every message list it is sent, and
+// the thinking budget each request carried.
 type recordingProvider struct {
-	inner *llmfake.ScriptedProvider
-	mu    sync.Mutex
-	sent  [][]history.Message
+	inner    *llmfake.ScriptedProvider
+	mu       sync.Mutex
+	sent     [][]history.Message
+	thinking []int
 }
 
 func (p *recordingProvider) GenerateStream(ctx context.Context, msgs []history.Message, reg *tools.Registry, ch chan<- agent.StreamEvent) (agent.LLMResult, error) {
 	p.mu.Lock()
 	p.sent = append(p.sent, append([]history.Message(nil), msgs...))
+	p.thinking = append(p.thinking, agent.ThinkingBudgetFromContext(ctx))
 	p.mu.Unlock()
 	return p.inner.GenerateStream(ctx, msgs, reg, ch)
 }
@@ -359,6 +380,19 @@ func (p *recordingProvider) take() [][]history.Message {
 		out = [][]history.Message{}
 	}
 	return out
+}
+
+// takeThinking returns the thinking budget of each request since the last
+// call, or nil when none carried one.
+func (p *recordingProvider) takeThinking() []int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.thinking
+	p.thinking = nil
+	if slices.ContainsFunc(out, func(b int) bool { return b != 0 }) {
+		return out
+	}
+	return nil
 }
 
 const agentSessionKey = "s-1"
@@ -427,6 +461,17 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		loop.Compactor = &agent.Compactor{LLM: summarizer, Prompt: cs.Prompt, MaxSummaryRunes: cs.MaxSummaryRunes}
 	}
 
+	if p := c.Pricing; p != nil {
+		loop.PriceTable = agent.PriceTable{p.Model: {InputPerMTokens: p.Input, OutputPerMTokens: p.Output}}
+		loop.PriceModel = p.Model
+	}
+	if c.TokenBudget > 0 {
+		bt := agent.NewBudgetTracker(c.TokenBudget)
+		loop.OnEvent(bt.Handler())
+		loop.BeforeLLMHooks = append(loop.BeforeLLMHooks, bt.Guard())
+	}
+	loop.ThinkingBudget = c.ThinkingBudget
+
 	labels := map[string]string{}
 	for _, input := range c.Inputs {
 		var events []agent.StreamEvent
@@ -450,7 +495,9 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		if c.UnorderedWaves {
 			sortWaveEvents(run.Events)
 		}
+		run.Events = terminalLast(run.Events)
 		run.Requests = llm.take()
+		run.ThinkingBudgets = llm.takeThinking()
 		for _, req := range run.Requests {
 			normalizeHistory(req, labels)
 		}
@@ -464,6 +511,38 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		c.Runs = append(c.Runs, run)
 	}
 	return c, nil
+}
+
+// terminalLast puts a run's terminal event (its last done or error) after
+// the events v0.48.0 emits from deferred cleanups, which follow it:
+// degraded, then run_cost. v0.49.0 emits them before the terminal event
+// in that order (emitTerminal), as its docs always said, and the fixtures
+// record the fixed order.
+func terminalLast(events []json.RawMessage) []json.RawMessage {
+	typeOf := func(raw json.RawMessage) string {
+		var head struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		return head.Type
+	}
+	at := -1
+	for i := len(events) - 1; i >= 0; i-- {
+		if t := typeOf(events[i]); t == "done" || t == "error" {
+			at = i
+			break
+		}
+	}
+	if at < 0 || at == len(events)-1 {
+		return events
+	}
+	tail := slices.Clone(events[at+1:])
+	rank := map[string]int{"degraded": 0, "run_cost": 1}
+	slices.SortStableFunc(tail, func(a, b json.RawMessage) int {
+		return rank[typeOf(a)] - rank[typeOf(b)]
+	})
+	out := append(slices.Clone(events[:at]), tail...)
+	return append(out, events[at])
 }
 
 // waveEventTypes are the events a tool wave emits per call.

@@ -1,12 +1,13 @@
-//! Phase 4a–4e gate: the agent loop streams the same events, sends the
+//! Phase 4a–4f gate: the agent loop streams the same events, sends the
 //! same requests and stores the same history as the Go reference's
 //! `AgentLoop`, including concurrent tool waves, call caps, speculative
 //! tool execution, model-call retry, tool chaining through `<output_of:>`
 //! references, partial-success (degraded) results, a custom tool-error
 //! formatter, the loop detector, self-critique rounds with a scorer, and
 //! request derivation: trimming, the token budget, the history window,
-//! compaction (the summarizer's requests compared too), dynamic context
-//! and the system cache breakpoint.
+//! compaction (the summarizer's requests compared too), dynamic context,
+//! the system cache breakpoint, the run-cost rollup, the token budget and
+//! the thinking budget each request carries.
 //!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
@@ -14,8 +15,8 @@
 //! virtual time, and a wait that would deadlock times out and fails the
 //! case. Correlation IDs are labelled after the call they answered
 //! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
-//! wave events is sorted, as the harness does. Seven documented departures
-//! are mapped before comparing:
+//! wave events is sorted, as the harness does. Nine documented differences
+//! are handled before comparing:
 //! - At the per-run tool-call cap Go ends the run with an error; Rust asks
 //!   the model once more with tools forbidden and the tool-budget hint, and
 //!   stores the answer. The harness scripts that closing turn (Go never
@@ -27,8 +28,9 @@
 //!   store layers word their own errors, so a terminal error must match
 //!   Go's agent layer at the start and Go's root cause at the end. The
 //!   retry thought quotes the model-call error the same way.
-//! - Go reports a run's degradations after the terminal error (from a
-//!   defer); Rust keeps the error last and reports them just before it.
+//! - v0.48.0 emits `degraded` and `run_cost` after the terminal event,
+//!   from defers; v0.49.0 emits them just before it, as Rust does. The
+//!   harness records v0.49.0's order, so nothing is mapped here.
 //! - When the loop detector stops a run, Go discards the result of the call
 //!   that tripped it and records it as never run; Rust keeps it, as Go's
 //!   own comment intends (see `loop_kill`). The fixture's kill cases have
@@ -36,6 +38,11 @@
 //! - A failed self-critique round's thought quotes the model-call error as
 //!   a chain ending in Go's error, like the retry thought. So does a failed
 //!   compaction's `compacted` event.
+//! - A run's cost in dollars is compared to a relative 1e-12: Go on arm64
+//!   fuses each call's multiply-add, so the last bit is platform-specific.
+//! - Go reports a spent token budget (an agent-layer error from a
+//!   `BeforeLLMHook`) wrapped as a failed model call, though no call was
+//!   made; Rust ends with the budget error itself, Go's inner message.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
@@ -50,7 +57,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_agent::{
-    Agent, Candidate, Compactor, PromptCache, Reflection, RetryPolicy, ScoreError, ToolErrorContext,
+    Agent, BudgetLimit, BudgetTracker, Candidate, Compactor, ModelPricing, PromptCache, Reflection,
+    RetryPolicy, ScoreError, ToolErrorContext,
 };
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
@@ -106,6 +114,24 @@ struct Case {
     resilience: Resilience,
     #[serde(flatten)]
     context: ContextKnobs,
+    #[serde(flatten)]
+    spending: SpendKnobs,
+}
+
+/// The Phase 4f knobs of a case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct SpendKnobs {
+    pricing: Option<PricingSpec>,
+    token_budget: u64,
+    thinking_budget: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct PricingSpec {
+    model: String,
+    input: f64,
+    output: f64,
 }
 
 /// The Phase 4e knobs of a case.
@@ -201,6 +227,8 @@ struct Run {
     peak_in_flight: usize,
     #[serde(default)]
     compactor_requests: Vec<Vec<Value>>,
+    #[serde(default)]
+    thinking_budgets: Vec<u32>,
 }
 
 impl TurnSpec {
@@ -380,10 +408,32 @@ impl Tool for StubTool {
     }
 }
 
-/// Keeps a copy of every message list it is sent.
+/// Keeps a copy of every message list it is sent, and the thinking
+/// budget each request carried.
 struct Recording {
     inner: ScriptedProvider,
     sent: Mutex<Vec<Vec<Message>>>,
+    thinking: Mutex<Vec<u32>>,
+}
+
+impl Recording {
+    fn new(inner: ScriptedProvider) -> Self {
+        Self {
+            inner,
+            sent: Mutex::new(Vec::new()),
+            thinking: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The thinking budget of each request since the last call, or none
+    /// when no request carried one (as the harness records it).
+    fn take_thinking(&self) -> Vec<u32> {
+        let budgets = std::mem::take(&mut *self.thinking.lock().unwrap());
+        if budgets.iter().all(|&b| b == 0) {
+            return Vec::new();
+        }
+        budgets
+    }
 }
 
 impl LlmProvider for Recording {
@@ -392,6 +442,8 @@ impl LlmProvider for Recording {
         req: &'a GenerateRequest<'a>,
     ) -> BoxStream<'a, Result<Delta, LlmError>> {
         self.sent.lock().unwrap().push(req.messages.to_vec());
+        let budget = req.thinking_budget.map_or(0, NonZeroU32::get);
+        self.thinking.lock().unwrap().push(budget);
         self.inner.stream(req)
     }
 }
@@ -505,6 +557,14 @@ fn normalized(mut values: Vec<Value>) -> Vec<Value> {
 /// Checks a terminal error message: same agent layer and root cause as Go,
 /// with any provider or store layers in between.
 fn assert_error_message(want: &str, got: &str, label: &str) {
+    // Go wraps a hook's agent-layer rejection (the spent token budget) as
+    // a failed model call; Rust reports the rejection itself.
+    if let Some(inner) = want.strip_prefix("agent: LLM generation failed: ")
+        && inner.starts_with("agent: ")
+    {
+        assert_eq!(got, inner, "{label}: error");
+        return;
+    }
     match want
         .strip_prefix("agent: ")
         .and_then(|rest| rest.split_once(": "))
@@ -561,6 +621,20 @@ fn assert_retry_thought(want: &str, got: &str, label: &str) -> bool {
     true
 }
 
+/// Checks a run-cost event: dollars to a relative 1e-12 (Go fuses each
+/// call's multiply-add on arm64, so the last bit differs by platform),
+/// everything else exactly.
+fn assert_run_cost(want: &Value, got: &Value, label: &str) {
+    let (mut w, mut g) = (want.clone(), got.clone());
+    let usd = |v: &mut Value| v["payload"]["usd"].take().as_f64().unwrap();
+    let (w_usd, g_usd) = (usd(&mut w), usd(&mut g));
+    assert!(
+        (w_usd - g_usd).abs() <= w_usd.abs() * 1e-12,
+        "{label}: usd {g_usd} vs {w_usd}"
+    );
+    assert_eq!(g, w, "{label}");
+}
+
 fn assert_events(want: &[Value], got: &[Value], label: &str) {
     let types = |evs: &[Value]| -> Vec<String> {
         evs.iter()
@@ -568,12 +642,6 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
             .collect()
     };
     let mut expected: Vec<Value> = want.to_vec();
-    if let [.., error, degraded] = expected.as_mut_slice()
-        && error["type"] == "error"
-        && degraded["type"] == "degraded"
-    {
-        std::mem::swap(error, degraded);
-    }
     let last = expected.len().saturating_sub(1);
     for (i, ev) in expected.iter_mut().enumerate() {
         if ev["type"] == "error" && i != last {
@@ -603,6 +671,8 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
             };
             assert_error_message(&error(&mut w), &error(&mut g), &at);
             assert_eq!(g, w, "{at}");
+        } else if w["type"] == "run_cost" {
+            assert_run_cost(w, g, &at);
         } else if w["type"] == "thought"
             && (assert_retry_thought(&text(w), &text(g), &at)
                 || assert_reflect_thought(&text(w), &text(g), &at))
@@ -699,10 +769,7 @@ fn loop_kill(want: &Run, case: &Case) -> Run {
 async fn replay(case: &Case) {
     let state = Arc::new(CaseState::default());
     let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
-    let llm = Arc::new(Recording {
-        inner: ScriptedProvider::new(script),
-        sent: Mutex::new(Vec::new()),
-    });
+    let llm = Arc::new(Recording::new(ScriptedProvider::new(script)));
     let store = InMemorySessions::new();
     if let Some(seed) = &case.seed {
         store.save_history(SESSION, seed).await.unwrap();
@@ -716,10 +783,7 @@ async fn replay(case: &Case) {
     };
     let summarizer = case.context.compactor.as_ref().map(|spec| {
         let script = spec.script.iter().map(|t| t.to_turn(&state));
-        Arc::new(Recording {
-            inner: ScriptedProvider::new(script),
-            sent: Mutex::new(Vec::new()),
-        })
+        Arc::new(Recording::new(ScriptedProvider::new(script)))
     });
     let agent = build_agent(
         case,
@@ -765,6 +829,11 @@ async fn replay(case: &Case) {
             "{label}: peak in flight"
         );
 
+        assert_eq!(
+            llm.take_thinking(),
+            want.thinking_budgets,
+            "{label}: thinking budgets"
+        );
         let sent = std::mem::take(&mut *llm.sent.lock().unwrap());
         assert_eq!(sent.len(), want.requests.len(), "{label}: request count");
         for (i, (req, want_req)) in sent.iter().zip(&want.requests).enumerate() {
@@ -869,7 +938,25 @@ fn build_agent(
     if let Some(cap) = NonZeroU32::new(case.max_tool_calls_per_session) {
         builder = builder.max_tool_calls_per_run(cap);
     }
-    builder.build()
+    spending_knobs(builder, &case.spending).build()
+}
+
+/// Applies a case's Phase 4f knobs.
+fn spending_knobs(
+    mut builder: suada_agent::AgentBuilder,
+    knobs: &SpendKnobs,
+) -> suada_agent::AgentBuilder {
+    if let Some(p) = &knobs.pricing {
+        builder = builder.pricing(p.model.clone(), ModelPricing::new(p.input, p.output));
+    }
+    if knobs.token_budget > 0 {
+        let limit = BudgetLimit::Tokens(knobs.token_budget);
+        builder = builder.budget(Arc::new(BudgetTracker::new(limit)));
+    }
+    if let Some(tokens) = NonZeroU32::new(knobs.thinking_budget) {
+        builder = builder.thinking_budget(tokens);
+    }
+    builder
 }
 
 /// Applies a case's Phase 4e knobs.
@@ -955,6 +1042,15 @@ async fn agent_anti_loop_matches_go() {
 async fn agent_reflect_matches_go() {
     let cases = load_cases("agent.reflect");
     assert!(cases.len() >= 7, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_budget_matches_go() {
+    let cases = load_cases("agent.budget");
+    assert!(cases.len() >= 13, "fixture lost cases");
     for case in &cases {
         replay(case).await;
     }

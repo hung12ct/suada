@@ -1,0 +1,1954 @@
+{
+  "name": "budget",
+  "kind": "agent.budget",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "price_table_tool_round",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 1500,
+            "completion_tokens": 200,
+            "total_tokens": 1700
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1500,
+                  "completion_tokens": 200,
+                  "total_tokens": 1700
+                }
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 2500,
+                  "completion_tokens": 300,
+                  "total_tokens": 2800
+                },
+                "usd": 0.012
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "provider_cost_without_table",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 10,
+            "total_tokens": 50,
+            "cost_usd": 0.004
+          }
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 10,
+                  "total_tokens": 50,
+                  "cost_usd": 0.004
+                }
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 10,
+                  "total_tokens": 50,
+                  "cost_usd": 0.004
+                },
+                "usd": 0.004
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "billed_and_estimated_calls_mix",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100,
+            "cost_usd": 0.01
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 1500,
+            "completion_tokens": 200,
+            "total_tokens": 1700
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100,
+                  "cost_usd": 0.01
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1500,
+                  "completion_tokens": 200,
+                  "total_tokens": 1700
+                }
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 2500,
+                  "completion_tokens": 300,
+                  "total_tokens": 2800,
+                  "cost_usd": 0.01
+                },
+                "usd": 0.0175
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "negative_charge_is_estimated",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi.",
+          "usage": {
+            "prompt_tokens": 2000,
+            "completion_tokens": 100,
+            "total_tokens": 2100,
+            "cost_usd": -0.5
+          }
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 2000,
+                  "completion_tokens": 100,
+                  "total_tokens": 2100,
+                  "cost_usd": -0.5
+                }
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 2000,
+                  "completion_tokens": 100,
+                  "total_tokens": 2100
+                },
+                "usd": 0.0075
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "no_usage_no_cost_event",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "no_table_no_charge_no_cost_event",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi.",
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 10,
+            "total_tokens": 50
+          }
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 40,
+                  "completion_tokens": 10,
+                  "total_tokens": 50
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cost_reported_at_the_iteration_cap",
+      "max_iters": 2,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100
+          }
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "lookup",
+              "args": "{\"q\":\"y\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 100,
+            "total_tokens": 1300
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "System: Nudging Agent for a soft landing before MaxIters limit is reached."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "lookup",
+                "args": "{\"q\":\"y\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1200,
+                  "completion_tokens": 100,
+                  "total_tokens": 1300
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "lookup",
+                "args": "{\"q\":\"y\"}"
+              }
+            },
+            {
+              "type": "max_iters_reached",
+              "payload": {
+                "limit": 2
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "max_iters",
+                "limit": 2,
+                "used": 2
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 2200,
+                  "completion_tokens": 200,
+                  "total_tokens": 2400
+                },
+                "usd": 0.009600000000000001
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: reached maximum iterations without final answer"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"y\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "cost_reported_on_a_failed_call",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100
+          }
+        },
+        {
+          "error": "overloaded"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                },
+                "usd": 0.0045
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: overloaded"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "cost_after_a_degraded_tool_on_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "publish",
+              "args": "{}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100
+          }
+        },
+        {
+          "error": "overloaded"
+        }
+      ],
+      "tools": [
+        {
+          "name": "publish",
+          "result": "posted",
+          "degraded": {
+            "reason": "index not updated"
+          }
+        }
+      ],
+      "inputs": [
+        "publish it"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "publish",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "publish",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "degraded",
+              "payload": {
+                "units": [
+                  {
+                    "tool": "publish",
+                    "reason": "index not updated"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                },
+                "usd": 0.0045
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: overloaded"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish it"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "publish it"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "publish",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "posted\n\n[System: partial success] index not updated",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "publish it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "publish",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "posted\n\n[System: partial success] index not updated",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "cost_spans_an_unknown_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "missing",
+              "args": "{}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "total_tokens": 1100
+          }
+        },
+        {
+          "content": "Sorry.",
+          "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 50,
+            "total_tokens": 1250
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "do it"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "missing",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1000,
+                  "completion_tokens": 100,
+                  "total_tokens": 1100
+                }
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool \"missing\" not found in registry"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sorry."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 1200,
+                  "completion_tokens": 50,
+                  "total_tokens": 1250
+                }
+              }
+            },
+            {
+              "type": "run_cost",
+              "payload": {
+                "model": "sonnet",
+                "usage": {
+                  "prompt_tokens": 2200,
+                  "completion_tokens": 150,
+                  "total_tokens": 2350
+                },
+                "usd": 0.00885
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "do it"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "do it"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "missing",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: tool \"missing\" not found in registry",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "do it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "missing",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: tool \"missing\" not found in registry",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Sorry."
+            }
+          ]
+        }
+      ],
+      "pricing": {
+        "model": "sonnet",
+        "input": 3,
+        "output": 15
+      }
+    },
+    {
+      "name": "token_budget_under_the_limit",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 300,
+            "completion_tokens": 20,
+            "total_tokens": 320
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 400,
+            "completion_tokens": 30,
+            "total_tokens": 430
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 300,
+                  "completion_tokens": 20,
+                  "total_tokens": 320
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 400,
+                  "completion_tokens": 30,
+                  "total_tokens": 430
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ]
+        }
+      ],
+      "token_budget": 1000
+    },
+    {
+      "name": "token_budget_stops_the_next_call",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 90,
+            "completion_tokens": 20,
+            "total_tokens": 110
+          }
+        },
+        {
+          "content": "never sent"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 90,
+                  "completion_tokens": 20,
+                  "total_tokens": 110
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: LLM generation failed: agent: token budget exhausted for session \"s-1\" (spent 110 of 100)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            }
+          ]
+        }
+      ],
+      "token_budget": 100
+    },
+    {
+      "name": "thinking_budget_rides_every_call",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Sunny."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ],
+          "thinking_budgets": [
+            2048,
+            2048
+          ]
+        }
+      ],
+      "thinking_budget": 2048
+    }
+  ]
+}

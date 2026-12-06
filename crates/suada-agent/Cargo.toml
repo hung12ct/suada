@@ -14,6 +14,7 @@ suada-tools.workspace = true
 fastrand.workspace = true
 futures-core.workspace = true
 futures-util = { workspace = true, features = ["alloc", "std"] }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
@@ -26,7 +27,6 @@ suada-llm = { workspace = true, features = ["fake"] }
 suada-tools = { workspace = true, features = ["fake"] }
 futures-executor.workspace = true
 schemars.workspace = true
-serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 
 [[bench]]

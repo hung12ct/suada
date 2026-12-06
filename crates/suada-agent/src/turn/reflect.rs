@@ -10,7 +10,7 @@ use std::mem;
 use std::sync::Arc;
 
 use suada_core::event::{ErrorEvent, ReflectedEvent, ThoughtEvent};
-use suada_core::{LlmError, Message, ToolChoice};
+use suada_core::{Message, ToolChoice};
 
 use super::{Dispatch, Turn};
 use crate::error::AgentError;
@@ -41,13 +41,18 @@ impl<S: Sink> Turn<'_, S> {
         };
         let rounds = reflection.rounds.get();
         for round in 1..=rounds {
+            // A spent budget ends the critique before the round is
+            // announced; the answer stands.
+            if let Err(err) = self.check_budget() {
+                self.abort_critique(round, &err).await;
+                break;
+            }
             let message = text::reflect_pass(round, rounds);
             self.sink.emit(ThoughtEvent { message }.into()).await;
             let revision = match self.critique(history, &reflection.prompt, round).await {
                 Ok(revision) => revision,
                 Err(err) => {
-                    let message = text::reflect_aborted(round, &ErrorEvent::message_for(&err));
-                    self.sink.emit(ThoughtEvent { message }.into()).await;
+                    self.abort_critique(round, &err).await;
                     break;
                 }
             };
@@ -96,6 +101,18 @@ impl<S: Sink> Turn<'_, S> {
         Ok(())
     }
 
+    /// Reports that round `round` ended the critique with `err`. A failed
+    /// call is quoted as the provider put it, a spent budget as the run
+    /// would have ended with it.
+    async fn abort_critique(&mut self, round: u32, err: &AgentError) {
+        let cause: &(dyn std::error::Error + 'static) = match err {
+            AgentError::Llm(err) => err,
+            other => other,
+        };
+        let message = text::reflect_aborted(round, &ErrorEvent::message_for(cause));
+        self.sink.emit(ThoughtEvent { message }.into()).await;
+    }
+
     /// Whether the revision ending `history` beats the best score so far.
     /// Without a scorer there is nothing to rank against: it is kept.
     async fn rank(
@@ -137,13 +154,14 @@ impl<S: Sink> Turn<'_, S> {
     /// covers the conversation and a long session stays inside its
     /// window. Text and thoughts stream tagged with the round; usage is
     /// the run's own spend and is reported untagged. Returns the
-    /// revision, trimmed.
+    /// revision, trimmed. A spent budget ends the critique like a failed
+    /// call: the answer stands.
     async fn critique(
         &mut self,
         history: &mut Vec<Message>,
         prompt: &str,
         round: u32,
-    ) -> Result<String, LlmError> {
+    ) -> Result<String, AgentError> {
         let source: Arc<str> = text::reflect_source(round).into();
         let (mut request, report) = self.open_request(history);
         // The history now holds the answer, so the critique request can be

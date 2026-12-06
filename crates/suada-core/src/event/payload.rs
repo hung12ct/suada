@@ -370,10 +370,12 @@ pub struct CompactedEvent {
     pub error: Option<String>,
 }
 
-/// Rolled-up usage and cost of a run that produced an answer.
+/// Rolled-up usage and cost of a run's model calls, emitted just before
+/// its last event (`done` or the error), whatever ended it, when a price
+/// was set or a provider billed something.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunCostEvent {
-    /// Model the price table was consulted for.
+    /// Model the calls were priced as, when a price was set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Summed usage; `usage.cost_usd` is the provider-billed share.

@@ -4,6 +4,9 @@ use std::fmt;
 
 use suada_core::{LlmError, SessionError};
 
+use crate::budget::{BudgetLimit, Exhausted};
+use crate::cost::Spend;
+
 /// A run ended without a final answer.
 ///
 /// [`Agent::answer`](crate::Agent::answer) returns it; a
@@ -66,6 +69,19 @@ pub enum AgentError {
         /// included; for [`LoopKind::SameResult`] the earlier calls whose
         /// result matched the last one's.
         repeats: u32,
+    },
+    /// The session's spend reached the limit of the agent's
+    /// [`BudgetTracker`](crate::BudgetTracker), checked before each model
+    /// call. A run that had not started stores nothing; one in progress
+    /// keeps the steps it finished.
+    #[error("agent: {}", Exhausted { session, limit: *limit, spent })]
+    BudgetExhausted {
+        /// The session key.
+        session: String,
+        /// The limit it reached.
+        limit: BudgetLimit,
+        /// What it had spent.
+        spent: Spend,
     },
 }
 

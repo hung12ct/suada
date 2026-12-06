@@ -10,8 +10,10 @@ use suada_core::{LlmProvider, Message, SessionManager};
 use suada_tools::Registry;
 
 use crate::anti_loop::LoopPolicy;
+use crate::budget::{BudgetLimit, BudgetTracker};
 use crate::compaction::Compactor;
 use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache, tool_tokens};
+use crate::cost::ModelPricing;
 use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
 use crate::hint::ToolErrorFormatter;
@@ -77,6 +79,9 @@ pub(crate) struct Inner {
     pub(crate) loop_policy: LoopPolicy,
     pub(crate) session_locks: SessionLocks,
     pub(crate) context: ContextConfig,
+    pub(crate) spending: SpendConfig,
+    /// The thinking budget every model call asks for.
+    pub(crate) thinking_budget: Option<NonZeroU32>,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -101,6 +106,8 @@ impl Agent {
             prompt_cache: PromptCache::Conversation,
             dynamic: None,
             compactor: None,
+            spending: SpendConfig::default(),
+            thinking_budget: None,
             emit_thoughts: true,
         }
     }
@@ -184,6 +191,8 @@ impl fmt::Debug for Agent {
             .field("reflection", &self.inner.reflection)
             .field("loop_policy", &self.inner.loop_policy)
             .field("context", &self.inner.context)
+            .field("spending", &self.inner.spending)
+            .field("thinking_budget", &self.inner.thinking_budget)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -207,7 +216,17 @@ pub struct AgentBuilder {
     prompt_cache: PromptCache,
     dynamic: Option<Box<dyn DynamicContext>>,
     compactor: Option<Compactor>,
+    spending: SpendConfig,
+    thinking_budget: Option<NonZeroU32>,
     emit_thoughts: bool,
+}
+
+/// How a run prices its calls and whose budget it spends.
+#[derive(Debug, Default)]
+pub(crate) struct SpendConfig {
+    /// The agent model's name and rates.
+    pub(crate) pricing: Option<(String, ModelPricing)>,
+    pub(crate) budget: Option<Arc<BudgetTracker>>,
 }
 
 /// What shapes the messages each request sends.
@@ -443,6 +462,57 @@ impl AgentBuilder {
         self
     }
 
+    /// Prices the agent's model calls at `pricing`, so a run's
+    /// [`RunCostEvent`](suada_core::event::RunCostEvent) reports dollars,
+    /// labelled with `model`. A call whose provider reported what it billed
+    /// ([`TokenUsage::cost_usd`](suada_core::TokenUsage::cost_usd)) counts
+    /// that instead. Without pricing, a run reports its cost only when a
+    /// provider billed something or the compactor is priced.
+    ///
+    /// The event comes before the run's last event, `done` or the error,
+    /// whatever ended it. Usage of every model call the run made counts,
+    /// critique rounds and the compactor's included (see
+    /// [`Compactor::with_pricing`] for a summarizer on another model).
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use suada_agent::{Agent, ModelPricing};
+    /// # use suada_history::InMemorySessions;
+    /// # use suada_llm::fake::ScriptedProvider;
+    /// # let llm = Arc::new(ScriptedProvider::new([]));
+    /// # let sessions = Arc::new(InMemorySessions::new());
+    /// let agent = Agent::builder(llm, sessions)
+    ///     .pricing("claude-sonnet-4-5", ModelPricing::new(3.0, 15.0))
+    ///     .build();
+    /// ```
+    pub fn pricing(mut self, model: impl Into<String>, pricing: ModelPricing) -> Self {
+        self.spending.pricing = Some((model.into(), pricing));
+        self
+    }
+
+    /// Records every model call's spend in `tracker`, under the run's
+    /// session key, and stops the session's runs once it reaches the
+    /// tracker's limit; see [`BudgetTracker`]. Dollars are resolved as for
+    /// [`pricing`](Self::pricing). This caps what a session spends across
+    /// calls; [`max_token_budget`](Self::max_token_budget) bounds the size
+    /// of one request.
+    pub fn budget(mut self, tracker: Arc<BudgetTracker>) -> Self {
+        self.spending.budget = Some(tracker);
+        self
+    }
+
+    /// Asks every call to the agent's model (main calls, retries, critique
+    /// rounds, so they share the main calls' prompt cache) to reason for
+    /// about `tokens` before it answers; the compactor's summaries, perhaps
+    /// on another model, go without. Providers map it to their own setting (Anthropic: an effort
+    /// level on current models, a `budget_tokens` cap on older ones; see
+    /// [`GenerateRequest::thinking_budget`](suada_core::GenerateRequest::thinking_budget));
+    /// those without one ignore it. Off by default.
+    pub const fn thinking_budget(mut self, tokens: NonZeroU32) -> Self {
+        self.thinking_budget = Some(tokens);
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -453,6 +523,13 @@ impl AgentBuilder {
 
     /// The agent.
     pub fn build(self) -> Agent {
+        if self.spending.pricing.is_none()
+            && let Some(BudgetLimit::Usd(_)) = self.spending.budget.as_ref().and_then(|b| b.limit())
+        {
+            tracing::warn!(
+                "agent: a dollar budget without pricing counts only provider-billed calls; set AgentBuilder::pricing"
+            );
+        }
         // The tool definitions ride on every request.
         let token_budget = self.token_budget.map(|budget| {
             let tools = tool_tokens(self.tools.specs());
@@ -483,6 +560,8 @@ impl AgentBuilder {
                     dynamic: self.dynamic,
                     compactor: self.compactor,
                 },
+                spending: self.spending,
+                thinking_budget: self.thinking_budget,
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -506,6 +585,8 @@ impl fmt::Debug for AgentBuilder {
             .field("prompt_cache", &self.prompt_cache)
             .field("dynamic_context", &self.dynamic.is_some())
             .field("compactor", &self.compactor)
+            .field("spending", &self.spending)
+            .field("thinking_budget", &self.thinking_budget)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

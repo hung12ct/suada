@@ -32,14 +32,22 @@
 //! [`DynamicContext`] adds text computed at call time. Each rewrite is
 //! reported on a `ContextTraceEvent`.
 //!
+//! What a run's model calls cost is reported on a `RunCostEvent` before
+//! the run ends: what providers billed, or else an estimate at the
+//! agent's [`ModelPricing`] ([`AgentBuilder::pricing`]). A
+//! [`BudgetTracker`] ([`AgentBuilder::budget`]) adds each session's spend
+//! up and stops its runs at a token or dollar limit.
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
 
 mod agent;
 mod anti_loop;
+mod budget;
 mod compaction;
 mod context;
+mod cost;
 mod dynamic;
 mod error;
 mod hint;
@@ -52,8 +60,10 @@ mod turn;
 
 pub use agent::{Agent, AgentBuilder};
 pub use anti_loop::LoopPolicy;
+pub use budget::{BudgetLimit, BudgetTracker};
 pub use compaction::Compactor;
 pub use context::PromptCache;
+pub use cost::{ModelPricing, Spend};
 pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
@@ -70,6 +80,9 @@ mod tests {
         check::<crate::Agent>();
         check::<crate::AgentError>();
         check::<crate::RetryPolicy>();
+        check::<crate::BudgetTracker>();
+        check::<crate::ModelPricing>();
+        check::<crate::Spend>();
         check::<crate::Reflection>();
         check::<crate::Compactor>();
         check::<Box<dyn crate::DynamicContext>>();

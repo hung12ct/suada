@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use suada_core::event::{
     ActionRequiredEvent, CompactedEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent,
-    EventKind, LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, SessionCreatedEvent,
-    ThoughtEvent, ToolCallReadyEvent, ToolDegradation, UsageEvent,
+    EventKind, LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, RunCostEvent,
+    SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent, ToolDegradation, UsageEvent,
 };
 use suada_core::{
     Compaction, Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall,
@@ -33,6 +33,7 @@ use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::compaction;
 use crate::context::{PromptCache, Report, Request};
+use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
@@ -49,6 +50,8 @@ pub(crate) struct Turn<'a, S> {
     degraded: Vec<ToolDegradation>,
     /// The session's recent tool calls, watched for loops.
     detector: LoopDetector,
+    /// What the run's model calls used and cost so far.
+    spent: Spend,
 }
 
 /// What a compaction check may fold in.
@@ -69,21 +72,85 @@ impl<'a, S: Sink> Turn<'a, S> {
             iteration: 0,
             degraded: Vec::new(),
             detector: LoopDetector::new(inner.loop_policy),
+            spent: Spend::ZERO,
         }
     }
 
-    /// Runs `input` to a final answer. A run that half-succeeded reports it
-    /// before its last event: the answer's `done`, or the error.
+    /// Runs `input` to a final answer. Before its last event (the answer's
+    /// `done`, or the error) a run reports what half-succeeded, then what
+    /// it cost.
     pub(crate) async fn run(&mut self, input: Message) -> Result<(), AgentError> {
         // Held to the end of the run, so another run on the key cannot
         // save over this one's turn.
         let _session = self.inner.session_locks.lock(self.key).await;
-        let mut history = self.start(input).await?;
-        let result = self.iterate(&mut history).await;
+        // A session already out of budget stores nothing: the input is not
+        // left unanswered in its history.
+        self.check_budget()?;
+        let result = match self.start(input).await {
+            Ok(mut history) => self.iterate(&mut history).await,
+            Err(err) => Err(err),
+        };
         if result.is_err() {
             self.report_degraded().await;
+            self.report_cost().await;
         }
         result
+    }
+
+    /// Whether the session's budget allows another model call.
+    fn budget_left(&self) -> bool {
+        self.inner
+            .spending
+            .budget
+            .as_ref()
+            .is_none_or(|b| b.exhausted(self.key).is_none())
+    }
+
+    /// Fails if the session's budget is spent: before each model call.
+    pub(super) fn check_budget(&self) -> Result<(), AgentError> {
+        let Some(budget) = &self.inner.spending.budget else {
+            return Ok(());
+        };
+        match budget.exhausted(self.key) {
+            None => Ok(()),
+            Some((limit, spent)) => Err(AgentError::BudgetExhausted {
+                session: self.key.to_owned(),
+                limit,
+                spent,
+            }),
+        }
+    }
+
+    /// Adds one model call's usage to the run's cost and the session's
+    /// budget, at `pricing` unless its provider billed it.
+    fn charge(&mut self, usage: TokenUsage, pricing: Option<&ModelPricing>) {
+        let call = Spend::of_call(usage, pricing);
+        self.spent += call;
+        if let Some(budget) = &self.inner.spending.budget {
+            budget.charge(self.key, call);
+        }
+    }
+
+    /// The agent model's rates, if set.
+    fn pricing(&self) -> Option<&'a ModelPricing> {
+        self.inner.spending.pricing.as_ref().map(|(_, p)| p)
+    }
+
+    /// Emits what the run cost, once, if it used anything and either a
+    /// price was set or a provider billed something: without either, the
+    /// usage events already say it all.
+    async fn report_cost(&mut self) {
+        let spent = std::mem::take(&mut self.spent);
+        let model = self.inner.spending.pricing.as_ref().map(|(m, _)| m);
+        if spent.is_empty() || (model.is_none() && spent.usd == 0.0) {
+            return;
+        }
+        let event = RunCostEvent {
+            model: model.cloned(),
+            usage: spent.usage,
+            usd: spent.usd,
+        };
+        self.sink.emit(event.into()).await;
     }
 
     /// Emits the run's degradations, if any, once.
@@ -111,32 +178,64 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .emit(SessionCreatedEvent { session_key }.into())
                 .await;
         }
-        self.compact(&mut history, Scope::Any).await;
+        let compacted = self.compact(&mut history, Scope::Any).await;
+        // The summary may have spent the budget: keep the summary it paid
+        // for, but not an input no call will answer.
+        if let Err(err) = self.check_budget() {
+            self.record_compaction(&history, compacted).await?;
+            return Err(err);
+        }
         history.push(input);
         patch_dangling_tool_calls(&mut history);
         // Seeded from the stored calls since the last user message, so a
         // streak a run without a new user message continues still counts.
         self.detector = LoopDetector::from_history(self.inner.loop_policy, &history);
         self.save(&history).await?;
+        if let Some(event) = compacted {
+            self.sink.emit(event.into()).await;
+        }
         Ok(history)
+    }
+
+    /// Saves `history` if `compacted` reports a new record, then announces
+    /// it: what is announced is on record.
+    async fn record_compaction(
+        &mut self,
+        history: &[Message],
+        compacted: Option<CompactedEvent>,
+    ) -> Result<(), AgentError> {
+        let Some(event) = compacted else {
+            return Ok(());
+        };
+        if event.error.is_none() {
+            self.save(history).await?;
+        }
+        self.sink.emit(event.into()).await;
+        Ok(())
     }
 
     /// Folds the turns the window drops into the running summary, when a
     /// compactor is set and the conversation outgrew the window since the
-    /// last summary: inserts the new compaction record, saved with the
-    /// run's input, or mid-run with the next result. A failed summary is
-    /// reported and changes nothing; the window still bounds the request,
-    /// and the next check tries again.
-    async fn compact(&mut self, history: &mut Vec<Message>, scope: Scope) {
+    /// last summary: inserts the new compaction record into `history` and
+    /// returns the event the caller announces once it has saved the record
+    /// (with the run's input at run start; at once mid-run, since the
+    /// summary was paid for and the next call may end the run). A failed
+    /// summary changes nothing and is still reported; the window still
+    /// bounds the request, and the next check tries again.
+    async fn compact(
+        &mut self,
+        history: &mut Vec<Message>,
+        scope: Scope,
+    ) -> Option<CompactedEvent> {
         let config = &self.inner.context;
         let (Some(compactor), Some(window)) = (&config.compactor, config.policy.window) else {
-            return;
+            return None;
         };
-        let Some(plan) = compaction::plan(history, window) else {
-            return;
-        };
-        if scope == Scope::CurrentTurn && plan.task.is_none() {
-            return;
+        let plan = compaction::plan(history, window)?;
+        // Out of budget, the summary is not paid for: the next model call
+        // ends the run anyway.
+        if (scope == Scope::CurrentTurn && plan.task.is_none()) || !self.budget_left() {
+            return None;
         }
         let (span, omitted) = compaction::bound_span(history.get(plan.span).unwrap_or_default());
         let previous = plan
@@ -144,6 +243,8 @@ impl<'a, S: Sink> Turn<'a, S> {
             .and_then(|r| history.get(r))
             .map(|m| m.content.as_str());
         let (summary, usage) = compactor.summarize(previous, span).await;
+        let pricing = compactor.pricing.as_ref().or_else(|| self.pricing());
+        self.charge(usage, pricing);
         let summarized = span.len();
         let mut event = CompactedEvent {
             index: plan.at,
@@ -167,7 +268,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 event.error = Some(error.message());
             }
         }
-        self.sink.emit(event.into()).await;
+        Some(event)
     }
 
     /// Alternates model and tool calls until an answer or a cap. Once the
@@ -184,7 +285,8 @@ impl<'a, S: Sink> Turn<'a, S> {
             // first call's check ran with the input. Older turns wait for
             // the next run, as in Go: the window already leaves them out.
             if iteration > 0 {
-                self.compact(history, Scope::CurrentTurn).await;
+                let compacted = self.compact(history, Scope::CurrentTurn).await;
+                self.record_compaction(history, compacted).await?;
             }
             let choice = if spent.is_some() {
                 ToolChoice::None
@@ -278,6 +380,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
+        // Before anything about the call is announced.
+        self.check_budget()?;
         let (mut request, report) = self.open_request(history);
         self.report(report, None).await;
         let landing_from = self
@@ -298,10 +402,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             request.append(Message::system(text::TOOL_BUDGET_HINT));
         }
         self.close_request(&mut request);
-        let result = self
-            .call_with_retry(&request, choice, dispatch, None)
-            .await
-            .map_err(AgentError::Llm);
+        let result = self.call_with_retry(&request, choice, dispatch, None).await;
         if result.is_err() {
             // Cancels the speculations; any that already finished half-done
             // still did their work.
@@ -367,15 +468,18 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// Streams the reply, retrying a transient failure while nothing of it
     /// has reached the consumer. Each attempt starts with a fresh
     /// [`Dispatch`]: the last attempt's speculations are cancelled. Events
-    /// are tagged with `source` when the call is not the run's own.
+    /// are tagged with `source` when the call is not the run's own. The
+    /// session's budget is checked before the first attempt and before
+    /// any retry is announced: a failed attempt may have spent it.
     pub(super) async fn call_with_retry(
         &mut self,
         messages: &[Message],
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
         source: Option<&Arc<str>>,
-    ) -> Result<LlmResult, LlmError> {
+    ) -> Result<LlmResult, AgentError> {
         let mut attempt = 0;
+        self.check_budget()?;
         loop {
             let failed = match self.stream_reply(messages, choice, dispatch, source).await {
                 Ok(reply) => return Ok(reply),
@@ -388,8 +492,9 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .filter(|_| failed.error.is_transient())
                 .map(|p| (p, p.delay(attempt, failed.error.retry_after())))
             else {
-                return Err(failed.error);
+                return Err(AgentError::Llm(failed.error));
             };
+            self.check_budget()?;
             attempt += 1;
             let message = text::retrying(
                 &ErrorEvent::message_for(&failed.error),
@@ -417,9 +522,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         source: Option<&Arc<str>>,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
-        let req = GenerateRequest::new(messages)
+        let mut req = GenerateRequest::new(messages)
             .with_tools(inner.tools.specs())
             .with_tool_choice(choice);
+        req.thinking_budget = inner.thinking_budget;
         let mut stream = inner.llm.stream(&req);
         let mut reply = LlmResult::default();
         let mut failure = None;
@@ -465,8 +571,11 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
     }
 
-    /// Reports a model call's usage, if the provider reported any.
+    /// Charges a model call's usage to the run and the session's budget,
+    /// and reports it if the provider reported any. Charged first: the
+    /// call was billed even if the run is dropped while reporting it.
     async fn report_usage(&mut self, usage: TokenUsage) {
+        self.charge(usage, self.pricing());
         if usage.total_tokens > 0 || usage.cost_usd > 0.0 {
             self.sink.emit(UsageEvent { usage }.into()).await;
         }
@@ -487,6 +596,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             self.reflect(reflection, history).await?;
         }
         self.report_degraded().await;
+        self.report_cost().await;
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
     }

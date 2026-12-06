@@ -14,6 +14,7 @@ use suada_core::{
 };
 
 use crate::context::{Layout, snap_to_round, snap_to_user};
+use crate::cost::ModelPricing;
 use crate::text;
 
 /// The summary cap when none is set: about 1.5k tokens. The summary rides
@@ -73,6 +74,7 @@ pub struct Compactor {
     llm: Arc<dyn LlmProvider>,
     prompt: Option<String>,
     max_summary_chars: NonZeroUsize,
+    pub(crate) pricing: Option<ModelPricing>,
 }
 
 impl Compactor {
@@ -83,6 +85,7 @@ impl Compactor {
             llm,
             prompt: None,
             max_summary_chars: DEFAULT_MAX_SUMMARY_CHARS,
+            pricing: None,
         }
     }
 
@@ -100,6 +103,16 @@ impl Compactor {
     #[must_use]
     pub const fn with_max_summary_chars(mut self, max: NonZeroUsize) -> Self {
         self.max_summary_chars = max;
+        self
+    }
+
+    /// Prices the summarizer's calls for the run's cost and budget, when
+    /// its model is not the agent's (see
+    /// [`AgentBuilder::pricing`](crate::AgentBuilder::pricing), whose rates
+    /// apply otherwise).
+    #[must_use]
+    pub const fn with_pricing(mut self, pricing: ModelPricing) -> Self {
+        self.pricing = Some(pricing);
         self
     }
 
@@ -192,6 +205,7 @@ impl fmt::Debug for Compactor {
         f.debug_struct("Compactor")
             .field("prompt", &self.prompt)
             .field("max_summary_chars", &self.max_summary_chars)
+            .field("pricing", &self.pricing)
             .finish_non_exhaustive()
     }
 }
