@@ -96,7 +96,12 @@ impl Drop for Db {
 /// async test and while a failed test unwinds.
 fn drop_tables(url: &str, tables: [&String; 2]) {
     let url = url.to_owned();
-    let sql = format!("DROP TABLE IF EXISTS {}, {}", tables[0], tables[1]);
+    // A failed test may leave a transaction open on a connection no one
+    // drives any more: report the tables left behind, never wait for it.
+    let sql = format!(
+        "SET SESSION lock_wait_timeout = 5; DROP TABLE IF EXISTS {}, {}",
+        tables[0], tables[1]
+    );
     let done = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -628,4 +633,36 @@ async fn tables_may_be_named_by_reserved_words() {
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
+}
+
+// The session row and the message rows are read by two statements: they
+// must see one snapshot, or a source deleted in between forks as empty.
+#[tokio::test]
+async fn a_fork_reads_its_source_from_one_snapshot() {
+    let Some(mut db) = Db::open().await else {
+        return;
+    };
+    let store = db.store(true).await;
+    store.save_history("from", &turn(4)).await.unwrap();
+    // The fork reads the session row, then waits here for the messages.
+    let mut held = db.pool.acquire().await.unwrap();
+    let messages = &db.messages;
+    let mut exec = async |sql: String| {
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&mut *held)
+            .await
+            .unwrap();
+    };
+    exec(format!("LOCK TABLES {messages} WRITE")).await;
+    let forker = store.clone();
+    let fork = tokio::spawn(async move { forker.fork("from", usize::MAX, "to").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let fork_waited = !fork.is_finished();
+    exec(format!("DELETE FROM {messages} WHERE session_key = 'from'")).await;
+    // Released before any assertion, so a failure can drop the tables.
+    exec("UNLOCK TABLES".to_owned()).await;
+    let outcome = fork.await.unwrap();
+    assert!(fork_waited, "the fork should wait on the locked table");
+    outcome.unwrap();
+    assert_eq!(store.history("to").await.unwrap(), turn(4));
 }

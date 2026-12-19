@@ -206,21 +206,26 @@ impl MySqlSessions {
     /// one session's message rows locks the gap where the session before
     /// it appends, and a purge locks every soft-deleted row).
     async fn begin(&self) -> Result<Transaction<'static, MySql>, SessionError> {
-        //
+        self.begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
+            .await
+    }
+
+    /// Starts a transaction with `statement`, in one round trip (`SET
+    /// TRANSACTION` covers that transaction only).
+    async fn begin_with(
+        &self,
+        statement: &'static str,
+    ) -> Result<Transaction<'static, MySql>, SessionError> {
         // Begun on a task of its own, so it always finishes: sqlx 0.9 counts
         // a transaction only once `begin` returns, so one dropped after the
         // server started it stays open on the pooled connection, and the
         // next user's statements run inside it. A finished transaction no
         // one awaits is dropped, which rolls it back.
         let pool = self.pool.clone();
-        tokio::spawn(async move {
-            // One round trip; `SET TRANSACTION` covers this transaction only.
-            pool.begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
-                .await
-        })
-        .await
-        .map_err(storage)?
-        .map_err(storage)
+        tokio::spawn(async move { pool.begin_with(statement).await })
+            .await
+            .map_err(storage)?
+            .map_err(storage)
     }
 
     /// The stored history of `key`, `None` when it has none.
@@ -325,29 +330,61 @@ impl MySqlSessions {
         Ok(())
     }
 
-    /// Branches `from` into `to` in one transaction: the source read from
-    /// one snapshot, the branch written whole.
-    async fn fork_now(&self, from: &str, at: usize, to: &str) -> Result<(), SessionError> {
-        check_key(to)?;
-        let mut tx = self.begin().await?;
-        let source: Option<(String, Option<String>, Option<u32>)> =
+    /// What a fork of `from` copies, its row and message rows from one
+    /// snapshot: at READ COMMITTED each statement would have its own, and a
+    /// session deleted in between would read as saved but empty.
+    async fn fork_source(&self, from: &str) -> Result<Option<ForkSource>, SessionError> {
+        let mut tx = self
+            .begin_with(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION READ ONLY",
+            )
+            .await?;
+        let row: Option<(String, Option<String>, Option<u32>)> =
             sqlx::query_as(sql(&self.sql.load_fork_source))
                 .bind(from)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)?;
+        let rows = match &row {
+            Some((marker, ..)) if self.sql.messages.is_some() && is_rows_marker(marker) => {
+                sqlx::query_as(sql(&self.sql.load_rows))
+                    .bind(from)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(storage)?
+            }
+            _ => Vec::new(),
+        };
+        tx.commit().await.map_err(storage)?;
+        Ok(row.map(|(marker, behavior, covered)| ForkSource {
+            marker,
+            behavior: behavior.filter(|b| !b.is_empty()),
+            covered,
+            rows,
+        }))
+    }
+
+    /// Branches `from` into `to`: the source read from one snapshot, then
+    /// the branch written whole in one transaction.
+    async fn fork_now(&self, from: &str, at: usize, to: &str) -> Result<(), SessionError> {
+        check_key(to)?;
         let not_found = || SessionError::NotFound {
             backend: BACKEND.into(),
             key: from.to_owned(),
         };
-        let (marker, behavior, covered) = source.ok_or_else(not_found)?;
-        let behavior = behavior.filter(|b| !b.is_empty());
+        let ForkSource {
+            marker,
+            behavior,
+            covered,
+            rows: source_rows,
+        } = self.fork_source(from).await?.ok_or_else(not_found)?;
         if self.sql.messages.is_none() || !is_rows_marker(&marker) {
             let stored: Vec<Message> = decode::<Option<_>>(from, marker)
                 .await?
                 .ok_or_else(not_found)?;
             let kept = stored_prefix(&self.prompt, &stored, at);
             let covered = cap_covered(behavior.as_deref(), covered, kept.len());
+            let mut tx = self.begin().await?;
             if self.sql.messages.is_none() {
                 let text = serde_json::to_string(kept).map_err(|_| encode_error(to))?;
                 self.save_fork_row(&mut tx, to, &text, behavior.as_deref(), covered)
@@ -368,11 +405,6 @@ impl MySqlSessions {
             }
             return tx.commit().await.map_err(storage);
         }
-        let source_rows: Vec<(String, Option<Vec<u8>>)> = sqlx::query_as(sql(&self.sql.load_rows))
-            .bind(from)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(storage)?;
         let prompt = self.prompt.clone();
         // The rows are copied as read; they are decoded only to find the cut.
         let (source_rows, end) = off_task(from, source_rows, move |from, rows| {
@@ -393,6 +425,7 @@ impl MySqlSessions {
                 digest: digest.as_deref().and_then(|d| RowDigest::try_from(d).ok()),
             })
             .collect();
+        let mut tx = self.begin().await?;
         self.replace_rows(&mut tx, to, behavior.as_deref(), covered, &copied)
             .await?;
         tx.commit().await.map_err(storage)
@@ -539,6 +572,16 @@ type MetaRow = (
     Option<String>,
     Option<i64>,
 );
+
+/// What a fork copies.
+struct ForkSource {
+    /// The history, or the marker of one in `rows`.
+    marker: String,
+    behavior: Option<String>,
+    covered: Option<u32>,
+    /// Payloads and digests, in order.
+    rows: Vec<(String, Option<Vec<u8>>)>,
+}
 
 /// One message row to write.
 #[derive(Debug, Clone, Copy)]

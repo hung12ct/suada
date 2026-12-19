@@ -88,7 +88,10 @@ impl Drop for Tables {
     /// test and while a failed one unwinds.
     fn drop(&mut self) {
         let url = std::mem::take(&mut self.url);
-        let sql = format!("DROP TABLE IF EXISTS {}, {}", self.sessions, self.messages);
+        let sql = format!(
+            "SET SESSION lock_wait_timeout = 5; DROP TABLE IF EXISTS {}, {}",
+            self.sessions, self.messages
+        );
         let done = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
