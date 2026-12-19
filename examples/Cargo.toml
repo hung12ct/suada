@@ -1,0 +1,32 @@
+[package]
+name = "suada-examples"
+description = "Runnable suada programs; they use scripted models, so they run offline."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autoexamples = false
+
+# A package only to hold the examples: `cargo run -p suada-examples --example NAME`.
+[lib]
+path = "lib.rs"
+
+[dev-dependencies]
+futures-util.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+suada = { path = "../crates/suada", features = ["fake"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "tool_loop"
+path = "tool_loop.rs"
+
+[[example]]
+name = "hooks_memory"
+path = "hooks_memory.rs"
+
+[lints]
+workspace = true

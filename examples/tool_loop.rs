@@ -2,7 +2,7 @@
 //! the model calls `weather`, reads the result, then answers. Every event
 //! of the run is printed as it streams.
 //!
-//! Run with `cargo run -p suada --example tool_loop --features fake`.
+//! Run with `cargo run -p suada-examples --example tool_loop`.
 //! Swap the `ScriptedProvider` for `suada::anthropic::Anthropic` (feature
 //! `anthropic`) to talk to a real model.
 

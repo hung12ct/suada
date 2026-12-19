@@ -3,7 +3,7 @@
 //! the tokens every run spends, the agent's memory notes join its system
 //! prompt, and a consolidator curates the notes after the run.
 //!
-//! Run with `cargo run -p suada --example hooks_memory --features fake`.
+//! Run with `cargo run -p suada-examples --example hooks_memory`.
 
 // An example's output is its point.
 #![expect(clippy::print_stdout)]

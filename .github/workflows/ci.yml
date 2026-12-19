@@ -26,6 +26,13 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features
       - run: cargo nextest run --workspace --all-features
       - run: cargo test --workspace --doc --all-features
+      # Every example drives a scripted model, so each runs offline.
+      - name: Run the examples
+        run: |
+          for file in examples/*.rs; do
+            name=$(basename "$file" .rs)
+            [ "$name" = lib ] || cargo run -p suada-examples --example "$name"
+          done
       - run: cargo doc --workspace --no-deps --all-features
       - run: cargo deny check
 

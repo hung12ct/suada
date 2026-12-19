@@ -25,19 +25,11 @@ suada-anthropic = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-executor.workspace = true
+# For the README's example, compiled as a doctest.
 futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-[[example]]
-name = "tool_loop"
-required-features = ["fake"]
-
-[[example]]
-name = "hooks_memory"
-required-features = ["fake"]
 
 [package.metadata.docs.rs]
 all-features = true

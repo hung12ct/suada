@@ -1337,7 +1337,6 @@ dependencies = [
  "futures-util",
  "schemars",
  "serde",
- "serde_json",
  "suada-agent",
  "suada-anthropic",
  "suada-core",
@@ -1419,6 +1418,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "suada-examples"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "suada",
+ "tokio",
 ]
 
 [[package]]
