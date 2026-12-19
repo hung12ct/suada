@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 # Scriptable `FakeTool` for downstream tests.
@@ -29,6 +32,9 @@ tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 [[bench]]
 name = "tools"
 harness = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

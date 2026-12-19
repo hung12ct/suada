@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme.workspace = true
+keywords = ["llm", "agent", "anthropic", "claude", "ai"]
+categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
 
 [features]
 default = ["rustls"]
@@ -28,6 +31,9 @@ thiserror.workspace = true
 
 [dev-dependencies]
 futures-executor.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

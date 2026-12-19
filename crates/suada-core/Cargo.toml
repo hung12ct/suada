@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 base64.workspace = true
@@ -23,6 +26,9 @@ futures-executor.workspace = true
 [[bench]]
 name = "message"
 harness = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

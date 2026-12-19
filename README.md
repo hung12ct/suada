@@ -4,10 +4,102 @@
 drink. suada blends models, tools and sub-agents into one agent.
 
 A Rust library for building LLM agents: a deterministic ReAct loop, parallel tool
-execution, typed event streaming, sub-agents, human-in-the-loop approvals, and
-token-budget-aware context management.
+execution, typed event streaming, human-in-the-loop approvals, and token-budget-aware
+context management. It ports the features of the Go library
+[gopheragent](https://github.com/hung12ct/gopheragent), redesigned for idiomatic,
+high-performance Rust; its observable behavior is checked against the Go
+implementation with recorded fixtures.
 
-**Status:** early development, not yet published. See [PLAN.md](PLAN.md) for the roadmap.
+**Status:** early development, not yet published. The agent loop is complete; more
+providers, MCP and sub-agents are next. See [PLAN.md](PLAN.md) for the roadmap.
+
+## What it does
+
+- **The loop.** Model turns and tool turns until a final answer, with a pull-driven
+  event stream: dropping it cancels the run, and nothing is spawned for it. Every
+  step is saved through a `SessionManager`.
+- **Tools.** Typed tools from closures (`FnTool`, schemas derived with `schemars`),
+  parallel waves under a concurrency cap, speculative starts while the model streams,
+  references between calls (`<output_of:ID.field>`), middleware, and embedding-based
+  tool selection for large catalogs.
+- **Resilience.** Retries of transient model errors, degraded results, a loop
+  detector, soft landing at the iteration cap, self-critique rounds.
+- **Context.** History windows, trimming, compaction into a running summary, dynamic
+  context, prompt-cache breakpoints, and a trace of every rewrite.
+- **Cost.** Per-run cost events, token or dollar budgets per session, thinking budgets.
+- **Control.** Permission rules, approvals (waiting or deferred across processes),
+  resume, continue, regenerate, fork, plan mode.
+- **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
+  notes with background consolidation; structured output (`generate_typed::<T>()`);
+  `tracing` spans for runs, model calls and tool calls.
+- **Providers.** Anthropic Claude (feature `anthropic`); OpenAI-compatible endpoints
+  next.
+
+## Example
+
+```rust
+use std::sync::Arc;
+
+use futures_util::StreamExt as _;
+use suada::llm::fake::{ScriptedProvider, Turn};
+use suada::prelude::*;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct WeatherArgs {
+    /// The city to look up.
+    city: String,
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let weather = FnTool::new(
+        "weather",
+        "Current weather for a city",
+        |args: WeatherArgs, _: ToolCx| async move {
+            Ok::<_, ToolError>(ToolOutput::text(format!("{}: 21°C, clear", args.city)))
+        },
+    )?;
+    let mut tools = Registry::builder();
+    tools.register(weather)?;
+
+    // A scripted model, so this runs offline; use `suada::anthropic::Anthropic`
+    // (feature `anthropic`) for a real one.
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("call_1", "weather", r#"{"city":"Hanoi"}"#)]),
+        Turn::text("It is 21°C and clear in Hanoi."),
+    ]));
+    let sessions = Arc::new(InMemorySessions::new().with_system_prompt("You are terse."));
+    let agent = Agent::builder(llm, sessions).tools(tools.build()?).build();
+
+    let mut run = agent.run("demo", Message::user("Weather in Hanoi?"));
+    while let Some(event) = run.next().await {
+        println!("{}", event.wire_type());
+    }
+    Ok(())
+}
+```
+
+More in [`examples/`](examples), each runnable offline:
+
+```sh
+cargo run -p suada-examples --example tool_loop
+cargo run -p suada-examples --example hooks_memory
+```
+
+## Crates
+
+| Crate | What it holds |
+|---|---|
+| `suada` | The facade: re-exports the crates below, with a `prelude` |
+| `suada-core` | Messages, events, the `LlmProvider` and `NoteStore` contracts |
+| `suada-agent` | The agent loop |
+| `suada-tools` | The `Tool` trait, registries, schemas, middleware, selection |
+| `suada-llm` | Provider-neutral plumbing: routing, SSE, HTTP retry, a scripted fake |
+| `suada-anthropic` | The Anthropic provider |
+| `suada-history` | Session stores |
+| `suada-memory` | Memory-note stores |
+
+The minimum supported Rust version is 1.88.
 
 ## License
 

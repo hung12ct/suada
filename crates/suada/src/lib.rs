@@ -25,6 +25,11 @@
 //! # }).unwrap();
 //! ```
 
+// The README's example compiles as a doctest, so it tracks the API.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;
+
 pub use suada_agent as agent;
 pub use suada_core::*;
 pub use suada_history as history;

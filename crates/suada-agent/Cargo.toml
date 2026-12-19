@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 suada-core.workspace = true
@@ -34,6 +37,9 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync
 [[bench]]
 name = "run"
 harness = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
