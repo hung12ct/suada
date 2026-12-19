@@ -74,6 +74,10 @@ pub(super) struct Statements {
     pub(super) save_profile: Sql,
     /// Locks the session row of `key`, if there is one.
     pub(super) lock_session: Sql,
+    /// A row if `key` has message rows.
+    pub(super) find_rows: Sql,
+    /// Locks the session row of `key`, made if there is none.
+    pub(super) hold_session: Sql,
     pub(super) delete_rows: Sql,
     pub(super) delete_session: Sql,
     /// What a fork reads: messages (or the marker), profile, covered.
@@ -186,6 +190,11 @@ impl Statements {
             )),
             lock_session: sql(format!(
                 "SELECT 1 FROM {t} WHERE session_key = ? FOR UPDATE"
+            )),
+            find_rows: sql(format!("SELECT 1 FROM {m} WHERE session_key = ? LIMIT 1")),
+            hold_session: sql(format!(
+                "INSERT INTO {t} (session_key, messages) VALUES (?, 'null') \
+                 ON DUPLICATE KEY UPDATE updated_at = updated_at"
             )),
             delete_rows: sql(format!("DELETE FROM {m} WHERE session_key = ?")),
             delete_session: sql(format!("DELETE FROM {t} WHERE session_key = ?")),

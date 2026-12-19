@@ -158,6 +158,7 @@ both_modes!(
     concurrent_saves_leave_one_whole_history,
     a_dropped_save_leaves_the_old_or_the_new_history,
     a_profile_rewritten_by_go_has_read_nothing,
+    saves_racing_deletes_leave_no_rows_behind,
 );
 
 fn turn(n: usize) -> Vec<Message> {
@@ -665,4 +666,42 @@ async fn a_fork_reads_its_source_from_one_snapshot() {
     assert!(fork_waited, "the fork should wait on the locked table");
     outcome.unwrap();
     assert_eq!(store.history("to").await.unwrap(), turn(4));
+}
+
+/// A delete that found no session row went on to the message rows with no
+/// lock held: it deadlocked with a save made meanwhile.
+async fn saves_racing_deletes_leave_no_rows_behind(_: &Db, store: &MySqlSessions) {
+    let (four, two) = (turn(4), turn(2));
+    let saving = async {
+        for _ in 0..60 {
+            store.save_history("k", &four).await.unwrap();
+            store.save_history("k", &two).await.unwrap();
+        }
+    };
+    let deleting = async || {
+        for _ in 0..60 {
+            store.delete("k").await.unwrap();
+        }
+    };
+    futures_util::future::join3(saving, deleting(), deleting()).await;
+    store.delete("k").await.unwrap();
+    assert_eq!(store.history("k").await.unwrap(), []);
+}
+
+// Go's purge deletes the session row and leaves the messages.
+#[tokio::test]
+async fn a_delete_takes_messages_left_without_their_session() {
+    let Some(mut db) = Db::open().await else {
+        return;
+    };
+    let store = db.store(true).await;
+    store.save_history("k", &turn(3)).await.unwrap();
+    db.exec(format!("DELETE FROM {}", db.sessions)).await;
+    store.delete("k").await.unwrap();
+    assert_eq!(db.message_rows("k").await, []);
+    let all = SessionQuery {
+        include_deleted: true,
+        ..SessionQuery::default()
+    };
+    assert_eq!(store.query("", &all).await.unwrap(), []);
 }

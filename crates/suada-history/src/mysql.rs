@@ -477,11 +477,30 @@ impl MySqlSessions {
                 .map(drop);
         }
         let mut tx = self.begin().await?;
-        for statement in [
-            &self.sql.lock_session,
-            &self.sql.delete_rows,
-            &self.sql.delete_session,
-        ] {
+        let locked = sqlx::query(sql(&self.sql.lock_session))
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+        if locked.is_none() {
+            // Going on would delete, with no lock held, the messages of a
+            // save that commits meanwhile, and deadlock with the next.
+            let left: Option<i64> = sqlx::query_scalar(sql(&self.sql.find_rows))
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+            if left.is_none() {
+                return tx.commit().await.map_err(storage);
+            }
+            // Messages Go's purge left without their session: a row to lock.
+            sqlx::query(sql(&self.sql.hold_session))
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+        }
+        for statement in [&self.sql.delete_rows, &self.sql.delete_session] {
             sqlx::query(sql(statement))
                 .bind(key)
                 .execute(&mut *tx)
