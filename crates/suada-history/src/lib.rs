@@ -7,6 +7,9 @@
 //! - `FileSessions` (feature `file`): one JSON file per session in a
 //!   directory, the format of Go's `FileSessionManager`, so either library
 //!   reads what the other wrote.
+//! - `MySqlSessions` (feature `mysql`): sessions in MySQL, in the tables of
+//!   Go's `MySQLSessionManager`, histories in a JSON column or a row per
+//!   message.
 //!
 //! A store with a system prompt reads it into every history; see
 //! [`InMemorySessions`]. Branching a conversation is
@@ -17,12 +20,20 @@ mod clock;
 #[cfg(feature = "file")]
 mod file;
 mod memory;
+#[cfg(feature = "mysql")]
+mod mysql;
 mod prompt;
+#[cfg(feature = "mysql")]
+mod sql;
 
 pub use catalog::{SessionCatalog, SessionMeta, SessionOrder, SessionQuery};
 #[cfg(feature = "file")]
 pub use file::FileSessions;
 pub use memory::InMemorySessions;
+#[cfg(feature = "mysql")]
+pub use mysql::MySqlSessions;
+#[cfg(feature = "mysql")]
+pub use sql::{InvalidTableName, TableName};
 
 #[cfg(test)]
 mod tests {
@@ -33,6 +44,8 @@ mod tests {
         check::<crate::InMemorySessions>();
         #[cfg(feature = "file")]
         check::<crate::FileSessions>();
+        #[cfg(feature = "mysql")]
+        check::<crate::MySqlSessions>();
         check::<std::sync::Arc<dyn crate::SessionCatalog>>();
         catalog::<std::sync::Arc<crate::InMemorySessions>>();
         catalog::<Box<dyn crate::SessionCatalog>>();

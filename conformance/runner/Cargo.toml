@@ -15,7 +15,7 @@ thiserror.workspace = true
 [dev-dependencies]
 suada-agent.workspace = true
 suada-core.workspace = true
-suada-history = { workspace = true, features = ["file"] }
+suada-history = { workspace = true, features = ["file", "mysql"] }
 suada-memory.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
 suada-llm = { workspace = true, features = ["fake"] }
@@ -26,6 +26,7 @@ futures-executor.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 schemars.workspace = true
+sqlx = { workspace = true, features = ["mysql", "runtime-tokio"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util", "sync", "time", "test-util"] }
 
 [lints]

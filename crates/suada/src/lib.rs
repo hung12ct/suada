@@ -3,7 +3,8 @@
 //! approvals, and token-budget-aware context management.
 //!
 //! This facade crate re-exports the workspace crates: the core types at the
-//! root, the loop as [`agent`], session stores as [`history`], memory-note
+//! root, the loop as [`agent`], session stores as [`history`] (the file
+//! and MySQL stores behind the `file` and `mysql` features), memory-note
 //! stores as [`notes`], the tool
 //! layer as [`tools`], provider-neutral LLM plumbing (router, SSE) as
 //! [`llm`], and each provider behind its cargo feature (`anthropic`, `openai`). The

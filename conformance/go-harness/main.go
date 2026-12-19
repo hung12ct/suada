@@ -13,6 +13,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -21,6 +22,10 @@ import (
 )
 
 const refModule = "github.com/hung12ct/gopheragent"
+
+// errSkip, wrapped in a scenario's error, skips the scenario and leaves its
+// fixture as it is: one that needs a service this machine lacks.
+var errSkip = errors.New("skipped")
 
 // fixture is the envelope the Rust runner decodes.
 type fixture struct {
@@ -55,6 +60,10 @@ func run(root string) error {
 	}
 	for _, s := range scenarios() {
 		payload, err := s.Run()
+		if errors.Is(err, errSkip) {
+			fmt.Fprintf(os.Stderr, "go-harness: scenario %s: %v\n", s.Name, err)
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("scenario %s: %w", s.Name, err)
 		}

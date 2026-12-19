@@ -18,6 +18,8 @@ anthropic = ["dep:suada-anthropic"]
 openai = ["dep:suada-openai"]
 # Sessions as JSON files in a directory: `suada::history::FileSessions`.
 file = ["suada-history/file"]
+# Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
+mysql = ["suada-history/mysql"]
 # Scripted fakes for tests: `suada::llm::fake`, `suada::tools::fake`.
 fake = ["suada-llm/fake", "suada-tools/fake"]
 

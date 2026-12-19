@@ -10,8 +10,9 @@ context management. It ports the features of the Go library
 high-performance Rust; its observable behavior is checked against the Go
 implementation with recorded fixtures.
 
-**Status:** early development, not yet published. The agent loop and two
-providers are complete; persistent history, MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+**Status:** early development, not yet published. The agent loop, two
+providers and session stores (memory, files, MySQL) are complete; MCP and
+sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -99,10 +100,10 @@ cargo run -p suada-examples --example openai_compat
 | `suada-llm` | Provider-neutral plumbing: routing, SSE, HTTP retry, a scripted fake |
 | `suada-anthropic` | The Anthropic provider |
 | `suada-openai` | The OpenAI provider, for compatible endpoints too, and its embedder |
-| `suada-history` | Session stores |
+| `suada-history` | Session stores: in memory, files, MySQL |
 | `suada-memory` | Memory-note stores |
 
-The minimum supported Rust version is 1.88.
+The minimum supported Rust version is 1.94.
 
 ## License
 

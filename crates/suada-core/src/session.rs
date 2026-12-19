@@ -263,7 +263,7 @@ pub enum SessionError {
         key: String,
     },
     /// The backend cannot store a session under this key (a file store
-    /// refuses a path separator).
+    /// refuses a path separator, a SQL store a key longer than its column).
     #[error("{backend}: invalid session key {key:?}: {reason}")]
     InvalidKey {
         /// Backend name.
@@ -294,6 +294,11 @@ pub enum InvalidKeyReason {
     /// as `CON`), or ends as the platform cannot name a file (Windows
     /// drops a trailing dot or space).
     ReservedName,
+    /// The key is longer than the store keeps (a SQL key column's width).
+    TooLong {
+        /// The most characters the store keeps.
+        max_chars: usize,
+    },
 }
 
 impl std::fmt::Display for InvalidKeyReason {
@@ -302,6 +307,7 @@ impl std::fmt::Display for InvalidKeyReason {
             Self::Empty => f.write_str("empty"),
             Self::ForbiddenCharacter(c) => write!(f, "forbidden character {c:?}"),
             Self::ReservedName => f.write_str("reserved name"),
+            Self::TooLong { max_chars } => write!(f, "longer than {max_chars} characters"),
         }
     }
 }

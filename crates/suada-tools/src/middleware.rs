@@ -168,7 +168,7 @@ impl Middleware for RateLimit {
 
 /// The longest spacing [`RateLimit`] keeps: "effectively never", short
 /// enough that `Instant` arithmetic cannot overflow.
-const MAX_INTERVAL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+const MAX_INTERVAL: Duration = Duration::from_hours(365 * 24);
 
 struct RateLimitTool {
     next: Arc<dyn Tool>,

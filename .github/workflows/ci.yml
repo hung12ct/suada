@@ -13,6 +13,19 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # The MySQL session store's tests and fixture need a database.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: suada_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      SUADA_MYSQL_URL: mysql://root@127.0.0.1:3306/suada_test
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,13 +53,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.88
+      - uses: dtolnay/rust-toolchain@1.94
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-features
 
   fixtures:
     # Fixtures must be exactly what the pinned Go reference produces.
     runs-on: ubuntu-latest
+    # The MySQL session store's tests and fixture need a database.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: suada_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      SUADA_MYSQL_DSN: root@tcp(127.0.0.1:3306)/suada_test?parseTime=true&loc=UTC
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

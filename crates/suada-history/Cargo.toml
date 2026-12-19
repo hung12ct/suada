@@ -14,6 +14,8 @@ categories.workspace = true
 [features]
 # One JSON file per session in a directory (`FileSessions`).
 file = ["dep:fastrand", "dep:thiserror", "dep:tracing", "tokio/rt", "tokio/sync"]
+# Sessions in MySQL 8.0.19+ through `sqlx` (`MySqlSessions`).
+mysql = ["dep:futures-util", "dep:sha2", "dep:sqlx", "dep:thiserror", "sqlx/mysql", "sqlx/runtime-tokio", "tokio/rt"]
 
 [dependencies]
 suada-core.workspace = true
@@ -23,10 +25,26 @@ tokio = { workspace = true, features = ["time"] }
 fastrand = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true }
 
 [dev-dependencies]
+divan.workspace = true
+fastrand.workspace = true
 futures-executor.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
+sqlx = { workspace = true, features = ["mysql", "runtime-tokio"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+
+[[test]]
+name = "mysql"
+required-features = ["mysql"]
+
+[[bench]]
+name = "mysql"
+harness = false
+required-features = ["mysql"]
 
 [package.metadata.docs.rs]
 all-features = true

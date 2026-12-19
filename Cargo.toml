@@ -5,7 +5,7 @@ members = ["crates/*", "conformance/runner", "examples"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.94"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hung12ct/suada"
 authors = ["Hung Nguyen"]
@@ -26,6 +26,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["http2"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
+sha2 = { version = "0.11.3", default-features = false }
+sqlx = { version = "0.9.1", default-features = false }
 thiserror = "2"
 tokio = { version = "1.54", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }

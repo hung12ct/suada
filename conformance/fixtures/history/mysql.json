@@ -1,0 +1,884 @@
+{
+  "name": "mysql",
+  "kind": "history.mysql",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "append_only": {
+      "queries": {
+        "all_by_key": [
+          {
+            "key": "full",
+            "message_count": 0
+          },
+          {
+            "key": "s1",
+            "message_count": 0,
+            "title": "Trip"
+          },
+          {
+            "key": "s1-fork-XXXXXXXX",
+            "message_count": 0
+          },
+          {
+            "key": "s2",
+            "message_count": 0,
+            "deleted": true
+          }
+        ],
+        "s_live_by_key": [
+          {
+            "key": "s1",
+            "message_count": 0,
+            "title": "Trip"
+          },
+          {
+            "key": "s1-fork-XXXXXXXX",
+            "message_count": 0
+          }
+        ]
+      },
+      "reads": {
+        "absent": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            }
+          ]
+        },
+        "full": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse.",
+              "cache_hint": true
+            },
+            {
+              "role": "user",
+              "content": "What is in this picture?",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "What is in this picture?"
+                },
+                {
+                  "type": "image",
+                  "mime": "image/png",
+                  "data": "iVBORw=="
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"cat\"}",
+                  "provider_meta": "c2ln"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "timeout",
+              "tool_call_id": "call_1",
+              "is_error": true,
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "system",
+              "content": "Summary of earlier turns.",
+              "compaction": {
+                "summarized": 3
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "A cat."
+            }
+          ]
+        },
+        "gone": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            }
+          ]
+        },
+        "s1": {
+          "async_tasks": {
+            "t1": {
+              "task_id": "t1",
+              "agent_name": "worker",
+              "status": "success",
+              "result": "ok"
+            }
+          },
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            },
+            {
+              "role": "user",
+              "content": "a"
+            },
+            {
+              "role": "assistant",
+              "content": "b"
+            },
+            {
+              "role": "user",
+              "content": "c"
+            },
+            {
+              "role": "assistant",
+              "content": "d"
+            }
+          ]
+        },
+        "s1-fork-XXXXXXXX": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            },
+            {
+              "role": "user",
+              "content": "a"
+            },
+            {
+              "role": "assistant",
+              "content": "b"
+            }
+          ]
+        },
+        "s2": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "user",
+              "content": "x"
+            },
+            {
+              "role": "assistant",
+              "content": "y2"
+            }
+          ]
+        }
+      },
+      "rows": {
+        "messages": [
+          {
+            "idx": 0,
+            "payload": {
+              "cache_hint": true,
+              "content": "You are terse.",
+              "role": "system"
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 1,
+            "payload": {
+              "content": "What is in this picture?",
+              "parts": [
+                {
+                  "text": "What is in this picture?",
+                  "type": "text"
+                },
+                {
+                  "data": "iVBORw==",
+                  "mime": "image/png",
+                  "type": "image"
+                }
+              ],
+              "role": "user"
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 2,
+            "payload": {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "arguments": "{\"q\":\"cat\"}",
+                  "id": "call_1",
+                  "name": "lookup",
+                  "provider_meta": "c2ln"
+                }
+              ]
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 3,
+            "payload": {
+              "content": "timeout",
+              "correlation_id": "corr-1",
+              "is_error": true,
+              "role": "tool",
+              "tool_call_id": "call_1"
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 4,
+            "payload": {
+              "compaction": {
+                "summarized": 3
+              },
+              "content": "Summary of earlier turns.",
+              "role": "system"
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 5,
+            "payload": {
+              "content": "A cat.",
+              "role": "assistant"
+            },
+            "session_key": "full"
+          },
+          {
+            "idx": 0,
+            "payload": {
+              "content": "old",
+              "role": "system"
+            },
+            "session_key": "s1"
+          },
+          {
+            "idx": 1,
+            "payload": {
+              "content": "a",
+              "role": "user"
+            },
+            "session_key": "s1"
+          },
+          {
+            "idx": 2,
+            "payload": {
+              "content": "b",
+              "role": "assistant"
+            },
+            "session_key": "s1"
+          },
+          {
+            "idx": 3,
+            "payload": {
+              "content": "c",
+              "role": "user"
+            },
+            "session_key": "s1"
+          },
+          {
+            "idx": 4,
+            "payload": {
+              "content": "d",
+              "role": "assistant"
+            },
+            "session_key": "s1"
+          },
+          {
+            "idx": 0,
+            "payload": {
+              "content": "old",
+              "role": "system"
+            },
+            "session_key": "s1-fork-XXXXXXXX"
+          },
+          {
+            "idx": 1,
+            "payload": {
+              "content": "a",
+              "role": "user"
+            },
+            "session_key": "s1-fork-XXXXXXXX"
+          },
+          {
+            "idx": 2,
+            "payload": {
+              "content": "b",
+              "role": "assistant"
+            },
+            "session_key": "s1-fork-XXXXXXXX"
+          },
+          {
+            "idx": 0,
+            "payload": {
+              "content": "x",
+              "role": "user"
+            },
+            "session_key": "s2"
+          },
+          {
+            "idx": 1,
+            "payload": {
+              "content": "y2",
+              "role": "assistant"
+            },
+            "session_key": "s2"
+          }
+        ],
+        "sessions": [
+          {
+            "async_tasks": null,
+            "behavior": "",
+            "deleted": false,
+            "messages": [],
+            "session_key": "full",
+            "title": null
+          },
+          {
+            "async_tasks": {
+              "t1": {
+                "agent_name": "worker",
+                "result": "ok",
+                "status": "success",
+                "task_id": "t1"
+              }
+            },
+            "behavior": "Prefers short answers.",
+            "deleted": false,
+            "messages": [],
+            "session_key": "s1",
+            "title": "Trip"
+          },
+          {
+            "async_tasks": null,
+            "behavior": "Prefers short answers.",
+            "deleted": false,
+            "messages": [],
+            "session_key": "s1-fork-XXXXXXXX",
+            "title": null
+          },
+          {
+            "async_tasks": null,
+            "behavior": "",
+            "deleted": true,
+            "messages": [],
+            "session_key": "s2",
+            "title": null
+          }
+        ]
+      }
+    },
+    "json_column": {
+      "queries": {
+        "all_by_key": [
+          {
+            "key": "full",
+            "message_count": 6
+          },
+          {
+            "key": "s1",
+            "message_count": 5,
+            "title": "Trip"
+          },
+          {
+            "key": "s1-fork-XXXXXXXX",
+            "message_count": 3
+          },
+          {
+            "key": "s2",
+            "message_count": 2,
+            "deleted": true
+          }
+        ],
+        "s_live_by_key": [
+          {
+            "key": "s1",
+            "message_count": 5,
+            "title": "Trip"
+          },
+          {
+            "key": "s1-fork-XXXXXXXX",
+            "message_count": 3
+          }
+        ]
+      },
+      "reads": {
+        "absent": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            }
+          ]
+        },
+        "full": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse.",
+              "cache_hint": true
+            },
+            {
+              "role": "user",
+              "content": "What is in this picture?",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "What is in this picture?"
+                },
+                {
+                  "type": "image",
+                  "mime": "image/png",
+                  "data": "iVBORw=="
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"cat\"}",
+                  "provider_meta": "c2ln"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "timeout",
+              "tool_call_id": "call_1",
+              "is_error": true,
+              "correlation_id": "corr-1"
+            },
+            {
+              "role": "system",
+              "content": "Summary of earlier turns.",
+              "compaction": {
+                "summarized": 3
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "A cat."
+            }
+          ]
+        },
+        "gone": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            }
+          ]
+        },
+        "s1": {
+          "async_tasks": {
+            "t1": {
+              "task_id": "t1",
+              "agent_name": "worker",
+              "status": "success",
+              "result": "ok"
+            }
+          },
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            },
+            {
+              "role": "user",
+              "content": "a"
+            },
+            {
+              "role": "assistant",
+              "content": "b"
+            },
+            {
+              "role": "user",
+              "content": "c"
+            },
+            {
+              "role": "assistant",
+              "content": "d"
+            }
+          ]
+        },
+        "s1-fork-XXXXXXXX": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "system",
+              "content": "<!-- prompt-version:v3 -->\nYou are terse."
+            },
+            {
+              "role": "user",
+              "content": "a"
+            },
+            {
+              "role": "assistant",
+              "content": "b"
+            }
+          ]
+        },
+        "s2": {
+          "async_tasks": {},
+          "history": [
+            {
+              "role": "user",
+              "content": "x"
+            },
+            {
+              "role": "assistant",
+              "content": "y2"
+            }
+          ]
+        }
+      },
+      "rows": {
+        "sessions": [
+          {
+            "async_tasks": null,
+            "behavior": "",
+            "deleted": false,
+            "messages": [
+              {
+                "cache_hint": true,
+                "content": "You are terse.",
+                "role": "system"
+              },
+              {
+                "content": "What is in this picture?",
+                "parts": [
+                  {
+                    "text": "What is in this picture?",
+                    "type": "text"
+                  },
+                  {
+                    "data": "iVBORw==",
+                    "mime": "image/png",
+                    "type": "image"
+                  }
+                ],
+                "role": "user"
+              },
+              {
+                "content": "",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "arguments": "{\"q\":\"cat\"}",
+                    "id": "call_1",
+                    "name": "lookup",
+                    "provider_meta": "c2ln"
+                  }
+                ]
+              },
+              {
+                "content": "timeout",
+                "correlation_id": "corr-1",
+                "is_error": true,
+                "role": "tool",
+                "tool_call_id": "call_1"
+              },
+              {
+                "compaction": {
+                  "summarized": 3
+                },
+                "content": "Summary of earlier turns.",
+                "role": "system"
+              },
+              {
+                "content": "A cat.",
+                "role": "assistant"
+              }
+            ],
+            "session_key": "full",
+            "title": null
+          },
+          {
+            "async_tasks": {
+              "t1": {
+                "agent_name": "worker",
+                "result": "ok",
+                "status": "success",
+                "task_id": "t1"
+              }
+            },
+            "behavior": "Prefers short answers.",
+            "deleted": false,
+            "messages": [
+              {
+                "content": "old",
+                "role": "system"
+              },
+              {
+                "content": "a",
+                "role": "user"
+              },
+              {
+                "content": "b",
+                "role": "assistant"
+              },
+              {
+                "content": "c",
+                "role": "user"
+              },
+              {
+                "content": "d",
+                "role": "assistant"
+              }
+            ],
+            "session_key": "s1",
+            "title": "Trip"
+          },
+          {
+            "async_tasks": null,
+            "behavior": "Prefers short answers.",
+            "deleted": false,
+            "messages": [
+              {
+                "content": "old",
+                "role": "system"
+              },
+              {
+                "content": "a",
+                "role": "user"
+              },
+              {
+                "content": "b",
+                "role": "assistant"
+              }
+            ],
+            "session_key": "s1-fork-XXXXXXXX",
+            "title": null
+          },
+          {
+            "async_tasks": null,
+            "behavior": "",
+            "deleted": true,
+            "messages": [
+              {
+                "content": "x",
+                "role": "user"
+              },
+              {
+                "content": "y2",
+                "role": "assistant"
+              }
+            ],
+            "session_key": "s2",
+            "title": null
+          }
+        ]
+      }
+    },
+    "prompt_version": "v3",
+    "schema": {
+      "messages": "CREATE TABLE {messages} (\n  `session_key` varchar(255) NOT NULL,\n  `idx` int unsigned NOT NULL,\n  `payload` json NOT NULL,\n  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`session_key`,`idx`),\n  KEY `idx_session_created` (`session_key`,`created_at`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+      "sessions": "CREATE TABLE {sessions} (\n  `session_key` varchar(255) NOT NULL,\n  `messages` json NOT NULL,\n  `behavior` text,\n  `async_tasks` json DEFAULT NULL,\n  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,\n  `deleted_at` timestamp NULL DEFAULT NULL,\n  `title` varchar(512) DEFAULT NULL,\n  PRIMARY KEY (`session_key`),\n  KEY `idx_deleted_at` (`deleted_at`),\n  KEY `idx_updated_at` (`updated_at`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+    },
+    "script": [
+      {
+        "op": "save",
+        "key": "full",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are terse.",
+            "cache_hint": true
+          },
+          {
+            "role": "user",
+            "content": "What is in this picture?",
+            "parts": [
+              {
+                "type": "text",
+                "text": "What is in this picture?"
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "data": "iVBORw=="
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "name": "lookup",
+                "arguments": "{\"q\":\"cat\"}",
+                "provider_meta": "c2ln"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "timeout",
+            "tool_call_id": "call_1",
+            "is_error": true,
+            "correlation_id": "corr-1"
+          },
+          {
+            "role": "system",
+            "content": "Summary of earlier turns.",
+            "compaction": {
+              "summarized": 3
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "A cat."
+          }
+        ]
+      },
+      {
+        "op": "save",
+        "key": "s1",
+        "messages": [
+          {
+            "role": "system",
+            "content": "old"
+          },
+          {
+            "role": "user",
+            "content": "a"
+          },
+          {
+            "role": "assistant",
+            "content": "b"
+          }
+        ]
+      },
+      {
+        "op": "save_async_tasks",
+        "key": "s1",
+        "tasks": {
+          "t1": {
+            "task_id": "t1",
+            "agent_name": "worker",
+            "status": "success",
+            "result": "ok"
+          }
+        }
+      },
+      {
+        "op": "profile",
+        "key": "s1",
+        "text": "Prefers short answers.",
+        "covered": 3
+      },
+      {
+        "op": "save",
+        "key": "s1",
+        "messages": [
+          {
+            "role": "system",
+            "content": "old"
+          },
+          {
+            "role": "user",
+            "content": "a"
+          },
+          {
+            "role": "assistant",
+            "content": "b"
+          },
+          {
+            "role": "user",
+            "content": "c"
+          },
+          {
+            "role": "assistant",
+            "content": "d"
+          }
+        ]
+      },
+      {
+        "op": "set_title",
+        "key": "s1",
+        "title": "Trip"
+      },
+      {
+        "op": "save",
+        "key": "s2",
+        "messages": [
+          {
+            "role": "user",
+            "content": "x"
+          },
+          {
+            "role": "assistant",
+            "content": "y"
+          },
+          {
+            "role": "user",
+            "content": "z"
+          }
+        ]
+      },
+      {
+        "op": "save",
+        "key": "s2",
+        "messages": [
+          {
+            "role": "user",
+            "content": "x"
+          }
+        ]
+      },
+      {
+        "op": "save",
+        "key": "s2",
+        "messages": [
+          {
+            "role": "user",
+            "content": "x"
+          },
+          {
+            "role": "assistant",
+            "content": "y2"
+          }
+        ]
+      },
+      {
+        "op": "soft_delete",
+        "key": "s2"
+      },
+      {
+        "op": "save",
+        "key": "gone",
+        "messages": [
+          {
+            "role": "user",
+            "content": "bye"
+          }
+        ]
+      },
+      {
+        "op": "delete",
+        "key": "gone"
+      },
+      {
+        "op": "fork",
+        "key": "s1",
+        "at": 3,
+        "to": "s1-fork-XXXXXXXX"
+      }
+    ],
+    "system_prompt": "You are terse."
+  }
+}
