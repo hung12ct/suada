@@ -1,7 +1,7 @@
 # suada
 
 *Sữa đá*: Vietnamese iced milk coffee, several ingredients blended into one
-drink. suada blends models, tools and sub-agents into one agent.
+drink. suada blends models, tools and memory into one agent.
 
 A Rust library for building LLM agents: a deterministic ReAct loop, parallel tool
 execution, typed event streaming, human-in-the-loop approvals, and token-budget-aware
@@ -11,12 +11,12 @@ high-performance Rust; its observable behavior is checked against the Go
 implementation with recorded fixtures.
 
 **Status:** early development, not yet published. The agent loop is complete; more
-providers, MCP and sub-agents are next. See [PLAN.md](PLAN.md) for the roadmap.
+providers, MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
 - **The loop.** Model turns and tool turns until a final answer, with a pull-driven
-  event stream: dropping it cancels the run, and nothing is spawned for it. Every
+  event stream: dropping it cancels the run, and nothing is spawned to drive it. Every
   step is saved through a `SessionManager`.
 - **Tools.** Typed tools from closures (`FnTool`, schemas derived with `schemars`),
   parallel waves under a concurrency cap, speculative starts while the model streams,
@@ -31,7 +31,7 @@ providers, MCP and sub-agents are next. See [PLAN.md](PLAN.md) for the roadmap.
   resume, continue, regenerate, fork, plan mode.
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
   notes with background consolidation; structured output (`generate_typed::<T>()`);
-  `tracing` spans for runs, model calls and tool calls.
+  `tracing` spans for runs, model calls, tool calls, approvals and consolidations.
 - **Providers.** Anthropic Claude (feature `anthropic`); OpenAI-compatible endpoints
   next.
 
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-More in [`examples/`](examples), each runnable offline:
+More in [`examples/`](https://github.com/hung12ct/suada/tree/main/examples), each runnable offline:
 
 ```sh
 cargo run -p suada-examples --example tool_loop
@@ -103,5 +103,5 @@ The minimum supported Rust version is 1.88.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/hung12ct/suada/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/hung12ct/suada/blob/main/LICENSE-MIT) at your option.

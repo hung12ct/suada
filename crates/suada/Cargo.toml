@@ -1,6 +1,6 @@
 [package]
 name = "suada"
-description = "Deterministic, production-grade LLM agent loops: tools, streaming, sub-agents, HITL, context budgeting."
+description = "Deterministic, production-grade LLM agent loops: tools, streaming, HITL, context budgeting."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

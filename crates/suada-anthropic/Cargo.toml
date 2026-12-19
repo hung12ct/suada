@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 readme.workspace = true
 keywords = ["llm", "agent", "anthropic", "claude", "ai"]
-categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
+categories = ["api-bindings", "artificial-intelligence", "asynchronous", "web-programming::http-client"]
 
 [features]
 default = ["rustls"]

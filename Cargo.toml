@@ -11,7 +11,7 @@ repository = "https://github.com/hung12ct/suada"
 authors = ["Hung Nguyen"]
 readme = "README.md"
 keywords = ["llm", "agent", "ai", "tool-calling", "react"]
-categories = ["asynchronous", "development-tools"]
+categories = ["artificial-intelligence", "asynchronous"]
 
 [workspace.dependencies]
 base64 = "0.23"

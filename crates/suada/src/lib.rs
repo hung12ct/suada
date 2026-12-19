@@ -1,5 +1,5 @@
 //! `suada` is an LLM agent library: a deterministic `ReAct` loop with
-//! parallel tool execution, typed event streaming, sub-agents, human-in-the-loop
+//! parallel tool execution, typed event streaming, human-in-the-loop
 //! approvals, and token-budget-aware context management.
 //!
 //! This facade crate re-exports the workspace crates: the core types at the
@@ -10,7 +10,8 @@
 //! types most programs name are in [`prelude`]. See `PLAN.md` in the
 //! repository for the roadmap, and `examples/` for runnable programs.
 //!
-//! ```
+#![cfg_attr(feature = "fake", doc = "```")]
+#![cfg_attr(not(feature = "fake"), doc = "```ignore")]
 //! # futures_executor::block_on(async {
 //! use std::sync::Arc;
 //!
@@ -25,8 +26,9 @@
 //! # }).unwrap();
 //! ```
 
-// The README's example compiles as a doctest, so it tracks the API.
-#[cfg(doctest)]
+// The README's example compiles as a doctest, so it tracks the API; it
+// drives the scripted model.
+#[cfg(all(doctest, feature = "fake"))]
 #[doc = include_str!("../../../README.md")]
 struct ReadmeDoctests;
 
