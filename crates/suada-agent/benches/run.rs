@@ -11,8 +11,9 @@ use std::sync::Arc;
 use divan::{AllocProfiler, Bencher};
 use futures_executor::block_on;
 use futures_util::StreamExt as _;
-use suada_agent::Agent;
+use suada_agent::{Agent, LlmCall, RunStart, ToolCallInfo};
 use suada_core::SessionManager as _;
+use suada_core::event::Event;
 use suada_core::{Delta, Message, ToolCall};
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
@@ -51,24 +52,51 @@ fn blocking_answer(bencher: Bencher<'_, '_>, chunks: usize) {
         .bench_local_values(|agent| block_on(agent.answer("s", Message::user("hi"))).unwrap());
 }
 
-/// One tool round trip: a call, its result, then the answer.
-#[divan::bench]
-fn tool_round_trip(bencher: Bencher<'_, '_>) {
+/// An agent whose model calls `lookup` once, then answers.
+fn round_trip_agent(tools: &Registry, hooked: bool) -> Agent {
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("c1", "lookup", r#"{"q":"x"}"#)]),
+        Turn::text("It is 42."),
+    ]));
+    let builder = Agent::builder(llm, Arc::new(InMemorySessions::new())).tools(tools.clone());
+    if !hooked {
+        return builder.build();
+    }
+    builder
+        .before_run(|_: RunStart<'_>| std::future::ready(Ok(())))
+        .before_llm(|_: LlmCall<'_>| std::future::ready(Ok(())))
+        .on_event(|_: &str, ev: &Event| {
+            divan::black_box(ev);
+        })
+        .on_tool_result(|_: &ToolCallInfo<'_>, result| result)
+        .build()
+}
+
+fn lookup_tool() -> Registry {
     let mut tools = Registry::builder();
     tools
         .register(FakeTool::new("lookup").with_result("42"))
         .unwrap();
-    let tools = tools.build().unwrap();
+    tools.build().unwrap()
+}
+
+/// One tool round trip: a call, its result, then the answer. The Go
+/// harness's `BenchmarkToolRoundTrip` measures the same loop.
+#[divan::bench]
+fn tool_round_trip(bencher: Bencher<'_, '_>) {
+    let tools = lookup_tool();
     bencher
-        .with_inputs(|| {
-            let llm = Arc::new(ScriptedProvider::new([
-                Turn::tool_calls([ToolCall::new("c1", "lookup", r#"{"q":"x"}"#)]),
-                Turn::text("It is 42."),
-            ]));
-            Agent::builder(llm, Arc::new(InMemorySessions::new()))
-                .tools(tools.clone())
-                .build()
-        })
+        .with_inputs(|| round_trip_agent(&tools, false))
+        .bench_local_values(|agent| block_on(agent.run("s", Message::user("what is x?")).count()));
+}
+
+/// The same round trip with a run hook, a model-call hook, an event hook
+/// and a tool-result hook, each doing nothing: the cost of the hook points.
+#[divan::bench]
+fn tool_round_trip_hooked(bencher: Bencher<'_, '_>) {
+    let tools = lookup_tool();
+    bencher
+        .with_inputs(|| round_trip_agent(&tools, true))
         .bench_local_values(|agent| block_on(agent.run("s", Message::user("what is x?")).count()));
 }
 

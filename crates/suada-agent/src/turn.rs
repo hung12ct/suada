@@ -19,7 +19,7 @@ mod wave;
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use suada_core::event::{
     CompactedEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, EventKind,
@@ -28,22 +28,26 @@ use suada_core::event::{
 };
 use suada_core::{
     Compaction, Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolChoice,
-    patch_dangling_tool_calls,
+    ToolSpec, patch_dangling_tool_calls,
 };
+use suada_tools::Registry;
 
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::approval::Decision;
 use crate::compaction;
-use crate::context::{PromptCache, Report, Request};
+use crate::context::{PromptCache, Report, Request, estimate_tokens};
 use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
+use crate::hooks::{LlmCall, RetryAttempt, RunKind, RunStart};
+use crate::memory::Job;
 use crate::sink::Sink;
 use crate::text;
 pub(crate) use gate::awaiting_approval;
 use wave::Dispatch;
 
 /// How a run starts.
+#[derive(Debug)]
 pub(crate) enum Start {
     /// With a new message.
     Input(Message),
@@ -53,6 +57,17 @@ pub(crate) enum Start {
     Continue,
     /// By answering the last user message again.
     Regenerate,
+}
+
+impl Start {
+    const fn kind(&self) -> RunKind {
+        match self {
+            Self::Input(_) => RunKind::Input,
+            Self::Resume(_) => RunKind::Resume,
+            Self::Continue => RunKind::Continue,
+            Self::Regenerate => RunKind::Regenerate,
+        }
+    }
 }
 
 /// The state one run threads through its steps.
@@ -74,6 +89,55 @@ pub(crate) struct Turn<'a, S> {
     /// per request, so its hint and its tool list agree even when plan
     /// mode changes meanwhile.
     plan_mode: bool,
+    /// The memory scope, resolved once at run start when memory is set.
+    scope: Option<String>,
+    /// The memory notes every request merges into its system prompt;
+    /// empty without any.
+    notes: String,
+    /// The tools the selector picked for this run, if it picked.
+    offered: Option<Arc<Offered>>,
+    /// The run got past its start: its history loaded and its turn stored.
+    started: bool,
+}
+
+impl<S> Turn<'_, S> {
+    /// Starts the consolidation of this run's session, once, if the run
+    /// started and a consolidator is set: just before the run's last
+    /// event, since a consumer may drop the stream as soon as it has it.
+    fn consolidate_later(&mut self) {
+        if !std::mem::take(&mut self.started) {
+            return;
+        }
+        let wiring = &self.inner.memory;
+        let (Some(consolidator), Some(scope)) = (&wiring.consolidator, self.scope.take()) else {
+            return;
+        };
+        let job = Job {
+            consolidator: Arc::clone(consolidator),
+            sessions: Arc::clone(&self.inner.sessions),
+            hooks: Arc::clone(&self.inner.hooks.on_event),
+            session_key: self.key.to_owned(),
+            scope,
+        };
+        job.fire(&wiring.background);
+    }
+}
+
+/// A run dropped mid-way (its stream dropped, a client gone) still
+/// consolidates what it stored, as Go does after a cancelled run; a run
+/// that ended has fired already, or had nothing to fire.
+impl<S> Drop for Turn<'_, S> {
+    fn drop(&mut self) {
+        self.consolidate_later();
+    }
+}
+
+/// The tools a run's selector picked: a cheap registry clone, and their
+/// definitions with the plan-mode tool, built the first time a request in
+/// plan mode needs them.
+struct Offered {
+    tools: Registry,
+    plan: OnceLock<Vec<ToolSpec>>,
 }
 
 /// What a compaction check may fold in.
@@ -97,6 +161,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             spent: Spend::ZERO,
             decisions: HashMap::new(),
             plan_mode: false,
+            scope: None,
+            notes: String::new(),
+            offered: None,
+            started: false,
         }
     }
 
@@ -108,9 +176,22 @@ impl<'a, S: Sink> Turn<'a, S> {
         // save over this one's turn, and a resume or regenerate reads the
         // history it acts on under it.
         let _session = self.inner.session_locks.lock(self.key).await;
+        // A regenerate asks once it has found the message it answers, and
+        // loads memory once the hook let it through (`start_regenerate`).
+        let regenerate = matches!(start, Start::Regenerate);
+        if !regenerate {
+            let input = match &start {
+                Start::Input(input) => Some(input),
+                _ => None,
+            };
+            self.before_run(start.kind(), input).await?;
+        }
         // A session already out of budget stores nothing: the input is not
         // left unanswered in its history.
         self.check_budget()?;
+        if !regenerate {
+            self.load_memory().await;
+        }
         let started = match start {
             Start::Input(input) => self.start(input).await,
             Start::Resume(decisions) => self.start_resume(decisions).await,
@@ -118,14 +199,84 @@ impl<'a, S: Sink> Turn<'a, S> {
             Start::Regenerate => self.start_regenerate().await,
         };
         let result = match started {
-            Ok(mut history) => self.iterate(&mut history).await,
+            Ok(mut history) => {
+                self.started = true;
+                self.select_tools(&history).await;
+                self.iterate(&mut history).await
+            }
             Err(err) => Err(err),
         };
         if result.is_err() {
             self.report_degraded().await;
             self.report_cost().await;
+            self.consolidate_later();
         }
         result
+    }
+
+    /// Runs the agent's run hooks; the first `Err` stops the run.
+    pub(super) async fn before_run(
+        &self,
+        kind: RunKind,
+        input: Option<&Message>,
+    ) -> Result<(), AgentError> {
+        let run = RunStart {
+            session_key: self.key,
+            kind,
+            input,
+        };
+        for hook in &self.inner.hooks.before_run {
+            hook.before_run(run)
+                .await
+                .map_err(AgentError::HookRejected)?;
+        }
+        Ok(())
+    }
+
+    /// Resolves the memory scope and reads its notes, once per run, when
+    /// memory is set; announces what loaded. A scope of `None` leaves
+    /// memory alone, unannounced (Go: fail-closed).
+    async fn load_memory(&mut self) {
+        let wiring = &self.inner.memory;
+        if !wiring.is_set() {
+            return;
+        }
+        self.scope = wiring.scope_of(self.key);
+        let (Some(memory), Some(scope)) = (&wiring.notes, &self.scope) else {
+            return;
+        };
+        let loaded = memory.load(scope.clone()).await;
+        self.notes = loaded.block;
+        self.sink.emit(loaded.event.into()).await;
+    }
+
+    /// Lets the selector pick the run's tools for the session's last user
+    /// message. A failed selection is reported, and the run offers every
+    /// tool.
+    async fn select_tools(&mut self, history: &[Message]) {
+        let Some(selector) = &self.inner.selector else {
+            return;
+        };
+        let query = history
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .map_or("", |m| m.content.as_str());
+        match selector.select(query).await {
+            // Every tool picked: the agent's own lists (and their caches)
+            // serve.
+            Ok(picked) if picked.len() == self.inner.tools.len() => {}
+            Ok(picked) => {
+                self.offered = Some(Arc::new(Offered {
+                    tools: picked,
+                    plan: OnceLock::new(),
+                }));
+            }
+            Err(err) => {
+                let message = text::selector_failed(&ErrorEvent::message_for(&err));
+                self.sink.emit(ThoughtEvent { message }.into()).await;
+            }
+        }
     }
 
     /// Whether the session's budget allows another model call.
@@ -427,7 +578,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<LlmResult, AgentError> {
         // Before anything about the call is announced.
         self.check_budget()?;
-        let (mut request, report) = self.open_request(history);
+        let (mut request, report, landing_marked) = self.open_request(history);
         self.report(report, None).await;
         let landing_from = self
             .inner
@@ -440,7 +591,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             let message = text::SOFT_LANDING_NOTICE.to_owned();
             self.sink.emit(ThoughtEvent { message }.into()).await;
         }
-        if iteration >= landing_from && !request.system_mentions(text::SOFT_LANDING_SENTINEL) {
+        if iteration >= landing_from && !landing_marked {
             request.append(Message::system(text::SOFT_LANDING_HINT));
         }
         if choice == ToolChoice::None {
@@ -457,20 +608,31 @@ impl<'a, S: Sink> Turn<'a, S> {
         result
     }
 
-    /// The request `history` sends at this iteration, with the
-    /// tool-chaining hint: the first steps of every request. What the
-    /// derivation trimmed or left out is in the report.
-    fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report) {
+    /// The request `history` sends at this iteration, with the memory
+    /// notes and the head hints: the first steps of every request, and
+    /// whether its system messages already hold the soft-landing hint.
+    /// What the derivation trimmed or left out is in the report.
+    ///
+    /// Every marker is looked for before the notes join: notes are
+    /// model-written, and one quoting a marker must not switch a hint off.
+    fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report, bool) {
         let policy = self.inner.context.policy;
         let (mut request, report) = Request::derive(history, policy, self.iteration);
-        if self.inner.chaining_hint {
-            request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
-        }
         self.plan_mode = self.inner.plan_modes.is_on(self.key);
-        if self.plan_mode {
-            request.merge_system(text::PLAN_MODE_HINT, text::PLAN_MODE_SENTINEL);
+        let chaining = self.inner.chaining_hint && !request.system_mentions(text::CHAINING_MARKER);
+        let plan = self.plan_mode && !request.system_mentions(text::PLAN_MODE_SENTINEL);
+        let landing_marked = request.system_mentions(text::SOFT_LANDING_SENTINEL);
+        // First, as Go merges the notes before the other head hints.
+        if !self.notes.is_empty() {
+            request.join_system(&self.notes);
         }
-        (request, report)
+        if chaining {
+            request.join_hint(text::TOOL_CHAINING_HINT);
+        }
+        if plan {
+            request.join_hint(text::PLAN_MODE_HINT);
+        }
+        (request, report, landing_marked)
     }
 
     /// Emits a derivation's notices and trace, tagged with `source` when
@@ -529,6 +691,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<LlmResult, AgentError> {
         let mut attempt = 0;
         self.check_budget()?;
+        self.before_llm(messages, attempt, source).await?;
         loop {
             let failed = match self.stream_reply(messages, choice, dispatch, source).await {
                 Ok(reply) => return Ok(reply),
@@ -552,10 +715,49 @@ impl<'a, S: Sink> Turn<'a, S> {
                 policy.max_retries(),
             );
             self.emit_as(source, ThoughtEvent { message }.into()).await;
+            let retry = RetryAttempt {
+                session_key: self.key,
+                attempt,
+                max_retries: policy.max_retries(),
+                error: &failed.error,
+                delay,
+            };
+            for hook in &self.inner.hooks.on_retry {
+                hook.on_retry(&retry);
+            }
             let discarded = std::mem::take(dispatch).discard();
             self.degraded.extend(discarded);
             tokio::time::sleep(delay).await;
+            self.before_llm(messages, attempt, source).await?;
         }
+    }
+
+    /// Runs the agent's model-call hooks before an attempt; the first
+    /// `Err` ends the run. The size estimate is computed only when a hook
+    /// is set.
+    async fn before_llm(
+        &self,
+        messages: &[Message],
+        attempt: u32,
+        source: Option<&Arc<str>>,
+    ) -> Result<(), AgentError> {
+        let hooks = &self.inner.hooks.before_llm;
+        if hooks.is_empty() {
+            return Ok(());
+        }
+        let call = LlmCall {
+            session_key: self.key,
+            iteration: self.iteration,
+            attempt,
+            estimated_tokens: estimate_tokens(messages),
+            source: source.map(|s| &**s),
+        };
+        for hook in hooks {
+            hook.before_llm(call)
+                .await
+                .map_err(AgentError::HookRejected)?;
+        }
+        Ok(())
     }
 
     /// Streams one response, forwarding text and thoughts as they arrive
@@ -571,10 +773,16 @@ impl<'a, S: Sink> Turn<'a, S> {
         source: Option<&Arc<str>>,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
-        let tools = if self.plan_mode {
-            inner.plan_modes.specs(&inner.tools)
-        } else {
-            inner.tools.specs()
+        // Shared, so the borrow outlives no `&mut self` below.
+        let offered = self.offered.clone();
+        let tools = match (offered.as_deref(), self.plan_mode) {
+            (Some(offered), false) => offered.tools.specs(),
+            (Some(offered), true) => offered
+                .plan
+                .get_or_init(|| crate::gate::plan_specs_of(&offered.tools))
+                .as_slice(),
+            (None, false) => inner.tools.specs(),
+            (None, true) => inner.plan_modes.specs(&inner.tools),
         };
         let mut req = GenerateRequest::new(messages)
             .with_tools(tools)
@@ -651,6 +859,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
         self.report_degraded().await;
         self.report_cost().await;
+        self.consolidate_later();
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
     }

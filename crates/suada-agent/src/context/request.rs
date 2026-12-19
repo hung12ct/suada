@@ -186,10 +186,33 @@ impl<'h> Request<'h> {
     /// message, or as a new first message otherwise, unless a system
     /// message already holds `marker`. Later hints join the same message,
     /// a prepended one included, as Go chains its head hints.
+    #[cfg(test)]
     pub(crate) fn merge_system(&mut self, hint: &str, marker: &str) {
         if self.system_mentions(marker) {
             return;
         }
+        self.join_hint(hint);
+    }
+
+    /// Adds `hint` to the request's first message when it is a system
+    /// message, or as a new first message otherwise, for a caller that
+    /// looked for its marker first. Later hints join the same message.
+    pub(crate) fn join_hint(&mut self, hint: &str) {
+        self.join_head("\n\n", hint);
+    }
+
+    /// Adds `block`, which brings its own leading blank line, to the
+    /// request's first message when it is a system message, or as a new
+    /// first message otherwise, without the leading newlines (Go's
+    /// memory-notes merge). Unconditional: a request takes it once.
+    pub(crate) fn join_system(&mut self, block: &str) {
+        self.join_head("", block);
+    }
+
+    /// Appends `separator` and `text` to the request's opening system
+    /// message, or prepends a system message holding `text` (leading
+    /// newlines trimmed).
+    fn join_head(&mut self, separator: &str, text: &str) {
         let at = self.offset;
         match self.history.get_mut(at) {
             Some(first) if first.role == Role::System => {
@@ -198,14 +221,16 @@ impl<'h> Request<'h> {
                 if !self.prepended && self.merged.is_none() {
                     self.merged = Some((at, first.content.len()));
                 }
-                first.content.push_str("\n\n");
-                first.content.push_str(hint);
+                first.content.reserve(separator.len() + text.len());
+                first.content.push_str(separator);
+                first.content.push_str(text);
             }
             _ => {
                 // A breakpoint is only set on a system message opening the
                 // request, so none is set yet: no index to shift.
                 debug_assert!(self.stamped.is_none(), "stamp before prepend");
-                self.history.insert(at, Message::system(hint));
+                let text = text.trim_start_matches('\n');
+                self.history.insert(at, Message::system(text));
                 self.prepended = true;
             }
         }

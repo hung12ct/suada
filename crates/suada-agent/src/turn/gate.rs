@@ -25,6 +25,7 @@ use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::approval::{ApprovalRequest, Decision, PlanProposal};
 use crate::error::AgentError;
+use crate::hooks::RunKind;
 use crate::permission::Permission;
 use crate::sink::Sink;
 use crate::text;
@@ -362,12 +363,17 @@ impl<'a, S: Sink> Turn<'a, S> {
         let Some(input) = history.get(user).cloned() else {
             return Err(AgentError::NothingToRegenerate);
         };
+        // Before anything changes: a rejected regenerate keeps the answer
+        // (Go saves the cut first).
+        self.before_run(RunKind::Regenerate, Some(&input)).await?;
         history.truncate(truncated_at);
         let event = RegeneratedEvent {
             previous_assistant_index: previous,
             truncated_at,
         };
         self.sink.emit(event.into()).await;
+        // Past the hook, before compaction, as for any other start.
+        self.load_memory().await;
         // The session is not new, whatever is left of it: no
         // `session_created` (Go announces one when the cut leaves only the
         // system prompt).

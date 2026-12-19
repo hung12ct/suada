@@ -1,0 +1,2394 @@
+{
+  "name": "hooks",
+  "kind": "agent.hooks",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "before_hook_rejects_the_run",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "never sent"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: policy hook rejected request: not signed in"
+              }
+            }
+          ],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            }
+          ],
+          "hook_runs": [
+            "hi"
+          ]
+        }
+      ],
+      "hooks": {
+        "reject_run": "not signed in"
+      }
+    },
+    {
+      "name": "hooks_see_the_input_every_call_and_every_event",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "total_tokens": 110
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 150,
+            "completion_tokens": 20,
+            "total_tokens": 170
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 100,
+                  "completion_tokens": 10,
+                  "total_tokens": 110
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "usage",
+              "payload": {
+                "usage": {
+                  "prompt_tokens": 150,
+                  "completion_tokens": 20,
+                  "total_tokens": 170
+                }
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ],
+          "hook_runs": [
+            "weather?"
+          ],
+          "hook_llm_calls": 2,
+          "hook_events": [
+            "session_created",
+            "tool_call_ready",
+            "usage",
+            "tool_call",
+            "content",
+            "usage",
+            "done"
+          ]
+        }
+      ],
+      "hooks": {
+        "record": true
+      }
+    },
+    {
+      "name": "tool_result_hook_rewrites_a_success",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "go"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny [rewritten]",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny [rewritten]",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ],
+          "hook_tool_results": [
+            {
+              "tool": "lookup",
+              "args": "{\"q\":\"x\"}",
+              "result": "sunny"
+            }
+          ]
+        }
+      ],
+      "hooks": {
+        "tool_result": "rewrite"
+      }
+    },
+    {
+      "name": "tool_result_hook_vetoes_a_success",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "go"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[TOOL_ERROR] The tool `lookup` failed:\nvetoed by hook\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+                "tool_call_id": "c1",
+                "is_error": true,
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[TOOL_ERROR] The tool `lookup` failed:\nvetoed by hook\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+              "tool_call_id": "c1",
+              "is_error": true,
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ],
+          "hook_tool_results": [
+            {
+              "tool": "lookup",
+              "args": "{\"q\":\"x\"}",
+              "result": "sunny"
+            }
+          ]
+        }
+      ],
+      "hooks": {
+        "tool_result": "veto"
+      }
+    },
+    {
+      "name": "tool_result_hook_recovers_a_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "flaky",
+              "args": "{}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "flaky",
+          "error": "boom"
+        }
+      ],
+      "inputs": [
+        "go"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "flaky",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "flaky",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "flaky",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "recovered: boom",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "flaky",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "recovered: boom",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ],
+          "hook_tool_results": [
+            {
+              "tool": "flaky",
+              "args": "{}",
+              "error": "boom"
+            }
+          ]
+        }
+      ],
+      "hooks": {
+        "tool_result": "recover"
+      }
+    },
+    {
+      "name": "tool_result_hook_replaces_a_failure",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "flaky",
+              "args": "{}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "flaky",
+          "error": "boom"
+        }
+      ],
+      "inputs": [
+        "go"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "flaky",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "flaky",
+                "args": "{}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "go"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "flaky",
+                    "arguments": "{}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[TOOL_ERROR] The tool `flaky` failed:\nreplaced: boom\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+                "tool_call_id": "c1",
+                "is_error": true,
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "go"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "flaky",
+                  "arguments": "{}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[TOOL_ERROR] The tool `flaky` failed:\nreplaced: boom\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+              "tool_call_id": "c1",
+              "is_error": true,
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ],
+          "hook_tool_results": [
+            {
+              "tool": "flaky",
+              "args": "{}",
+              "error": "boom"
+            }
+          ]
+        }
+      ],
+      "hooks": {
+        "tool_result": "replace"
+      }
+    },
+    {
+      "name": "memory_notes_join_the_system_prompt",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Sunny in Hanoi."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny in Hanoi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny in Hanoi."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1"
+      }
+    },
+    {
+      "name": "memory_notes_without_a_system_prompt",
+      "max_iters": 15,
+      "seed": null,
+      "script": [
+        {
+          "content": "Hi Lan."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi Lan."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "<!-- memory-notes -->## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi Lan."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1"
+      }
+    },
+    {
+      "name": "memory_notes_come_before_the_chaining_hint",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": [
+        {
+          "name": "a",
+          "result": "1"
+        },
+        {
+          "name": "b",
+          "result": "2"
+        }
+      ],
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n\n\nWhen one tool's output is needed as an argument to another tool in the same turn, embed a reference of the form <output_of:<tool_call_id>.<field>> directly in the dependent tool's arguments instead of waiting for a second round-trip. The system runs dependencies first, substitutes the JSON value in place, and then runs the dependent call. Example: [{\"id\":\"t1\",\"name\":\"fetch_user\",\"args\":{\"id\":1}},{\"id\":\"t2\",\"name\":\"fetch_orders\",\"args\":{\"user_id\":<output_of:t1.user_id>}}]. Use the exact tool_call_id you assigned (e.g. \"t1\"). Omit the field suffix (<output_of:t1>) to inject the full output object. If a call has no dependencies, emit it normally — calls in the same wave still run in parallel."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "chaining_hint": true,
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1"
+      }
+    },
+    {
+      "name": "memory_scope_shares_notes_across_sessions",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi Lan."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "user:42",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi Lan."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi Lan."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "user:42",
+        "scope": "user:42"
+      }
+    },
+    {
+      "name": "memory_scope_fails_closed",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1",
+        "scope": "-"
+      }
+    },
+    {
+      "name": "memory_empty_scope_is_announced",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 0
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "seed_scope": "s-1"
+      }
+    },
+    {
+      "name": "memory_token_budget_keeps_the_newest_that_fit",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 1,
+                "estimated_tokens": 43
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1",
+        "token_budget": 45
+      }
+    },
+    {
+      "name": "memory_max_notes_caps_the_load",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 2,
+                "estimated_tokens": 48
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1",
+        "max_notes": 2
+      }
+    },
+    {
+      "name": "consolidator_fires_after_a_run",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Noted: metric from now on."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "I live in Hanoi; use metric please"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 1,
+                "estimated_tokens": 43
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Noted: metric from now on."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers imperial units\n"
+              },
+              {
+                "role": "user",
+                "content": "I live in Hanoi; use metric please"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "I live in Hanoi; use metric please"
+            },
+            {
+              "role": "assistant",
+              "content": "Noted: metric from now on."
+            }
+          ],
+          "consolidated": [
+            {
+              "type": "memory_consolidated",
+              "payload": {
+                "scope": "s-1",
+                "before": 1,
+                "after": 2
+              }
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units",
+              "tags": [
+                "preference"
+              ]
+            }
+          ],
+          "consolidator_requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are a memory consolidator for an AI agent. You receive two inputs:\n\n1. EXISTING notes from prior sessions with this user — they may be stale, duplicated, slightly worded differently, or contradicted by what happened in the new transcript.\n2. NEW TRANSCRIPT from the latest session.\n\nYour job is to produce the CURATED FULL SET of at most 30 notes that should persist as memory for future sessions. The output replaces the existing notes entirely — anything you omit is forgotten.\n\nCuration rules:\n- DROP notes the transcript contradicts (e.g. \"user prefers metric\" but they explicitly asked for imperial in this transcript).\n- MERGE notes that overlap (same fact, different wording → one note with the clearest phrasing).\n- ADD new durable facts, preferences, corrections, or learned mistakes the transcript reveals.\n- DROP notes that are session-specific or unlikely to apply again.\n- Prefer fewer, denser, higher-signal notes over many overlapping ones.\n- Use STABLE, descriptive keys (\"jira.default_workspace\", not \"pref_2026_05_20\"). Prefer to overwrite an existing key by reusing it rather than inventing a new one for the same fact.\n\nEach note must be:\n- A single self-contained fact, preference, correction, or learned mistake.\n- Phrased in present tense, third person (\"user prefers X\", \"the foo table uses column bar\").\n- Concrete (no \"agent should be careful\").\n- Useful in a future session even without this transcript.\n\nRespond as JSON matching the schema."
+              },
+              {
+                "role": "user",
+                "content": "EXISTING NOTES:\n- key=units: user prefers imperial units\n\nNEW TRANSCRIPT:\nuser: I live in Hanoi; use metric please\nassistant: Noted: metric from now on.\n"
+              }
+            ]
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers imperial units"
+          }
+        ],
+        "seed_scope": "s-1",
+        "consolidator": {
+          "script": [
+            {
+              "content": "{\"notes\":[{\"key\":\"units\",\"content\":\"user prefers metric units\",\"tags\":[\"preference\"]},{\"key\":\"city\",\"content\":\"user lives in Hanoi\",\"tags\":[]}]}"
+            }
+          ],
+          "min_messages": 2
+        }
+      }
+    },
+    {
+      "name": "consolidator_skips_a_short_transcript",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "consolidated": [
+            {
+              "type": "memory_consolidated",
+              "payload": {
+                "scope": "s-1",
+                "before": 3,
+                "after": 3
+              }
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1",
+        "consolidator": {
+          "script": [
+            {
+              "content": "never sent"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "consolidator_failure_is_reported",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "memory_loaded",
+              "payload": {
+                "scope": "s-1",
+                "note_count": 3,
+                "estimated_tokens": 54
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.<!-- memory-notes -->\n\n## Long-term memory\nFacts learned from prior sessions with this user. Use them to skip clarifying questions and avoid repeating past mistakes.\n- user prefers metric units\n- user is called Lan\n- user lives in Hanoi\n"
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "consolidated": [
+            {
+              "type": "memory_consolidated",
+              "payload": {
+                "scope": "s-1",
+                "before": 3,
+                "after": 0,
+                "error": "agent: consolidator: agent: GenerateJSON: overloaded"
+              }
+            }
+          ],
+          "notes": [
+            {
+              "key": "city",
+              "content": "user lives in Hanoi"
+            },
+            {
+              "key": "name",
+              "content": "user is called Lan"
+            },
+            {
+              "key": "units",
+              "content": "user prefers metric units"
+            }
+          ],
+          "consolidator_requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are a memory consolidator for an AI agent. You receive two inputs:\n\n1. EXISTING notes from prior sessions with this user — they may be stale, duplicated, slightly worded differently, or contradicted by what happened in the new transcript.\n2. NEW TRANSCRIPT from the latest session.\n\nYour job is to produce the CURATED FULL SET of at most 30 notes that should persist as memory for future sessions. The output replaces the existing notes entirely — anything you omit is forgotten.\n\nCuration rules:\n- DROP notes the transcript contradicts (e.g. \"user prefers metric\" but they explicitly asked for imperial in this transcript).\n- MERGE notes that overlap (same fact, different wording → one note with the clearest phrasing).\n- ADD new durable facts, preferences, corrections, or learned mistakes the transcript reveals.\n- DROP notes that are session-specific or unlikely to apply again.\n- Prefer fewer, denser, higher-signal notes over many overlapping ones.\n- Use STABLE, descriptive keys (\"jira.default_workspace\", not \"pref_2026_05_20\"). Prefer to overwrite an existing key by reusing it rather than inventing a new one for the same fact.\n\nEach note must be:\n- A single self-contained fact, preference, correction, or learned mistake.\n- Phrased in present tense, third person (\"user prefers X\", \"the foo table uses column bar\").\n- Concrete (no \"agent should be careful\").\n- Useful in a future session even without this transcript.\n\nRespond as JSON matching the schema."
+              },
+              {
+                "role": "user",
+                "content": "EXISTING NOTES:\n- key=units: user prefers metric units\n- key=name: user is called Lan\n- key=city: user lives in Hanoi\n\nNEW TRANSCRIPT:\nuser: hi\nassistant: Hi.\n"
+              }
+            ]
+          ]
+        }
+      ],
+      "memory": {
+        "notes": [
+          {
+            "key": "units",
+            "content": "user prefers metric units"
+          },
+          {
+            "key": "name",
+            "content": "user is called Lan"
+          },
+          {
+            "key": "city",
+            "content": "user lives in Hanoi"
+          }
+        ],
+        "seed_scope": "s-1",
+        "consolidator": {
+          "script": [
+            {
+              "error": "overloaded"
+            }
+          ],
+          "min_messages": 1
+        }
+      }
+    },
+    {
+      "name": "selector_offers_the_top_tools",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "args": "{\"city\":\"hanoi\"}"
+            }
+          ]
+        },
+        {
+          "content": "Sunny."
+        }
+      ],
+      "tools": [
+        {
+          "name": "weather",
+          "result": "sunny"
+        },
+        {
+          "name": "search_news",
+          "result": "headlines"
+        },
+        {
+          "name": "sql_query",
+          "result": "rows"
+        },
+        {
+          "name": "ask_user",
+          "result": "ok"
+        }
+      ],
+      "inputs": [
+        "what is the weather in hanoi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "weather",
+                "args": "{\"city\":\"hanoi\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "weather",
+                "args": "{\"city\":\"hanoi\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "what is the weather in hanoi"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "what is the weather in hanoi"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "weather",
+                    "arguments": "{\"city\":\"hanoi\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "what is the weather in hanoi"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "weather",
+                  "arguments": "{\"city\":\"hanoi\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ],
+          "tool_lists": [
+            [
+              "ask_user",
+              "weather"
+            ],
+            [
+              "ask_user",
+              "weather"
+            ]
+          ]
+        }
+      ],
+      "selector": {
+        "top_k": 1,
+        "pinned": [
+          "ask_user"
+        ]
+      }
+    },
+    {
+      "name": "selector_failure_offers_every_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hi."
+        }
+      ],
+      "tools": [
+        {
+          "name": "weather",
+          "result": "sunny"
+        },
+        {
+          "name": "search_news",
+          "result": "headlines"
+        },
+        {
+          "name": "sql_query",
+          "result": "rows"
+        },
+        {
+          "name": "ask_user",
+          "result": "ok"
+        }
+      ],
+      "inputs": [
+        "what is the weather in hanoi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Tool selector error, falling back to full registry: tools: Selector.Select: embed query: embedder offline"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "what is the weather in hanoi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "what is the weather in hanoi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi."
+            }
+          ],
+          "tool_lists": [
+            [
+              "ask_user",
+              "search_news",
+              "sql_query",
+              "weather"
+            ]
+          ]
+        }
+      ],
+      "selector": {
+        "top_k": 1,
+        "fail": true
+      }
+    }
+  ]
+}

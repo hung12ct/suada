@@ -163,7 +163,7 @@ impl<S: Sink> Turn<'_, S> {
         round: u32,
     ) -> Result<String, AgentError> {
         let source: Arc<str> = text::reflect_source(round).into();
-        let (mut request, report) = self.open_request(history);
+        let (mut request, report, _) = self.open_request(history);
         // The history now holds the answer, so the critique request can be
         // trimmed differently from the run's last one.
         self.report(report, Some(&source)).await;

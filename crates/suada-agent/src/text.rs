@@ -460,6 +460,11 @@ pub(crate) fn dynamic_context(mut text: String) -> String {
     text
 }
 
+/// The thought when the tool selector fails (Go's wording).
+pub(crate) fn selector_failed(error: &str) -> String {
+    format!("Tool selector error, falling back to full registry: {error}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,8 @@
 //!
 //! The tool calls of one model turn run concurrently, up to
 //! [`AgentBuilder::max_parallel_tool_calls`] at a time, inside the run's own
-//! future: nothing is spawned, so dropping a run cancels its calls. Results
+//! future: a run spawns nothing, so dropping it cancels its calls (only a
+//! configured memory consolidator works in the background after it). Results
 //! are stored in call order as each one finishes. With
 //! [`AgentBuilder::speculative_tools`], safe calls start while the model is
 //! still streaming. A call may take another call's output as an argument
@@ -49,6 +50,19 @@
 //! and [`Agent::fork_at_last_user`] branches a session before its last
 //! message.
 //!
+//! Hooks see a run without forking the loop: a [`RunHook`] can refuse a
+//! run before it starts and an [`LlmCallHook`] each model call
+//! ([`AgentError::HookRejected`]), an [`EventHook`] sees every event
+//! (those a stream filters out too), a [`ToolResultHook`] can rewrite,
+//! veto or recover a tool's outcome, and a [`RetryHook`] sees each retry.
+//! Long-term memory notes from a [`NoteStore`](suada_core::memory::NoteStore)
+//! join the system prompt ([`AgentBuilder::memory`]), and a
+//! [`Consolidator`] curates them after a run in the background
+//! ([`Agent::shutdown`] waits for it). A tool
+//! [`Selector`](suada_tools::Selector) offers each run only the tools that
+//! fit its question. [`generate_json`] and [`generate_typed`] ask a model
+//! for structured output, the latter decoded into a Rust type.
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
@@ -64,11 +78,14 @@ mod dynamic;
 mod error;
 mod gate;
 mod hint;
+mod hooks;
+mod memory;
 mod permission;
 mod reflect;
 mod retry;
 mod session_lock;
 mod sink;
+mod structured;
 mod text;
 mod turn;
 
@@ -82,10 +99,18 @@ pub use cost::{ModelPricing, Spend};
 pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
+pub use hooks::{
+    EventHook, HookError, LlmCall, LlmCallHook, RetryAttempt, RetryHook, RunHook, RunKind,
+    RunStart, ToolCallInfo, ToolResultHook,
+};
+pub use memory::{
+    ConsolidateError, Consolidation, Consolidator, FirePolicy, MemoryConfig, MemoryScope,
+};
 pub use permission::{Permission, PermissionPolicy, PermissionRules};
 pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
 pub use retry::RetryPolicy;
 pub use sink::RunStream;
+pub use structured::{JsonReply, Typed, TypedRequest, generate_json, generate_typed};
 
 #[cfg(test)]
 mod tests {
@@ -95,6 +120,8 @@ mod tests {
         fn check_send<T: Send>() {}
         check::<crate::Agent>();
         check::<crate::AgentError>();
+        check::<crate::ConsolidateError>();
+        check::<crate::TypedRequest<'_>>();
         check::<crate::RetryPolicy>();
         check::<crate::BudgetTracker>();
         check::<crate::ModelPricing>();
@@ -113,6 +140,15 @@ mod tests {
         check::<crate::ApprovalRequest>();
         check::<crate::PlanProposal>();
         check::<Box<dyn crate::ToolErrorFormatter>>();
+        check::<Box<dyn crate::RunHook>>();
+        check::<Box<dyn crate::LlmCallHook>>();
+        check::<Box<dyn crate::EventHook>>();
+        check::<Box<dyn crate::ToolResultHook>>();
+        check::<Box<dyn crate::RetryHook>>();
+        check::<Box<dyn crate::MemoryScope>>();
+        check::<crate::HookError>();
+        check::<crate::Consolidator>();
+        check::<crate::JsonReply>();
         check_send::<crate::RunStream>();
     }
 

@@ -1,0 +1,527 @@
+{
+  "name": "consolidator",
+  "kind": "agent.consolidator",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "first_consolidation",
+      "transcript": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "Book a table in Hanoi"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "book",
+              "arguments": "{\"city\":\"Hanoi\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "no tables",
+          "tool_call_id": "c1",
+          "is_error": true
+        },
+        {
+          "role": "assistant",
+          "content": "None free tonight."
+        },
+        {
+          "role": "user",
+          "content": "Use metric from now on"
+        },
+        {
+          "role": "assistant",
+          "content": "Will do."
+        }
+      ],
+      "script": [
+        {
+          "content": "{\"notes\":[{\"key\":\"units\",\"content\":\"user prefers metric units\",\"tags\":[\"preference\"]},{\"key\":\"city\",\"content\":\"user dines in Hanoi\",\"tags\":[]}]}",
+          "usage": {
+            "prompt_tokens": 300,
+            "completion_tokens": 40,
+            "total_tokens": 340
+          }
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are a memory consolidator for an AI agent. You receive two inputs:\n\n1. EXISTING notes from prior sessions with this user — they may be stale, duplicated, slightly worded differently, or contradicted by what happened in the new transcript.\n2. NEW TRANSCRIPT from the latest session.\n\nYour job is to produce the CURATED FULL SET of at most 30 notes that should persist as memory for future sessions. The output replaces the existing notes entirely — anything you omit is forgotten.\n\nCuration rules:\n- DROP notes the transcript contradicts (e.g. \"user prefers metric\" but they explicitly asked for imperial in this transcript).\n- MERGE notes that overlap (same fact, different wording → one note with the clearest phrasing).\n- ADD new durable facts, preferences, corrections, or learned mistakes the transcript reveals.\n- DROP notes that are session-specific or unlikely to apply again.\n- Prefer fewer, denser, higher-signal notes over many overlapping ones.\n- Use STABLE, descriptive keys (\"jira.default_workspace\", not \"pref_2026_05_20\"). Prefer to overwrite an existing key by reusing it rather than inventing a new one for the same fact.\n\nEach note must be:\n- A single self-contained fact, preference, correction, or learned mistake.\n- Phrased in present tense, third person (\"user prefers X\", \"the foo table uses column bar\").\n- Concrete (no \"agent should be careful\").\n- Useful in a future session even without this transcript.\n\nRespond as JSON matching the schema."
+          },
+          {
+            "role": "user",
+            "content": "EXISTING NOTES:\n(none — this is the first consolidation for this scope)\n\nNEW TRANSCRIPT:\nuser: Book a table in Hanoi\nassistant: \n[tool_call book {\"city\":\"Hanoi\"}]\ntool: no tables [error]\nassistant: None free tonight.\nuser: Use metric from now on\nassistant: Will do.\n"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "consolidated_notes",
+          "description": "Curated full set of memory notes for the scope.",
+          "strict": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "notes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "content",
+                    "tags"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "notes"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "before": 0,
+      "after": 2,
+      "notes": [
+        {
+          "key": "city",
+          "content": "user dines in Hanoi"
+        },
+        {
+          "key": "units",
+          "content": "user prefers metric units",
+          "tags": [
+            "preference"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "merge_with_existing_drops_duplicates_and_empty_notes",
+      "existing": [
+        {
+          "key": "units",
+          "content": "user prefers imperial units"
+        },
+        {
+          "key": "lang",
+          "content": "user writes Vietnamese"
+        }
+      ],
+      "transcript": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "Book a table in Hanoi"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "book",
+              "arguments": "{\"city\":\"Hanoi\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "no tables",
+          "tool_call_id": "c1",
+          "is_error": true
+        },
+        {
+          "role": "assistant",
+          "content": "None free tonight."
+        },
+        {
+          "role": "user",
+          "content": "Use metric from now on"
+        },
+        {
+          "role": "assistant",
+          "content": "Will do."
+        }
+      ],
+      "script": [
+        {
+          "content": "{\"notes\":[{\"key\":\"units\",\"content\":\"user prefers metric units\",\"tags\":[]},{\"key\":\"units\",\"content\":\"duplicate key\",\"tags\":[]},{\"key\":\"\",\"content\":\"no key\",\"tags\":[]},{\"key\":\"empty\",\"content\":\"\",\"tags\":[]},{\"key\":\"lang\",\"content\":\"user writes Vietnamese\",\"tags\":[]}]}"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are a memory consolidator for an AI agent. You receive two inputs:\n\n1. EXISTING notes from prior sessions with this user — they may be stale, duplicated, slightly worded differently, or contradicted by what happened in the new transcript.\n2. NEW TRANSCRIPT from the latest session.\n\nYour job is to produce the CURATED FULL SET of at most 30 notes that should persist as memory for future sessions. The output replaces the existing notes entirely — anything you omit is forgotten.\n\nCuration rules:\n- DROP notes the transcript contradicts (e.g. \"user prefers metric\" but they explicitly asked for imperial in this transcript).\n- MERGE notes that overlap (same fact, different wording → one note with the clearest phrasing).\n- ADD new durable facts, preferences, corrections, or learned mistakes the transcript reveals.\n- DROP notes that are session-specific or unlikely to apply again.\n- Prefer fewer, denser, higher-signal notes over many overlapping ones.\n- Use STABLE, descriptive keys (\"jira.default_workspace\", not \"pref_2026_05_20\"). Prefer to overwrite an existing key by reusing it rather than inventing a new one for the same fact.\n\nEach note must be:\n- A single self-contained fact, preference, correction, or learned mistake.\n- Phrased in present tense, third person (\"user prefers X\", \"the foo table uses column bar\").\n- Concrete (no \"agent should be careful\").\n- Useful in a future session even without this transcript.\n\nRespond as JSON matching the schema."
+          },
+          {
+            "role": "user",
+            "content": "EXISTING NOTES:\n- key=units: user prefers imperial units\n- key=lang: user writes Vietnamese\n\nNEW TRANSCRIPT:\nuser: Book a table in Hanoi\nassistant: \n[tool_call book {\"city\":\"Hanoi\"}]\ntool: no tables [error]\nassistant: None free tonight.\nuser: Use metric from now on\nassistant: Will do.\n"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "consolidated_notes",
+          "description": "Curated full set of memory notes for the scope.",
+          "strict": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "notes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "content",
+                    "tags"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "notes"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "before": 2,
+      "after": 2,
+      "notes": [
+        {
+          "key": "lang",
+          "content": "user writes Vietnamese"
+        },
+        {
+          "key": "units",
+          "content": "user prefers metric units"
+        }
+      ]
+    },
+    {
+      "name": "the_cap_keeps_the_first_notes",
+      "transcript": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "Book a table in Hanoi"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "book",
+              "arguments": "{\"city\":\"Hanoi\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "no tables",
+          "tool_call_id": "c1",
+          "is_error": true
+        },
+        {
+          "role": "assistant",
+          "content": "None free tonight."
+        },
+        {
+          "role": "user",
+          "content": "Use metric from now on"
+        },
+        {
+          "role": "assistant",
+          "content": "Will do."
+        }
+      ],
+      "script": [
+        {
+          "content": "{\"notes\":[{\"key\":\"a\",\"content\":\"one\",\"tags\":[]},{\"key\":\"b\",\"content\":\"two\",\"tags\":[]},{\"key\":\"c\",\"content\":\"three\",\"tags\":[]}]}"
+        }
+      ],
+      "max_notes": 2,
+      "prompt": "Keep at most {MAX_NOTES} notes.",
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "Keep at most 2 notes."
+          },
+          {
+            "role": "user",
+            "content": "EXISTING NOTES:\n(none — this is the first consolidation for this scope)\n\nNEW TRANSCRIPT:\nuser: Book a table in Hanoi\nassistant: \n[tool_call book {\"city\":\"Hanoi\"}]\ntool: no tables [error]\nassistant: None free tonight.\nuser: Use metric from now on\nassistant: Will do.\n"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "consolidated_notes",
+          "description": "Curated full set of memory notes for the scope.",
+          "strict": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "notes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "content",
+                    "tags"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "notes"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "before": 0,
+      "after": 2,
+      "notes": [
+        {
+          "key": "a",
+          "content": "one"
+        },
+        {
+          "key": "b",
+          "content": "two"
+        }
+      ]
+    },
+    {
+      "name": "a_short_transcript_changes_nothing",
+      "existing": [
+        {
+          "key": "units",
+          "content": "user prefers imperial units"
+        }
+      ],
+      "transcript": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "Book a table in Hanoi"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "book",
+              "arguments": "{\"city\":\"Hanoi\"}"
+            }
+          ]
+        }
+      ],
+      "script": [
+        {
+          "content": "never sent"
+        }
+      ],
+      "requests": [],
+      "outputs": [],
+      "before": 1,
+      "after": 1,
+      "notes": [
+        {
+          "key": "units",
+          "content": "user prefers imperial units"
+        }
+      ]
+    },
+    {
+      "name": "a_failed_call_keeps_the_notes",
+      "existing": [
+        {
+          "key": "units",
+          "content": "user prefers imperial units"
+        }
+      ],
+      "transcript": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "Book a table in Hanoi"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "book",
+              "arguments": "{\"city\":\"Hanoi\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "no tables",
+          "tool_call_id": "c1",
+          "is_error": true
+        },
+        {
+          "role": "assistant",
+          "content": "None free tonight."
+        },
+        {
+          "role": "user",
+          "content": "Use metric from now on"
+        },
+        {
+          "role": "assistant",
+          "content": "Will do."
+        }
+      ],
+      "script": [
+        {
+          "error": "overloaded"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are a memory consolidator for an AI agent. You receive two inputs:\n\n1. EXISTING notes from prior sessions with this user — they may be stale, duplicated, slightly worded differently, or contradicted by what happened in the new transcript.\n2. NEW TRANSCRIPT from the latest session.\n\nYour job is to produce the CURATED FULL SET of at most 30 notes that should persist as memory for future sessions. The output replaces the existing notes entirely — anything you omit is forgotten.\n\nCuration rules:\n- DROP notes the transcript contradicts (e.g. \"user prefers metric\" but they explicitly asked for imperial in this transcript).\n- MERGE notes that overlap (same fact, different wording → one note with the clearest phrasing).\n- ADD new durable facts, preferences, corrections, or learned mistakes the transcript reveals.\n- DROP notes that are session-specific or unlikely to apply again.\n- Prefer fewer, denser, higher-signal notes over many overlapping ones.\n- Use STABLE, descriptive keys (\"jira.default_workspace\", not \"pref_2026_05_20\"). Prefer to overwrite an existing key by reusing it rather than inventing a new one for the same fact.\n\nEach note must be:\n- A single self-contained fact, preference, correction, or learned mistake.\n- Phrased in present tense, third person (\"user prefers X\", \"the foo table uses column bar\").\n- Concrete (no \"agent should be careful\").\n- Useful in a future session even without this transcript.\n\nRespond as JSON matching the schema."
+          },
+          {
+            "role": "user",
+            "content": "EXISTING NOTES:\n- key=units: user prefers imperial units\n\nNEW TRANSCRIPT:\nuser: Book a table in Hanoi\nassistant: \n[tool_call book {\"city\":\"Hanoi\"}]\ntool: no tables [error]\nassistant: None free tonight.\nuser: Use metric from now on\nassistant: Will do.\n"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "consolidated_notes",
+          "description": "Curated full set of memory notes for the scope.",
+          "strict": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "notes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "content",
+                    "tags"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "notes"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "before": 1,
+      "after": 0,
+      "error": "agent: consolidator: agent: GenerateJSON: overloaded",
+      "notes": [
+        {
+          "key": "units",
+          "content": "user prefers imperial units"
+        }
+      ]
+    }
+  ]
+}

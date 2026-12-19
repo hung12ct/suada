@@ -1,6 +1,7 @@
 //! Core types shared by every suada crate: conversation [`Message`]s,
-//! streamed [`event::Event`]s, and the [`LlmProvider`] contract that
-//! provider crates implement.
+//! streamed [`event::Event`]s, the [`LlmProvider`] contract that
+//! provider crates implement, and the [`memory::NoteStore`] contract for
+//! long-term memory backends.
 //!
 //! The JSON encodings of [`Message`], [`Session`] and [`event::Event`] match
 //! the Go reference implementation (gopheragent), so stored history and SSE
@@ -8,8 +9,10 @@
 
 pub mod event;
 mod llm;
+pub mod memory;
 mod message;
 mod repair;
+mod rfc3339;
 mod session;
 mod usage;
 mod wire;
@@ -36,6 +39,8 @@ mod tests {
         check::<crate::event::Event>();
         check::<crate::LlmError>();
         check::<crate::SessionError>();
+        check::<crate::memory::MemoryError>();
+        check::<std::sync::Arc<dyn crate::memory::NoteStore>>();
         check::<std::sync::Arc<dyn crate::SessionManager>>();
         check::<crate::GenerateRequest<'static>>();
         check::<std::sync::Arc<dyn crate::LlmProvider>>();

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use suada_core::memory::MemoryError;
 use suada_core::{LlmError, SessionError};
 
 use crate::budget::{BudgetLimit, Exhausted};
@@ -132,6 +133,35 @@ pub enum AgentError {
         /// What is wrong with it.
         reason: &'static str,
     },
+    /// A [`RunHook`](crate::RunHook) or [`LlmCallHook`](crate::LlmCallHook)
+    /// stopped the run. A run hook stops it before anything is stored; a
+    /// model-call hook before the call goes out. Go's message.
+    #[error("agent: policy hook rejected request")]
+    HookRejected(#[source] crate::HookError),
+    /// A [`generate_json`](crate::generate_json) reply had no text: the
+    /// model called tools instead, or said nothing.
+    #[error("agent: structured output: the reply has no text ({tool_calls} tool call(s))")]
+    EmptyReply {
+        /// Tool calls the reply made instead.
+        tool_calls: usize,
+    },
+    /// A [`generate_typed`](crate::generate_typed) reply did not decode as
+    /// the requested type, after every retry.
+    #[error("agent: structured output: the reply does not decode")]
+    Decode {
+        /// The last reply.
+        raw: String,
+        /// Why it does not decode.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// [`generate_typed`](crate::generate_typed) cannot derive a schema
+    /// for the requested type.
+    #[error("agent: structured output: no schema for the type")]
+    OutputSchema(#[source] suada_tools::Error),
+    /// The memory store failed.
+    #[error("agent: memory store failed")]
+    Memory(#[source] MemoryError),
 }
 
 /// What the loop detector saw repeat.

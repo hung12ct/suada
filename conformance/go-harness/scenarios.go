@@ -26,6 +26,9 @@ func scenarios() []scenario {
 		{Dir: "agent", Name: "context", Kind: "agent.context", Run: agentContext},
 		{Dir: "agent", Name: "budget", Kind: "agent.budget", Run: agentBudget},
 		{Dir: "agent", Name: "hitl", Kind: "agent.hitl", Run: agentHITL},
+		{Dir: "agent", Name: "hooks", Kind: "agent.hooks", Run: agentHooks},
+		{Dir: "agent", Name: "consolidator", Kind: "agent.consolidator", Run: agentConsolidator},
+		{Dir: "agent", Name: "generate_json", Kind: "agent.generate_json", Run: agentGenerateJSON},
 	}
 }
 

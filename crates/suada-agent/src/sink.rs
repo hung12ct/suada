@@ -18,6 +18,8 @@ use suada_core::BoxFuture;
 use suada_core::event::{Event, EventKind, ToolProgressEvent};
 use suada_tools::ProgressSink;
 
+use crate::hooks::{EventHook, observe};
+
 /// Progress events queued beyond this many are dropped: progress is lossy,
 /// and a tool reporting faster than the consumer reads must not grow memory.
 const PROGRESS_BACKLOG: usize = 64;
@@ -26,15 +28,89 @@ const PROGRESS_BACKLOG: usize = 64;
 /// buffer; the loop is generic over it, so neither pays for the other.
 pub(crate) trait Sink: Send {
     /// Delivers one event. Resolves once the consumer may have seen it.
-    fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send;
+    fn deliver(&mut self, ev: Event) -> impl Future<Output = ()> + Send;
+
+    /// Delivers an event the run produced.
+    fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send {
+        self.deliver(Event::new(kind))
+    }
 
     /// Delivers one event tagged with `source`: part of the run, but not
     /// its answer (a self-critique round's draft).
-    fn emit_from(&mut self, source: &Arc<str>, kind: EventKind) -> impl Future<Output = ()> + Send;
+    fn emit_from(&mut self, source: &Arc<str>, kind: EventKind) -> impl Future<Output = ()> + Send {
+        let mut ev = Event::new(kind);
+        ev.source = Some(Arc::clone(source));
+        self.deliver(ev)
+    }
 
     /// A progress sink for one dispatch of `tool`, or `None` when nobody
     /// listens.
     fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>>;
+}
+
+/// Shows every event to the agent's event hooks before passing it on. An
+/// agent without event hooks pays one branch per event.
+pub(crate) struct Observed<'a, S> {
+    pub(crate) sink: S,
+    hooks: &'a Arc<[Box<dyn EventHook>]>,
+    session_key: &'a str,
+}
+
+impl<'a, S> Observed<'a, S> {
+    pub(crate) const fn new(
+        sink: S,
+        hooks: &'a Arc<[Box<dyn EventHook>]>,
+        session_key: &'a str,
+    ) -> Self {
+        Self {
+            sink,
+            hooks,
+            session_key,
+        }
+    }
+}
+
+impl<S: Sink> Sink for Observed<'_, S> {
+    fn deliver(&mut self, ev: Event) -> impl Future<Output = ()> + Send {
+        observe(self.hooks, self.session_key, &ev);
+        self.sink.deliver(ev)
+    }
+
+    fn progress(&self, tool: &str) -> Option<Arc<dyn ProgressSink>> {
+        let inner = self.sink.progress(tool);
+        if self.hooks.is_empty() {
+            return inner;
+        }
+        Some(Arc::new(ObservedProgress {
+            inner,
+            hooks: Arc::clone(self.hooks),
+            session_key: self.session_key.to_owned(),
+            tool: tool.to_owned(),
+        }))
+    }
+}
+
+/// Shows a tool's progress to the event hooks, then passes it on (to the
+/// stream, if there is one).
+struct ObservedProgress {
+    inner: Option<Arc<dyn ProgressSink>>,
+    hooks: Arc<[Box<dyn EventHook>]>,
+    session_key: String,
+    tool: String,
+}
+
+impl ProgressSink for ObservedProgress {
+    fn report(&self, call_id: &str, message: &str) {
+        let ev = Event::new(ToolProgressEvent {
+            name: self.tool.clone(),
+            tool_call_id: call_id.to_owned(),
+            message: message.to_owned(),
+        });
+        observe(&self.hooks, &self.session_key, &ev);
+        if let Some(inner) = &self.inner {
+            inner.report(call_id, message);
+        }
+    }
 }
 
 /// The events of one run, in order. Ends after
@@ -200,15 +276,7 @@ impl StreamSink {
 }
 
 impl Sink for StreamSink {
-    async fn emit(&mut self, kind: EventKind) {
-        if self.enqueue(Event::new(kind)) {
-            YieldOnce(false).await;
-        }
-    }
-
-    async fn emit_from(&mut self, source: &Arc<str>, kind: EventKind) {
-        let mut ev = Event::new(kind);
-        ev.source = Some(Arc::clone(source));
+    async fn deliver(&mut self, ev: Event) {
         if self.enqueue(ev) {
             YieldOnce(false).await;
         }
@@ -271,22 +339,20 @@ pub(crate) struct AnswerSink {
 }
 
 impl Sink for AnswerSink {
-    fn emit(&mut self, kind: EventKind) -> impl Future<Output = ()> + Send {
-        match kind {
-            EventKind::Content(c) if self.stale || self.text.is_empty() => {
-                self.text = c.text;
-                self.stale = false;
-            }
-            EventKind::Content(c) => self.text.push_str(&c.text),
-            EventKind::ToolCall(_) => self.stale = true,
-            EventKind::Reflected(r) => self.text = r.text,
-            _ => {}
-        }
-        std::future::ready(())
-    }
-
-    fn emit_from(&mut self, _: &Arc<str>, _: EventKind) -> impl Future<Output = ()> + Send {
+    fn deliver(&mut self, ev: Event) -> impl Future<Output = ()> + Send {
         // Tagged events are drafts, never the answer.
+        if ev.source.is_none() {
+            match ev.kind {
+                EventKind::Content(c) if self.stale || self.text.is_empty() => {
+                    self.text = c.text;
+                    self.stale = false;
+                }
+                EventKind::Content(c) => self.text.push_str(&c.text),
+                EventKind::ToolCall(_) => self.stale = true,
+                EventKind::Reflected(r) => self.text = r.text,
+                _ => {}
+            }
+        }
         std::future::ready(())
     }
 

@@ -64,19 +64,24 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_agent::{
-    Agent, ApprovalRequest, BudgetLimit, BudgetTracker, Candidate, Compactor, Decision,
-    ModelPricing, PermissionRules, PlanProposal, PromptCache, Reflection, RetryPolicy, ScoreError,
-    ToolErrorContext,
+    Agent, ApprovalRequest, BudgetLimit, BudgetTracker, Candidate, Compactor, Consolidator,
+    Decision, FirePolicy, HookError, LlmCall, MemoryConfig, ModelPricing, PermissionRules,
+    PlanProposal, PromptCache, Reflection, RetryPolicy, RunStart, ScoreError, ToolCallInfo,
+    ToolErrorContext, generate_json,
 };
 use suada_conformance::{fixtures_root, load_dir, normalize};
+use suada_core::event::Event;
+use suada_core::memory::{Note, NoteQuery, NoteStore};
 use suada_core::{
-    BoxFuture, BoxStream, Delta, GenerateRequest, LlmError, LlmProvider, Message, SessionError,
-    SessionManager, TokenUsage, ToolCall,
+    BoxFuture, BoxStream, Delta, Embedder, GenerateRequest, LlmError, LlmProvider, Message,
+    SessionError, SessionManager, StructuredOutput, TokenUsage, ToolCall,
 };
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
+use suada_memory::InMemoryNotes;
 use suada_tools::{
-    Degradation, Registry, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput, ToolSchema,
+    Degradation, Registry, Selector, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput,
+    ToolSchema,
 };
 use tokio::sync::watch;
 
@@ -126,6 +131,71 @@ struct Case {
     spending: SpendKnobs,
     #[serde(flatten)]
     control: ControlKnobs,
+    #[serde(flatten)]
+    extras: ExtraKnobs,
+}
+
+/// The Phase 4h knobs of a case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ExtraKnobs {
+    hooks: Option<HookSpec>,
+    memory: Option<MemorySpec>,
+    selector: Option<SelectorSpec>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+struct HookSpec {
+    reject_run: String,
+    record: bool,
+    tool_result: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct NoteSpec {
+    key: String,
+    content: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MemorySpec {
+    notes: Vec<NoteSpec>,
+    seed_scope: String,
+    scope: String,
+    token_budget: u32,
+    max_notes: usize,
+    consolidator: Option<ConsolidatorSpec>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ConsolidatorSpec {
+    script: Vec<TurnSpec>,
+    max_notes: usize,
+    min_messages: usize,
+    prompt: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct SelectorSpec {
+    top_k: usize,
+    pinned: Vec<String>,
+    fail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ToolResultRecord {
+    tool: String,
+    args: String,
+    #[serde(default)]
+    result: String,
+    #[serde(default)]
+    error: String,
 }
 
 /// The Phase 4g knobs of a case.
@@ -311,6 +381,22 @@ struct Run {
     start_error: Option<String>,
     pending: Option<Vec<String>>,
     plan_mode: Option<bool>,
+    #[serde(default)]
+    hook_runs: Vec<String>,
+    #[serde(default)]
+    hook_llm_calls: usize,
+    #[serde(default)]
+    hook_events: Vec<String>,
+    #[serde(default)]
+    hook_tool_results: Vec<ToolResultRecord>,
+    #[serde(default)]
+    consolidated: Vec<Value>,
+    #[serde(default)]
+    tool_lists: Vec<Vec<String>>,
+    #[serde(default)]
+    notes: Vec<NoteSpec>,
+    #[serde(default)]
+    consolidator_requests: Vec<Vec<Value>>,
 }
 
 impl TurnSpec {
@@ -496,6 +582,11 @@ struct Recording {
     inner: ScriptedProvider,
     sent: Mutex<Vec<Vec<Message>>>,
     thinking: Mutex<Vec<u32>>,
+    /// The tool names each request offered, sorted (Go's registry lists
+    /// them by name).
+    tools: Mutex<Vec<Vec<String>>>,
+    /// The structured output each request asked for.
+    outputs: Mutex<Vec<Option<Value>>>,
 }
 
 impl Recording {
@@ -504,6 +595,8 @@ impl Recording {
             inner,
             sent: Mutex::new(Vec::new()),
             thinking: Mutex::new(Vec::new()),
+            tools: Mutex::new(Vec::new()),
+            outputs: Mutex::new(Vec::new()),
         }
     }
 
@@ -526,6 +619,21 @@ impl LlmProvider for Recording {
         self.sent.lock().unwrap().push(req.messages.to_vec());
         let budget = req.thinking_budget.map_or(0, NonZeroU32::get);
         self.thinking.lock().unwrap().push(budget);
+        let mut names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
+        names.sort();
+        self.tools.lock().unwrap().push(names);
+        let output = req.structured_output.map(|so| {
+            let mut out = serde_json::json!({
+                "name": so.name,
+                "strict": so.strict,
+                "schema": serde_json::from_str::<Value>(so.schema.get()).unwrap(),
+            });
+            if let Some(d) = &so.description {
+                out["description"] = Value::from(d.clone());
+            }
+            out
+        });
+        self.outputs.lock().unwrap().push(output);
         self.inner.stream(req)
     }
 }
@@ -757,7 +865,8 @@ fn assert_events(want: &[Value], got: &[Value], label: &str) {
             assert_run_cost(w, g, &at);
         } else if w["type"] == "thought"
             && (assert_retry_thought(&text(w), &text(g), &at)
-                || assert_reflect_thought(&text(w), &text(g), &at))
+                || assert_reflect_thought(&text(w), &text(g), &at)
+                || assert_selector_thought(&text(w), &text(g), &at))
         {
         } else {
             assert_eq!(g, w, "{label}: event {i}");
@@ -858,6 +967,7 @@ async fn replay(case: &Case) {
         Arc::new(Recording::new(ScriptedProvider::new(script)))
     });
     let approvals = Arc::new(Approvals::default());
+    let mut extras = Extras::new(case, &state).await;
     let agent = build_agent(
         case,
         &state,
@@ -865,6 +975,7 @@ async fn replay(case: &Case) {
         summarizer.clone(),
         Arc::clone(&sessions),
         &approvals,
+        &mut extras,
     );
     if case.control.plan_mode {
         agent.set_plan_mode(SESSION, true);
@@ -883,6 +994,8 @@ async fn replay(case: &Case) {
         let want = &loop_kill(&closing_call(want, next_turn), case);
         played += want.requests.len();
         let events: Vec<_> = start(&agent, action).collect().await;
+        // Consolidations run in the background, like Go's goroutine.
+        agent.shutdown().await;
         let mut history = values(&sessions.history(SESSION).await.unwrap());
         ids.learn(&history);
         ids.history(&mut history);
@@ -898,6 +1011,7 @@ async fn replay(case: &Case) {
         let mut got_events = normalized(got_events);
         control_departures(action, want, &mut want_events, &mut got_events, &label);
         check_control(&agent, case, want, &approvals, &label).await;
+        extras.check(case, want, &llm, &label).await;
         if case.unordered_waves {
             sort_wave_events(&mut want_events);
             sort_wave_events(&mut got_events);
@@ -915,8 +1029,11 @@ async fn replay(case: &Case) {
             "{label}: thinking budgets"
         );
         let sent = std::mem::take(&mut *llm.sent.lock().unwrap());
+        llm.outputs.lock().unwrap().clear();
         assert_eq!(sent.len(), want.requests.len(), "{label}: request count");
-        for (i, (req, want_req)) in sent.iter().zip(&want.requests).enumerate() {
+        let mut want_requests = want.requests.clone();
+        strip_memory_sentinel(&mut want_requests);
+        for (i, (req, want_req)) in sent.iter().zip(&want_requests).enumerate() {
             let mut got = values(req);
             ids.history(&mut got);
             assert_eq!(got, normalized(want_req.clone()), "{label}: request {i}");
@@ -1053,12 +1170,9 @@ fn build_agent(
     summarizer: Option<Arc<Recording>>,
     sessions: Arc<dyn SessionManager>,
     approvals: &Arc<Approvals>,
+    extras: &mut Extras,
 ) -> Agent {
-    let mut tools = Registry::builder();
-    for spec in case.tools.iter().flatten() {
-        tools.register(StubTool::new(spec, state)).unwrap();
-    }
-    let registry = tools.build().unwrap();
+    let registry = registry_of(case, state);
     // Rust takes the tool definitions off the budget; Go does not count
     // them. Adding them back gives the same effective budget, so the
     // fixtures still pin Go's pruning.
@@ -1122,7 +1236,17 @@ fn build_agent(
         builder = builder.max_tool_calls_per_run(cap);
     }
     builder = control_knobs(builder, &case.control, approvals);
+    builder = extra_knobs(builder, case, extras);
     spending_knobs(builder, &case.spending).build()
+}
+
+/// The case's stub tools.
+fn registry_of(case: &Case, state: &Arc<CaseState>) -> Registry {
+    let mut tools = Registry::builder();
+    for spec in case.tools.iter().flatten() {
+        tools.register(StubTool::new(spec, state)).unwrap();
+    }
+    tools.build().unwrap()
 }
 
 /// Applies a case's Phase 4g knobs.
@@ -1211,6 +1335,328 @@ fn context_knobs(
     builder
 }
 
+// --- Phase 4h: hooks, memory, selector ---------------------------------
+
+/// What the hooks saw during one action, as the harness's `hookRecorder`.
+#[derive(Default)]
+struct HookLog {
+    runs: Mutex<Vec<String>>,
+    llm_calls: Mutex<usize>,
+    events: Mutex<Vec<String>>,
+    tool_results: Mutex<Vec<ToolResultRecord>>,
+    consolidated: Mutex<Vec<Value>>,
+}
+
+/// A case's Phase 4h fixtures: the hook log, the note store, the
+/// consolidator's provider and the selector, built before the agent.
+struct Extras {
+    log: Arc<HookLog>,
+    notes: Option<Arc<InMemoryNotes>>,
+    consolidator_llm: Option<Arc<Recording>>,
+    selector: Option<Selector>,
+}
+
+/// Go's in-memory store lists notes a `ReplaceAll` stored by key,
+/// descending; the cases list seeds in that order, which Rust keeps.
+async fn seeded_notes(spec: &MemorySpec) -> Arc<InMemoryNotes> {
+    let store = Arc::new(InMemoryNotes::new());
+    let notes = spec
+        .notes
+        .iter()
+        .map(|n| Note::new(&n.key, &n.content).with_tags(n.tags.clone()));
+    store
+        .replace_all(&spec.seed_scope, notes.collect())
+        .await
+        .unwrap();
+    store
+}
+
+/// The harness's `failAfterEmbedder`: letter counts for the selector's
+/// own tool embeddings, then every query fails.
+struct FailAfter(Mutex<usize>);
+
+impl Embedder for FailAfter {
+    fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
+        let mut calls = self.0.lock().unwrap();
+        *calls += 1;
+        if *calls > 1 {
+            return Box::pin(std::future::ready(Err(transport(
+                "embedder offline".to_owned(),
+            ))));
+        }
+        Box::pin(std::future::ready(Ok(letter_counts(texts))))
+    }
+}
+
+/// The harness's `letterEmbedder`.
+struct Letters;
+
+impl Embedder for Letters {
+    fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
+        Box::pin(std::future::ready(Ok(letter_counts(texts))))
+    }
+}
+
+fn letter_counts(texts: &[&str]) -> Vec<Vec<f32>> {
+    texts
+        .iter()
+        .map(|t| {
+            let mut v = vec![0.0_f32; 26];
+            for b in t.to_lowercase().bytes().filter(u8::is_ascii_lowercase) {
+                v[usize::from(b - b'a')] += 1.0;
+            }
+            v
+        })
+        .collect()
+}
+
+impl Extras {
+    async fn new(case: &Case, state: &Arc<CaseState>) -> Self {
+        let knobs = &case.extras;
+        let notes = match &knobs.memory {
+            Some(spec) => Some(seeded_notes(spec).await),
+            None => None,
+        };
+        let consolidator_llm = knobs
+            .memory
+            .as_ref()
+            .and_then(|m| m.consolidator.as_ref())
+            .map(|c| {
+                let script = c.script.iter().map(|t| t.to_turn(state));
+                Arc::new(Recording::new(ScriptedProvider::new(script)))
+            });
+        let selector = match &knobs.selector {
+            Some(spec) => {
+                let embedder: Arc<dyn Embedder> = if spec.fail {
+                    Arc::new(FailAfter(Mutex::new(0)))
+                } else {
+                    Arc::new(Letters)
+                };
+                let mut builder = Selector::builder(registry_of(case, state), embedder)
+                    .pinned(spec.pinned.iter().cloned());
+                if let Some(k) = NonZeroUsize::new(spec.top_k) {
+                    builder = builder.top_k(k);
+                }
+                Some(builder.build().await.unwrap())
+            }
+            None => None,
+        };
+        Self {
+            log: Arc::default(),
+            notes,
+            consolidator_llm,
+            selector,
+        }
+    }
+
+    /// Compares what the action left in the Phase 4h state with Go's.
+    async fn check(&self, case: &Case, want: &Run, llm: &Recording, label: &str) {
+        let log = &self.log;
+        let take = |m: &Mutex<Vec<String>>| std::mem::take(&mut *m.lock().unwrap());
+        assert_eq!(take(&log.runs), want.hook_runs, "{label}: run hook inputs");
+        let calls = std::mem::take(&mut *log.llm_calls.lock().unwrap());
+        assert_eq!(calls, want.hook_llm_calls, "{label}: model-call hook calls");
+        assert_eq!(
+            take(&log.events),
+            want.hook_events,
+            "{label}: hooked events"
+        );
+        let results = std::mem::take(&mut *log.tool_results.lock().unwrap());
+        assert_eq!(results, want.hook_tool_results, "{label}: tool-result hook");
+        let consolidated = std::mem::take(&mut *log.consolidated.lock().unwrap());
+        assert_eq!(
+            consolidated.len(),
+            want.consolidated.len(),
+            "{label}: consolidations"
+        );
+        for (got, want) in consolidated.iter().zip(&want.consolidated) {
+            // Each side words its own layers of a failure; the root cause
+            // is the script's.
+            let (mut got, mut want) = (got.clone(), want.clone());
+            let error = |v: &mut Value| v["payload"]["error"].take();
+            if let (Value::String(g), Value::String(w)) = (error(&mut got), error(&mut want)) {
+                assert_root_cause(&w, &g, label);
+            }
+            assert_eq!(got, want, "{label}: consolidation");
+        }
+        let tools = std::mem::take(&mut *llm.tools.lock().unwrap());
+        if case.extras.selector.is_some() {
+            assert_eq!(tools, want.tool_lists, "{label}: offered tools");
+        }
+        if let (Some(store), Some(spec)) = (&self.notes, &case.extras.memory) {
+            let mut stored: Vec<NoteSpec> = store
+                .list(&spec.seed_scope, &NoteQuery::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|n| NoteSpec {
+                    key: n.key,
+                    content: n.content,
+                    tags: n.tags,
+                })
+                .collect();
+            stored.sort_by(|a, b| a.key.cmp(&b.key));
+            assert_eq!(stored, want.notes, "{label}: stored notes");
+        }
+        let sent = self
+            .consolidator_llm
+            .as_ref()
+            .map(|c| std::mem::take(&mut *c.sent.lock().unwrap()))
+            .unwrap_or_default();
+        let sent: Vec<Vec<Value>> = sent.iter().map(|r| values(r)).collect();
+        let want_sent: Vec<Vec<Value>> = want
+            .consolidator_requests
+            .iter()
+            .map(|r| normalized(r.clone()))
+            .collect();
+        assert_eq!(sent, want_sent, "{label}: consolidator requests");
+    }
+}
+
+/// Applies a case's Phase 4h knobs: the harness's hooks, memory and
+/// selector.
+fn extra_knobs(
+    mut builder: suada_agent::AgentBuilder,
+    case: &Case,
+    extras: &mut Extras,
+) -> suada_agent::AgentBuilder {
+    let knobs = &case.extras;
+    let hooks = knobs.hooks.clone().unwrap_or_default();
+    let log = &extras.log;
+    if !hooks.reject_run.is_empty() || hooks.record {
+        let (log, reject) = (Arc::clone(log), hooks.reject_run.clone());
+        builder = builder.before_run(move |run: RunStart<'_>| {
+            let input = run.input.map(|m| m.content.clone()).unwrap_or_default();
+            log.runs.lock().unwrap().push(input);
+            let verdict = if reject.is_empty() {
+                Ok(())
+            } else {
+                Err(HookError::msg(&reject))
+            };
+            std::future::ready(verdict)
+        });
+    }
+    if hooks.record {
+        let log = Arc::clone(log);
+        builder = builder.before_llm(move |_: LlmCall<'_>| {
+            *log.llm_calls.lock().unwrap() += 1;
+            std::future::ready(Ok(()))
+        });
+    }
+    let (event_log, record) = (Arc::clone(log), hooks.record);
+    builder = builder.on_event(move |_: &str, event: &Event| {
+        if event.wire_type() == "memory_consolidated" {
+            let raw = serde_json::to_value(event).unwrap();
+            event_log.consolidated.lock().unwrap().push(raw);
+        } else if record {
+            event_log
+                .events
+                .lock()
+                .unwrap()
+                .push(event.wire_type().to_owned());
+        }
+    });
+    if !hooks.tool_result.is_empty() {
+        let (log, mode) = (Arc::clone(log), hooks.tool_result.clone());
+        builder = builder.on_tool_result(
+            move |call: &ToolCallInfo<'_>, result: Result<ToolOutput, ToolError>| {
+                let (text, error) = match &result {
+                    Ok(out) => (out.text.clone(), String::new()),
+                    Err(e) => (String::new(), e.to_string()),
+                };
+                log.tool_results.lock().unwrap().push(ToolResultRecord {
+                    tool: call.tool.to_owned(),
+                    args: call.arguments.to_owned(),
+                    result: text,
+                    error,
+                });
+                match (mode.as_str(), result) {
+                    ("rewrite", Ok(mut out)) => {
+                        out.text.push_str(" [rewritten]");
+                        Ok(out)
+                    }
+                    ("veto", Ok(_)) => Err(ToolError::other("vetoed by hook")),
+                    ("recover", Err(e)) => Ok(ToolOutput::text(format!("recovered: {e}"))),
+                    ("replace", Err(e)) => Err(ToolError::other(format!("replaced: {e}"))),
+                    (_, result) => result,
+                }
+            },
+        );
+    }
+    if let (Some(spec), Some(store)) = (&knobs.memory, &extras.notes) {
+        let mut config = MemoryConfig::new();
+        if let Some(n) = NonZeroUsize::new(spec.max_notes) {
+            config = config.with_max_notes(n);
+        }
+        if let Some(t) = NonZeroU32::new(spec.token_budget) {
+            config = config.with_token_budget(t);
+        }
+        builder = builder.memory(Arc::clone(store) as Arc<dyn NoteStore>, config);
+        if !spec.scope.is_empty() {
+            // The harness's resolver: a fixed scope, "-" for none.
+            let scope = (spec.scope != "-").then(|| spec.scope.clone());
+            builder = builder.memory_scope(move |_: &str| scope.clone());
+        }
+        if let (Some(c), Some(llm)) = (&spec.consolidator, &extras.consolidator_llm) {
+            let llm: Arc<dyn LlmProvider> = Arc::clone(llm) as _;
+            let mut consolidator = Consolidator::new(llm, Arc::clone(store) as _).with_fire_policy(
+                FirePolicy::Throttled {
+                    min_interval: Duration::ZERO,
+                    runs: NonZeroU32::MIN,
+                },
+            );
+            if let Some(n) = NonZeroUsize::new(c.max_notes) {
+                consolidator = consolidator.with_max_notes(n);
+            }
+            if let Some(n) = NonZeroUsize::new(c.min_messages) {
+                consolidator = consolidator.with_min_messages(n);
+            }
+            if !c.prompt.is_empty() {
+                consolidator = consolidator.with_prompt(c.prompt.clone());
+            }
+            builder = builder.memory_consolidator(consolidator);
+        }
+    }
+    if let Some(selector) = extras.selector.take() {
+        builder = builder.tool_selector(selector);
+    }
+    builder
+}
+
+/// Go marks the system message its memory notes joined with a sentinel
+/// comment, so a retry does not add them twice; Rust builds each request
+/// once and sends the notes alone.
+fn strip_memory_sentinel(requests: &mut [Vec<Value>]) {
+    for msg in requests.iter_mut().flatten() {
+        if let Some(text) = msg["content"].as_str()
+            && text.contains(MEMORY_SENTINEL)
+        {
+            msg["content"] = Value::from(text.replace(MEMORY_SENTINEL, ""));
+        }
+    }
+}
+
+const MEMORY_SENTINEL: &str = "<!-- memory-notes -->";
+
+/// Checks the thought of a failed tool selection: Go's text, with the
+/// embedder's error quoted as a chain that ends in Go's error.
+fn assert_selector_thought(want: &str, got: &str, label: &str) -> bool {
+    const HEAD: &str = "Tool selector error, falling back to full registry: ";
+    let Some(want_chain) = want.strip_prefix(HEAD) else {
+        return false;
+    };
+    // Each side words its own layers; the root cause is the embedder's.
+    let want_cause = want_chain.rsplit(": ").next().unwrap_or(want_chain);
+    let got_cause = got
+        .strip_prefix(HEAD)
+        .unwrap_or_else(|| panic!("{label}: {got:?}"));
+    assert!(
+        got_cause.ends_with(&format!(": {want_cause}")),
+        "{label}: selector cause {got_cause:?} does not wrap {want_cause:?}"
+    );
+    true
+}
+
 #[tokio::test(start_paused = true)]
 async fn agent_hitl_matches_go() {
     let cases = load_cases("agent.hitl");
@@ -1290,4 +1736,220 @@ async fn agent_context_matches_go() {
     for case in &cases {
         replay(case).await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_hooks_match_go() {
+    let cases = load_cases("agent.hooks");
+    assert!(cases.len() >= 19, "fixture lost cases");
+    for case in &cases {
+        replay(case).await;
+    }
+}
+
+// --- Phase 4h: consolidator and generate_json on their own --------------
+
+#[derive(Debug, Deserialize)]
+struct ConsolidatorCase {
+    name: String,
+    #[serde(default)]
+    existing: Vec<NoteSpec>,
+    transcript: Vec<Message>,
+    script: Vec<TurnSpec>,
+    #[serde(default)]
+    max_notes: usize,
+    #[serde(default)]
+    min_messages: usize,
+    #[serde(default)]
+    prompt: String,
+    requests: Vec<Vec<Value>>,
+    outputs: Vec<Option<Value>>,
+    before: usize,
+    after: usize,
+    error: Option<String>,
+    notes: Vec<NoteSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenerateJsonCase {
+    name: String,
+    messages: Vec<Message>,
+    output: Value,
+    script: Vec<TurnSpec>,
+    requests: Vec<Vec<Value>>,
+    outputs: Vec<Option<Value>>,
+    #[serde(default)]
+    text: String,
+    error: Option<String>,
+}
+
+/// `schema` with every `required` list sorted: Go lists a hand-written
+/// schema's fields in its own order, schemars in declaration order.
+fn sorted_required(mut schema: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::Array(req)) = map.get_mut("required") {
+                    req.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                }
+                map.values_mut().for_each(walk);
+            }
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut schema);
+    schema
+}
+
+/// Each side words its own layers of a failed call; the root cause is the
+/// script's.
+fn assert_root_cause(want: &str, got: &str, label: &str) {
+    let cause = want.rsplit(": ").next().unwrap_or(want);
+    assert!(
+        got.ends_with(&format!(": {cause}")),
+        "{label}: error {got:?} does not end in {cause:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_consolidator_matches_go() {
+    let cases: Vec<ConsolidatorCase> = load_cases_as("agent.consolidator");
+    assert!(cases.len() >= 5, "fixture lost cases");
+    for case in &cases {
+        let label = &case.name;
+        let state = Arc::new(CaseState::default());
+        let script = case.script.iter().map(|t| t.to_turn(&state));
+        let llm = Arc::new(Recording::new(ScriptedProvider::new(script)));
+        let store = Arc::new(InMemoryNotes::new());
+        let scope = "user:42";
+        let existing = case
+            .existing
+            .iter()
+            .map(|n| Note::new(&n.key, &n.content).with_tags(n.tags.clone()));
+        store.replace_all(scope, existing.collect()).await.unwrap();
+        let mut consolidator = Consolidator::new(llm.clone(), store.clone());
+        if let Some(n) = NonZeroUsize::new(case.max_notes) {
+            consolidator = consolidator.with_max_notes(n);
+        }
+        if let Some(n) = NonZeroUsize::new(case.min_messages) {
+            consolidator = consolidator.with_min_messages(n);
+        }
+        if !case.prompt.is_empty() {
+            consolidator = consolidator.with_prompt(case.prompt.clone());
+        }
+        match (
+            consolidator.consolidate(scope, &case.transcript).await,
+            &case.error,
+        ) {
+            (Ok(done), None) => {
+                assert_eq!(
+                    (done.before, done.after),
+                    (case.before, case.after),
+                    "{label}"
+                );
+            }
+            (Err(err), Some(want)) => {
+                // Go's result keeps the count before; after is 0.
+                assert_eq!((err.before, 0), (case.before, case.after), "{label}");
+                let got = suada_core::event::ErrorEvent::message_for(&err.source);
+                assert_root_cause(want, &got, label);
+            }
+            (got, want) => panic!("{label}: got {got:?}, want error {want:?}"),
+        }
+        let sent: Vec<Vec<Value>> = llm.sent.lock().unwrap().iter().map(|r| values(r)).collect();
+        let want_sent: Vec<Vec<Value>> = case
+            .requests
+            .iter()
+            .map(|r| normalized(r.clone()))
+            .collect();
+        assert_eq!(sent, want_sent, "{label}: requests");
+        let outputs: Vec<Option<Value>> = llm
+            .outputs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|o| o.clone().map(sorted_required))
+            .collect();
+        let want_outputs: Vec<Option<Value>> = case
+            .outputs
+            .iter()
+            .map(|o| o.clone().map(sorted_required))
+            .collect();
+        assert_eq!(outputs, want_outputs, "{label}: structured outputs");
+        let mut stored: Vec<NoteSpec> = store
+            .list(scope, &NoteQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|n| NoteSpec {
+                key: n.key,
+                content: n.content,
+                tags: n.tags,
+            })
+            .collect();
+        stored.sort_by(|a, b| a.key.cmp(&b.key));
+        assert_eq!(stored, case.notes, "{label}: stored notes");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_generate_json_matches_go() {
+    let cases: Vec<GenerateJsonCase> = load_cases_as("agent.generate_json");
+    assert!(cases.len() >= 3, "fixture lost cases");
+    for case in &cases {
+        let label = &case.name;
+        let state = Arc::new(CaseState::default());
+        let script = case.script.iter().map(|t| t.to_turn(&state));
+        let llm = Recording::new(ScriptedProvider::new(script));
+        let schema = serde_json::value::to_raw_value(&case.output["schema"]).unwrap();
+        let mut output = StructuredOutput::new(case.output["name"].as_str().unwrap(), schema)
+            .with_strict(case.output["strict"].as_bool().unwrap_or_default());
+        if let Some(d) = case.output["description"].as_str() {
+            output = output.with_description(d);
+        }
+        let result = generate_json(&llm, GenerateRequest::new(&case.messages), &output).await;
+        match (result, &case.error) {
+            (Ok(reply), None) => assert_eq!(reply.text, case.text, "{label}: text"),
+            (Err(err), Some(want)) => {
+                let got = suada_core::event::ErrorEvent::message_for(&err);
+                // Go's empty-reply error is its own; both say so.
+                if want.contains("empty content") {
+                    assert!(
+                        matches!(err, suada_agent::AgentError::EmptyReply { .. }),
+                        "{label}"
+                    );
+                } else {
+                    assert_root_cause(want, &got, label);
+                }
+            }
+            (got, want) => panic!("{label}: got {got:?}, want error {want:?}"),
+        }
+        let sent: Vec<Vec<Value>> = llm.sent.lock().unwrap().iter().map(|r| values(r)).collect();
+        let want_sent: Vec<Vec<Value>> = case
+            .requests
+            .iter()
+            .map(|r| normalized(r.clone()))
+            .collect();
+        assert_eq!(sent, want_sent, "{label}: requests");
+        assert_eq!(
+            *llm.tools.lock().unwrap(),
+            vec![Vec::<String>::new()],
+            "{label}: no tools"
+        );
+        assert_eq!(
+            *llm.outputs.lock().unwrap(),
+            case.outputs,
+            "{label}: structured output"
+        );
+    }
+}
+
+fn load_cases_as<T: serde::de::DeserializeOwned>(kind: &str) -> Vec<T> {
+    let fixture = load_dir(&fixtures_root().join("agent"))
+        .unwrap()
+        .into_iter()
+        .find(|f| f.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind} fixture; run the Go harness"));
+    serde_json::from_value(fixture.payload).unwrap()
 }

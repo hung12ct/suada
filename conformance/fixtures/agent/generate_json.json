@@ -1,0 +1,201 @@
+{
+  "name": "generate_json",
+  "kind": "agent.generate_json",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "returns_the_json_text",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Answer as JSON."
+        },
+        {
+          "role": "user",
+          "content": "Where is Hoan Kiem lake?"
+        }
+      ],
+      "output": {
+        "name": "place",
+        "description": "A place.",
+        "strict": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      },
+      "script": [
+        {
+          "content": "{\"city\":\"Hanoi\"}",
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 5,
+            "total_tokens": 25
+          }
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "Answer as JSON."
+          },
+          {
+            "role": "user",
+            "content": "Where is Hoan Kiem lake?"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "place",
+          "description": "A place.",
+          "strict": true,
+          "schema": {
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "text": "{\"city\":\"Hanoi\"}"
+    },
+    {
+      "name": "an_empty_reply_is_an_error",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Answer as JSON."
+        },
+        {
+          "role": "user",
+          "content": "Where is Hoan Kiem lake?"
+        }
+      ],
+      "output": {
+        "name": "place",
+        "strict": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      },
+      "script": [
+        {}
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "Answer as JSON."
+          },
+          {
+            "role": "user",
+            "content": "Where is Hoan Kiem lake?"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "place",
+          "strict": false,
+          "schema": {
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "error": "agent: GenerateJSON: provider returned empty content (ToolCalls=0)"
+    },
+    {
+      "name": "a_failed_call_is_an_error",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Answer as JSON."
+        },
+        {
+          "role": "user",
+          "content": "Where is Hoan Kiem lake?"
+        }
+      ],
+      "output": {
+        "name": "place",
+        "strict": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      },
+      "script": [
+        {
+          "error": "overloaded"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "Answer as JSON."
+          },
+          {
+            "role": "user",
+            "content": "Where is Hoan Kiem lake?"
+          }
+        ]
+      ],
+      "outputs": [
+        {
+          "name": "place",
+          "strict": false,
+          "schema": {
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "error": "agent: GenerateJSON: overloaded"
+    }
+  ]
+}

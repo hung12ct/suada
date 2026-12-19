@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use suada_core::event::ErrorEvent;
+use suada_core::event::{ErrorEvent, Event};
+use suada_core::memory::NoteStore;
 use suada_core::{LlmProvider, Message, Role, SessionManager, safe_prefix_len};
-use suada_tools::Registry;
+use suada_tools::{Registry, Selector};
 
 use crate::anti_loop::LoopPolicy;
 use crate::approval::{ApprovalRequest, Approver, Decision, PlanApprover};
@@ -21,11 +22,15 @@ use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
 use crate::gate::{GateConfig, PlanModes};
 use crate::hint::ToolErrorFormatter;
+use crate::hooks::{
+    EventHook, Hooks, HooksBuilder, LlmCallHook, RetryHook, RunHook, ToolResultHook,
+};
+use crate::memory::{Background, Consolidator, Memory, MemoryConfig, MemoryScope};
 use crate::permission::PermissionPolicy;
 use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
 use crate::session_lock::SessionLocks;
-use crate::sink::{AnswerSink, Queue, RunStream, Sink as _, StreamSink};
+use crate::sink::{AnswerSink, Observed, Queue, RunStream, Sink as _, StreamSink};
 use crate::turn::{Start, Turn};
 
 /// Iterations a run may take when the builder does not set a cap.
@@ -93,9 +98,52 @@ pub(crate) struct Inner {
     /// gated-duplicate scan.
     pub(crate) may_gate: bool,
     pub(crate) plan_modes: PlanModes,
+    pub(crate) hooks: Hooks,
+    pub(crate) memory: MemoryWiring,
+    /// Narrows the tools each run offers to those its task needs.
+    pub(crate) selector: Option<Selector>,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
+}
+
+/// Cross-session memory: where runs read notes, the scope they read, and
+/// the consolidation after them.
+#[derive(Default)]
+pub(crate) struct MemoryWiring {
+    pub(crate) notes: Option<Memory>,
+    pub(crate) scope: Option<Box<dyn MemoryScope>>,
+    pub(crate) consolidator: Option<Arc<Consolidator>>,
+    pub(crate) background: Background,
+}
+
+impl MemoryWiring {
+    /// Whether runs touch memory at all.
+    pub(crate) const fn is_set(&self) -> bool {
+        self.notes.is_some() || self.consolidator.is_some()
+    }
+
+    /// The scope of `session_key`: the session key itself unless a
+    /// [`MemoryScope`] says otherwise; `None` leaves memory alone.
+    pub(crate) fn scope_of(&self, session_key: &str) -> Option<String> {
+        // An empty scope fails closed either way (Go: `""` loads nothing).
+        match &self.scope {
+            Some(scope) => scope.scope(session_key).filter(|s| !s.is_empty()),
+            None => (!session_key.is_empty()).then(|| session_key.to_owned()),
+        }
+    }
+}
+
+impl fmt::Debug for MemoryWiring {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Hand-written: the scope is a trait object.
+        f.debug_struct("MemoryWiring")
+            .field("notes", &self.notes)
+            .field("scope", &self.scope.is_some())
+            .field("consolidator", &self.consolidator)
+            .field("background", &self.background)
+            .finish()
+    }
 }
 
 impl Agent {
@@ -120,6 +168,9 @@ impl Agent {
             spending: SpendConfig::default(),
             thinking_budget: None,
             gate: GateConfig::default(),
+            hooks: HooksBuilder::default(),
+            memory: MemoryWiring::default(),
+            selector: None,
             emit_thoughts: true,
         }
     }
@@ -212,13 +263,27 @@ impl Agent {
     fn stream(&self, key: String, start: Start) -> RunStream {
         let inner = Arc::clone(&self.inner);
         let queue = Arc::new(Queue::default());
-        let mut sink = StreamSink::new(Arc::clone(&queue), inner.emit_thoughts);
+        let stream = StreamSink::new(Arc::clone(&queue), inner.emit_thoughts);
         let run = async move {
-            if let Err(err) = Turn::new(&inner, &key, &mut sink).run(start).await {
+            let mut sink = Observed::new(stream, &inner.hooks.on_event, &key);
+            let result = Turn::new(&inner, &key, &mut sink).run(start).await;
+            if let Err(err) = result {
                 sink.emit(ErrorEvent::new(err).into()).await;
             }
         };
         RunStream::new(Box::pin(run), queue)
+    }
+
+    /// Waits until the memory consolidations that runs started in the
+    /// background (see [`AgentBuilder::memory_consolidator`]) have
+    /// finished, those started meanwhile included (Go's `Shutdown`). Call
+    /// it before the process exits, after new runs have stopped: the tokio
+    /// runtime drops background work when it shuts down, and dropping the
+    /// agent cancels it. It stops nothing and the agent stays usable;
+    /// bound the wait with `tokio::time::timeout` when a consolidation's
+    /// model or store may hang.
+    pub async fn shutdown(&self) {
+        self.inner.memory.background.idle().await;
     }
 
     /// The tool calls of the session's last turn that wait on a deferred
@@ -323,11 +388,26 @@ impl Agent {
     ///
     /// The [`AgentError`] that ended the run.
     pub async fn answer(&self, session_key: &str, input: Message) -> Result<String, AgentError> {
-        let mut sink = AnswerSink::default();
-        Turn::new(&self.inner, session_key, &mut sink)
+        let hooks = &self.inner.hooks;
+        let mut sink = Observed::new(AnswerSink::default(), &hooks.on_event, session_key);
+        let result = Turn::new(&self.inner, session_key, &mut sink)
             .run(Start::Input(input))
-            .await?;
-        Ok(sink.text)
+            .await;
+        match result {
+            Ok(()) => Ok(sink.sink.text),
+            Err(err) => {
+                // A stream would end with this event; hooks see it here.
+                if !hooks.on_event.is_empty() {
+                    let message = ErrorEvent::message_for(&err);
+                    let event = ErrorEvent {
+                        message,
+                        error: None,
+                    };
+                    hooks.observe(session_key, &Event::new(event));
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -351,6 +431,9 @@ impl fmt::Debug for Agent {
             .field("thinking_budget", &self.inner.thinking_budget)
             .field("gate", &self.inner.gate)
             .field("plan_modes", &self.inner.plan_modes)
+            .field("hooks", &self.inner.hooks)
+            .field("memory", &self.inner.memory)
+            .field("selector", &self.inner.selector)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -377,6 +460,9 @@ pub struct AgentBuilder {
     spending: SpendConfig,
     thinking_budget: Option<NonZeroU32>,
     gate: GateConfig,
+    hooks: HooksBuilder,
+    memory: MemoryWiring,
+    selector: Option<Selector>,
     emit_thoughts: bool,
 }
 
@@ -741,6 +827,122 @@ impl AgentBuilder {
         self
     }
 
+    /// Runs `hook` before each run starts; an `Err` stops the run with
+    /// nothing stored. May be called more than once: hooks run in the
+    /// order added, and the first `Err` stops. See [`RunHook`].
+    pub fn before_run(mut self, hook: impl RunHook + 'static) -> Self {
+        self.hooks.before_run.push(Box::new(hook));
+        self
+    }
+
+    /// Runs `hook` before each model call the run makes, retries and
+    /// self-critique rounds included; an `Err` ends the run (or, before a
+    /// critique round, the critique). May be called more than once: hooks
+    /// run in the order added, and the first `Err` stops. See
+    /// [`LlmCallHook`].
+    pub fn before_llm(mut self, hook: impl LlmCallHook + 'static) -> Self {
+        self.hooks.before_llm.push(Box::new(hook));
+        self
+    }
+
+    /// Shows `hook` every event of every run, and the events of memory
+    /// consolidations after them. May be called more than once: hooks see
+    /// each event in the order added. See [`EventHook`].
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use std::sync::atomic::{AtomicU64, Ordering};
+    /// # use suada_agent::Agent;
+    /// # use suada_core::event::{Event, EventKind};
+    /// # use suada_history::InMemorySessions;
+    /// # use suada_llm::fake::ScriptedProvider;
+    /// # let llm = Arc::new(ScriptedProvider::new([]));
+    /// # let sessions = Arc::new(InMemorySessions::new());
+    /// let tokens = Arc::new(AtomicU64::new(0));
+    /// let counter = Arc::clone(&tokens);
+    /// let agent = Agent::builder(llm, sessions)
+    ///     .on_event(move |_session: &str, event: &Event| {
+    ///         if let EventKind::Usage(u) = &event.kind {
+    ///             counter.fetch_add(u.usage.total_tokens, Ordering::Relaxed);
+    ///         }
+    ///     })
+    ///     .build();
+    /// ```
+    pub fn on_event(mut self, hook: impl EventHook + 'static) -> Self {
+        self.hooks.on_event.push(Box::new(hook));
+        self
+    }
+
+    /// Passes each tool call's outcome through `hook`, which may rewrite
+    /// it, before anything else sees it. May be called more than once:
+    /// hooks chain in the order added. See [`ToolResultHook`].
+    pub fn on_tool_result(mut self, hook: impl ToolResultHook + 'static) -> Self {
+        self.hooks.on_tool_result.push(Box::new(hook));
+        self
+    }
+
+    /// Shows `hook` each model-call retry of the [`retry`](Self::retry)
+    /// policy. May be called more than once: hooks run in the order
+    /// added. See [`RetryHook`].
+    pub fn on_retry(mut self, hook: impl RetryHook + 'static) -> Self {
+        self.hooks.on_retry.push(Box::new(hook));
+        self
+    }
+
+    /// Gives runs memory across sessions: at the start of each run, the
+    /// notes of its [scope](Self::memory_scope) are read from `store`
+    /// (the most recent first, within `config`'s count and token budget)
+    /// and added to the system prompt of every request it sends, never to
+    /// the stored history. A
+    /// [`MemoryLoadedEvent`](suada_core::event::MemoryLoadedEvent) reports
+    /// what loaded, before anything else of the run. A store that fails
+    /// loads nothing and the run goes on. Off by default. Pair it with a
+    /// [`memory_consolidator`](Self::memory_consolidator) that writes the
+    /// notes.
+    pub fn memory(mut self, store: Arc<dyn NoteStore>, config: MemoryConfig) -> Self {
+        self.memory.notes = Some(Memory { store, config });
+        self
+    }
+
+    /// Maps session keys to memory scopes; see [`MemoryScope`]. Without
+    /// one, each session is its own scope.
+    pub fn memory_scope(mut self, scope: impl MemoryScope + 'static) -> Self {
+        self.memory.scope = Some(Box::new(scope));
+        self
+    }
+
+    /// Consolidates a session into its scope's notes after its runs, as
+    /// the consolidator's [`FirePolicy`](crate::FirePolicy) allows: in the
+    /// background, on the tokio runtime, started just before the run's
+    /// last event (or when a run's stream is dropped mid-way, for what it
+    /// stored). The outcome reaches the [`on_event`](Self::on_event)
+    /// hooks as a
+    /// [`MemoryConsolidatedEvent`](suada_core::event::MemoryConsolidatedEvent),
+    /// possibly before the stream's last event; [`Agent::shutdown`] waits
+    /// for consolidations in flight, and dropping the agent cancels them.
+    /// A run that stopped before its history loaded does not consolidate,
+    /// nor does one without a tokio runtime (a warning says so).
+    pub fn memory_consolidator(mut self, consolidator: Consolidator) -> Self {
+        self.memory.consolidator = Some(Arc::new(consolidator));
+        self
+    }
+
+    /// Offers each run only the tools its task needs: once per run, the
+    /// selector ranks the agent's tools against the session's last user
+    /// message and the run's requests list its picks (and the plan-mode
+    /// tool in plan mode). A call to a tool left out still runs. The
+    /// selector's registry becomes the agent's tools, in place of
+    /// [`tools`](Self::tools). If selection fails, a thought says so and
+    /// the run offers every tool. Off by default.
+    ///
+    /// Selection costs an embedding call per run; it pays off for large
+    /// catalogs (dozens of tools), where a short list helps the model
+    /// choose and shortens every request.
+    pub fn tool_selector(mut self, selector: Selector) -> Self {
+        self.selector = Some(selector);
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -750,7 +952,15 @@ impl AgentBuilder {
     }
 
     /// The agent.
-    pub fn build(self) -> Agent {
+    pub fn build(mut self) -> Agent {
+        if let Some(selector) = &self.selector {
+            if !self.tools.is_empty() && self.tools.len() != selector.registry().len() {
+                tracing::warn!(
+                    "agent: the tool selector's registry replaces the tools set with `tools`"
+                );
+            }
+            self.tools = selector.registry().clone();
+        }
         if self.spending.pricing.is_none()
             && let Some(BudgetLimit::Usd(_)) = self.spending.budget.as_ref().and_then(|b| b.limit())
         {
@@ -798,6 +1008,9 @@ impl AgentBuilder {
                 may_gate,
                 gate: self.gate,
                 plan_modes: PlanModes::default(),
+                hooks: self.hooks.build(),
+                memory: self.memory,
+                selector: self.selector,
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -824,6 +1037,9 @@ impl fmt::Debug for AgentBuilder {
             .field("spending", &self.spending)
             .field("thinking_budget", &self.thinking_budget)
             .field("gate", &self.gate)
+            .field("hooks", &self.hooks)
+            .field("memory", &self.memory)
+            .field("selector", &self.selector)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }

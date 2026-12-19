@@ -14,10 +14,12 @@ suada-tools.workspace = true
 fastrand.workspace = true
 futures-core.workspace = true
 futures-util = { workspace = true, features = ["alloc", "std"] }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 
 [dev-dependencies]
@@ -26,7 +28,7 @@ divan.workspace = true
 suada-llm = { workspace = true, features = ["fake"] }
 suada-tools = { workspace = true, features = ["fake"] }
 futures-executor.workspace = true
-schemars.workspace = true
+suada-memory.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 
 [[bench]]

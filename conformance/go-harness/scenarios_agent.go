@@ -89,6 +89,11 @@ type agentCase struct {
 	PlanMode          bool            `json:"plan_mode,omitempty"`
 	PlanApprovals     []string        `json:"plan_approvals,omitempty"`
 	Actions           []actionSpec    `json:"actions,omitempty"`
+
+	// Hooks and extras (Phase 4h); see scenarios_hooks.go.
+	Hooks    *hookSpec     `json:"hooks,omitempty"`
+	Memory   *memorySpec   `json:"memory,omitempty"`
+	Selector *selectorSpec `json:"selector,omitempty"`
 }
 
 // permissionSpec is a PermissionRuleSet's patterns.
@@ -277,6 +282,20 @@ type agentRun struct {
 	// PlanMode is whether plan mode is on after the run, in plan-mode
 	// cases.
 	PlanMode *bool `json:"plan_mode,omitempty"`
+
+	// Phase 4h: what the hooks saw (the BeforeHook's inputs, the
+	// BeforeLLMHook's calls, the event types the OnEvent handler saw, the
+	// OnToolResult calls), the memory_consolidated events, the tool names
+	// each request offered (selector cases), the stored notes after the
+	// run (memory cases, sorted by key) and the consolidator's requests.
+	HookRuns             []string            `json:"hook_runs,omitempty"`
+	HookLLMCalls         int                 `json:"hook_llm_calls,omitempty"`
+	HookEvents           []string            `json:"hook_events,omitempty"`
+	HookToolResults      []toolResultRecord  `json:"hook_tool_results,omitempty"`
+	Consolidated         []json.RawMessage   `json:"consolidated,omitempty"`
+	ToolLists            [][]string          `json:"tool_lists,omitempty"`
+	Notes                []noteSpec          `json:"notes,omitempty"`
+	ConsolidatorRequests [][]history.Message `json:"consolidator_requests,omitempty"`
 }
 
 // toTurn plays t the way a streaming provider does: text first, then one
@@ -455,12 +474,20 @@ type recordingProvider struct {
 	mu       sync.Mutex
 	sent     [][]history.Message
 	thinking []int
+	tools    [][]string
 }
 
 func (p *recordingProvider) GenerateStream(ctx context.Context, msgs []history.Message, reg *tools.Registry, ch chan<- agent.StreamEvent) (agent.LLMResult, error) {
+	names := []string{}
+	if reg != nil {
+		for _, t := range reg.All() {
+			names = append(names, t.Descriptor().Name)
+		}
+	}
 	p.mu.Lock()
 	p.sent = append(p.sent, append([]history.Message(nil), msgs...))
 	p.thinking = append(p.thinking, agent.ThinkingBudgetFromContext(ctx))
+	p.tools = append(p.tools, names)
 	p.mu.Unlock()
 	return p.inner.GenerateStream(ctx, msgs, reg, ch)
 }
@@ -473,6 +500,15 @@ func (p *recordingProvider) take() [][]history.Message {
 	if out == nil {
 		out = [][]history.Message{}
 	}
+	return out
+}
+
+// takeTools returns the tool names of each request since the last call.
+func (p *recordingProvider) takeTools() [][]string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.tools
+	p.tools = nil
 	return out
 }
 
@@ -570,6 +606,14 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	if err != nil {
 		return c, err
 	}
+	hooks := installHooks(loop, c)
+	notes, consolidatorLLM, err := installMemory(loop, c, st)
+	if err != nil {
+		return c, err
+	}
+	if err := installSelector(loop, c, reg); err != nil {
+		return c, err
+	}
 
 	labels := map[string]string{}
 	for _, action := range c.actions() {
@@ -580,12 +624,32 @@ func runAgentCase(c agentCase) (agentCase, error) {
 				events = append(events, ev)
 			}
 		}
+		if err := loop.Shutdown(context.Background()); err != nil {
+			return c, err
+		}
 		msgs, err := sessions.History(context.Background(), agentSessionKey)
 		if err != nil {
 			return c, err
 		}
 		learnCorrelation(msgs, labels)
 		run := agentRun{Events: make([]json.RawMessage, 0, len(events)), PeakInFlight: st.takePeak()}
+		hooks.take(&run)
+		if c.Selector != nil {
+			run.ToolLists = llm.takeTools()
+		}
+		if notes != nil {
+			stored, err := storedNotes(notes, c.Memory.SeedScope)
+			if err != nil {
+				return c, err
+			}
+			run.Notes = stored
+		}
+		if consolidatorLLM != nil {
+			run.ConsolidatorRequests = consolidatorLLM.take()
+			if len(run.ConsolidatorRequests) == 0 {
+				run.ConsolidatorRequests = nil
+			}
+		}
 		if startErr != nil {
 			run.StartError = startErr.Error()
 		}

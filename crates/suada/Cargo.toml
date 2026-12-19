@@ -19,6 +19,7 @@ suada-agent.workspace = true
 suada-core.workspace = true
 suada-history.workspace = true
 suada-llm.workspace = true
+suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
 
@@ -32,6 +33,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[example]]
 name = "tool_loop"
+required-features = ["fake"]
+
+[[example]]
+name = "hooks_memory"
 required-features = ["fake"]
 
 [package.metadata.docs.rs]

@@ -16,6 +16,7 @@ thiserror.workspace = true
 suada-agent.workspace = true
 suada-core.workspace = true
 suada-history.workspace = true
+suada-memory.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
 suada-llm = { workspace = true, features = ["fake"] }
 suada-anthropic.workspace = true

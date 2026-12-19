@@ -84,26 +84,38 @@ impl PlanModes {
         if tools.get(text::EXIT_PLAN_MODE).is_some() {
             return tools.specs();
         }
-        self.specs.get_or_init(|| {
-            let mut specs = tools.specs().to_vec();
-            // A constant that parses; the fallback keeps E4 without a panic.
-            if let Ok(parameters) =
-                RawValue::from_string(text::EXIT_PLAN_MODE_PARAMETERS.to_owned())
-            {
-                specs.push(ToolSpec::new(
-                    text::EXIT_PLAN_MODE,
-                    text::EXIT_PLAN_MODE_DESCRIPTION,
-                    parameters,
-                ));
-            }
-            specs
-        })
+        self.specs.get_or_init(|| with_plan_tool(tools))
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<String>> {
         // Each critical section is one set operation.
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// `tools`' definitions and `exit_plan_mode`'s.
+/// The tools a request in plan mode offers from `tools`, a subset of the
+/// agent's (a run's selection), built afresh: [`PlanModes`] caches only the
+/// agent's list.
+pub(crate) fn plan_specs_of(tools: &Registry) -> Vec<ToolSpec> {
+    if tools.get(text::EXIT_PLAN_MODE).is_some() {
+        return tools.specs().to_vec();
+    }
+    with_plan_tool(tools)
+}
+
+fn with_plan_tool(tools: &Registry) -> Vec<ToolSpec> {
+    let mut specs = Vec::with_capacity(tools.len() + 1);
+    specs.extend_from_slice(tools.specs());
+    // A constant that parses; the fallback keeps E4 without a panic.
+    if let Ok(parameters) = RawValue::from_string(text::EXIT_PLAN_MODE_PARAMETERS.to_owned()) {
+        specs.push(ToolSpec::new(
+            text::EXIT_PLAN_MODE,
+            text::EXIT_PLAN_MODE_DESCRIPTION,
+            parameters,
+        ));
+    }
+    specs
 }
 
 impl fmt::Debug for PlanModes {

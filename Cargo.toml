@@ -25,6 +25,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 tokio = { version = "1.54", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 suada-core = { path = "crates/suada-core", version = "0.0.0" }
@@ -32,6 +33,7 @@ suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
 suada-llm = { path = "crates/suada-llm", version = "0.0.0" }
 suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
 suada-history = { path = "crates/suada-history", version = "0.0.0" }
+suada-memory = { path = "crates/suada-memory", version = "0.0.0" }
 suada-agent = { path = "crates/suada-agent", version = "0.0.0" }
 
 [workspace.lints.rust]

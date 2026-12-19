@@ -49,6 +49,7 @@ use super::gate::{Ask, Prompt, Screened};
 use crate::anti_loop::Verdict;
 use crate::error::AgentError;
 use crate::hint::ToolErrorContext;
+use crate::hooks::ToolCallInfo;
 use crate::permission::Permission;
 use crate::sink::Sink;
 use crate::text;
@@ -849,6 +850,17 @@ impl<'a, S: Sink> Turn<'a, S> {
         correlation_id: String,
         outcome: Outcome,
     ) -> Message {
+        // The half that landed did land: a hook can replace the tool's
+        // degradation, not hide it (Go reports the tool's own).
+        let landed = outcome.as_ref().ok().and_then(|out| out.degraded.clone());
+        let outcome = self
+            .review_result(call, arguments, &correlation_id, outcome)
+            .map(|mut out| {
+                if out.degraded.is_none() {
+                    out.degraded = landed;
+                }
+                out
+            });
         let inline = self
             .inner
             .tools
@@ -884,6 +896,34 @@ impl<'a, S: Sink> Turn<'a, S> {
         };
         result.correlation_id = Some(correlation_id);
         result
+    }
+}
+
+impl<S: Sink> Turn<'_, S> {
+    /// Passes a finished call's outcome through the agent's tool-result
+    /// hooks, each given the last one's return.
+    fn review_result(
+        &self,
+        call: &ToolCall,
+        arguments: &str,
+        correlation_id: &str,
+        outcome: Outcome,
+    ) -> Outcome {
+        let hooks = &self.inner.hooks.on_tool_result;
+        if hooks.is_empty() {
+            return outcome;
+        }
+        let info = ToolCallInfo {
+            session_key: self.key,
+            call_id: &call.id,
+            correlation_id,
+            tool: &call.name,
+            arguments,
+            iteration: self.iteration,
+        };
+        hooks
+            .iter()
+            .fold(outcome, |outcome, hook| hook.on_tool_result(&info, outcome))
     }
 }
 
