@@ -542,9 +542,10 @@ impl fmt::Debug for Consolidator {
     }
 }
 
-/// Consolidations started after runs, owned by the agent: they outlive
-/// the run that started them, [`Agent::shutdown`](crate::Agent::shutdown)
-/// waits for them, and dropping the agent cancels those still running.
+/// Consolidations and behavior profiles started after runs, owned by the
+/// agent: they outlive the run that started them,
+/// [`Agent::shutdown`](crate::Agent::shutdown) waits for them, and
+/// dropping the agent cancels those still running.
 pub(crate) struct Background {
     tracker: TaskTracker,
     /// Made by the first consolidation: an agent without one never
@@ -582,9 +583,22 @@ impl fmt::Debug for Background {
 }
 
 impl Background {
-    /// Waits until no consolidation runs.
+    /// Waits until no background work runs.
     pub(crate) async fn idle(&self) {
         self.tracker.wait().await;
+    }
+
+    /// Runs `job` on `runtime`, tracked, until the agent is dropped.
+    pub(crate) fn spawn<F>(&self, job: F, runtime: &tokio::runtime::Handle)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let cancel = self.cancel.get_or_init(CancellationToken::new).clone();
+        let job = async move {
+            // A dropped agent reports nothing: nobody is left to hear it.
+            cancel.run_until_cancelled(job).await;
+        };
+        self.tracker.spawn_on(job, runtime);
     }
 }
 
@@ -617,16 +631,8 @@ impl Job {
         if !self.consolidator.should_fire(&self.scope) {
             return;
         }
-        let cancel = background
-            .cancel
-            .get_or_init(CancellationToken::new)
-            .clone();
         let span = spans::background_consolidation(run, &self.session_key, &self.scope);
-        let job = async move {
-            // A dropped agent reports nothing: nobody is left to hear it.
-            cancel.run_until_cancelled(self.run(&span)).await;
-        };
-        background.tracker.spawn_on(job, &runtime);
+        background.spawn(async move { self.run(&span).await }, &runtime);
     }
 
     /// Reads the transcript, consolidates and reports the outcome to the

@@ -25,7 +25,9 @@ pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
 };
 pub use repair::{INTERRUPTED_TOOL_RESULT, patch_dangling_tool_calls, safe_prefix_len};
-pub use session::{AsyncTask, InvalidKeyReason, Session, SessionError, SessionManager, TaskStatus};
+pub use session::{
+    AsyncTask, BehaviorProfile, InvalidKeyReason, Session, SessionError, SessionManager, TaskStatus,
+};
 pub use usage::TokenUsage;
 
 #[cfg(test)]

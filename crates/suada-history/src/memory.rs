@@ -5,7 +5,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use suada_core::{AsyncTask, BoxFuture, Message, SessionError, SessionManager, safe_prefix_len};
+use suada_core::{
+    AsyncTask, BehaviorProfile, BoxFuture, Message, SessionError, SessionManager, safe_prefix_len,
+};
 use tokio::time::Instant;
 
 use crate::catalog::{self, SessionCatalog, SessionMeta, SessionQuery};
@@ -68,6 +70,7 @@ struct Entry {
     updated_at: Option<SystemTime>,
     deleted_at: Option<SystemTime>,
     title: Option<String>,
+    profile: Option<BehaviorProfile>,
     used: Instant,
 }
 
@@ -79,6 +82,7 @@ impl Entry {
             updated_at: None,
             deleted_at: None,
             title: None,
+            profile: None,
             used,
         }
     }
@@ -185,11 +189,16 @@ impl InMemorySessions {
     }
 
     fn fork_now(&self, from: &str, at: usize, to: &str) -> Result<(), SessionError> {
-        let stored = self.stored(from).ok_or_else(|| SessionError::NotFound {
+        let source = self.lock().sessions.get_mut(from).and_then(|entry| {
+            entry.used = Instant::now();
+            Some((entry.messages.clone()?, entry.profile.clone()))
+        });
+        let (stored, profile) = source.ok_or_else(|| SessionError::NotFound {
             backend: BACKEND.into(),
             key: from.to_owned(),
         })?;
         let kept: Arc<[Message]> = stored_prefix(&self.prompt, &stored, at).into();
+        let kept_len = kept.len();
         let mut state = self.lock();
         // Under the lock, so a later write never stores an earlier time.
         let updated_at = self.clock.now();
@@ -197,6 +206,11 @@ impl InMemorySessions {
         *entry = Entry::new(entry.used);
         entry.messages = Some(kept);
         entry.updated_at = Some(updated_at);
+        // Every message the branch keeps was read, at most.
+        entry.profile = profile.map(|mut p| {
+            p.covered = p.covered.min(kept_len);
+            p
+        });
         Ok(())
     }
 
@@ -324,6 +338,40 @@ impl SessionManager for InMemorySessions {
         to: &'a str,
     ) -> BoxFuture<'a, Result<(), SessionError>> {
         Box::pin(async move { self.fork_now(from, at, to) })
+    }
+
+    fn profile<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<BehaviorProfile>, SessionError>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            Ok(state.sessions.get_mut(key).and_then(|entry| {
+                entry.used = Instant::now();
+                entry.profile.clone()
+            }))
+        })
+    }
+
+    fn save_profile<'a>(
+        &'a self,
+        key: &'a str,
+        profile: &'a BehaviorProfile,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        Box::pin(async move {
+            // An empty profile is none, as in the file store.
+            let profile = (!profile.text.is_empty()).then(|| profile.clone());
+            let mut state = self.lock();
+            // Only for a saved session: a summary that ends after a delete
+            // must not bring the session back.
+            if let Some(entry) = state.sessions.get_mut(key)
+                && entry.messages.is_some()
+            {
+                entry.used = Instant::now();
+                entry.profile = profile;
+            }
+            Ok(())
+        })
     }
 }
 

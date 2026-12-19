@@ -66,7 +66,7 @@ pub trait SessionManager: Send + Sync {
     /// the original.
     ///
     /// The provided method saves the prefix [`history`](Self::history)
-    /// returns.
+    /// returns, then the [profile](Self::profile), if there is one.
     ///
     /// # Errors
     ///
@@ -96,8 +96,80 @@ pub trait SessionManager: Send + Sync {
             let kept = history
                 .get(..safe_prefix_len(&history, at))
                 .unwrap_or_default();
-            self.save_history(to, kept).await
+            self.save_history(to, kept).await?;
+            let profile = match self.profile(from).await {
+                Ok(profile) => profile,
+                Err(SessionError::Unsupported { .. }) => None,
+                Err(err) => return Err(err),
+            };
+            match profile {
+                // Every message the branch keeps was read, at most.
+                Some(mut profile) => {
+                    profile.covered = profile.covered.min(kept.len());
+                    self.save_profile(to, &profile).await
+                }
+                None => Ok(()),
+            }
         })
+    }
+
+    /// The [behavior profile](BehaviorProfile) of `key`, if one was saved.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Unsupported`] from the provided method (a store
+    /// without profiles), and the store's errors.
+    fn profile<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<BehaviorProfile>, SessionError>> {
+        let _ = key;
+        Box::pin(std::future::ready(Err(SessionError::Unsupported {
+            operation: "profile",
+        })))
+    }
+
+    /// Replaces the behavior profile of `key`, atomically as
+    /// [`save_history`](Self::save_history). The history is left as it is.
+    /// A session with no saved history gets none: a summary finishing
+    /// after its session was deleted does not bring it back.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Unsupported`] from the provided method, and the
+    /// store's errors.
+    fn save_profile<'a>(
+        &'a self,
+        key: &'a str,
+        profile: &'a BehaviorProfile,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        let _ = (key, profile);
+        Box::pin(std::future::ready(Err(SessionError::Unsupported {
+            operation: "save_profile",
+        })))
+    }
+}
+
+/// What a model learned about the user of a session: their style, depth,
+/// interests and the answers they prefer, merged across the session's
+/// runs. An agent with a profile summarizer joins it to the system prompt
+/// of every request; it is never part of the stored history.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BehaviorProfile {
+    /// The profile, a paragraph.
+    pub text: String,
+    /// How many messages of the history the profile has read: the next
+    /// summary reads from there.
+    pub covered: usize,
+}
+
+impl BehaviorProfile {
+    /// A profile reading `text` that has read `covered` messages.
+    pub fn new(text: impl Into<String>, covered: usize) -> Self {
+        Self {
+            text: text.into(),
+            covered,
+        }
     }
 }
 
@@ -147,6 +219,21 @@ macro_rules! forward_session_manager {
             ) -> BoxFuture<'a, Result<(), SessionError>> {
                 (**self).fork(from, at, to)
             }
+
+            fn profile<'a>(
+                &'a self,
+                key: &'a str,
+            ) -> BoxFuture<'a, Result<Option<BehaviorProfile>, SessionError>> {
+                (**self).profile(key)
+            }
+
+            fn save_profile<'a>(
+                &'a self,
+                key: &'a str,
+                profile: &'a BehaviorProfile,
+            ) -> BoxFuture<'a, Result<(), SessionError>> {
+                (**self).save_profile(key, profile)
+            }
         }
     };
 }
@@ -154,8 +241,8 @@ macro_rules! forward_session_manager {
 forward_session_manager!(Arc<S>);
 forward_session_manager!(Box<S>);
 
-/// A [`SessionManager`] call failed. `backend` names the store and prefixes
-/// the message.
+/// A [`SessionManager`] call failed. Where there is a `backend`, it names
+/// the store and prefixes the message.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SessionError {
@@ -185,6 +272,12 @@ pub enum SessionError {
         key: String,
         /// Why.
         reason: InvalidKeyReason,
+    },
+    /// The store does not offer this operation.
+    #[error("core: the session store does not support {operation}")]
+    Unsupported {
+        /// The operation, as the trait names it.
+        operation: &'static str,
     },
 }
 

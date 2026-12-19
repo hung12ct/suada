@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use suada_core::{AsyncTask, InvalidKeyReason, Message, SessionError, SessionManager};
+use suada_core::{
+    AsyncTask, BehaviorProfile, InvalidKeyReason, Message, SessionError, SessionManager,
+};
 
 use super::*;
 use crate::{SessionCatalog, SessionQuery};
@@ -388,5 +390,92 @@ async fn title_and_task_writes_racing_keep_the_messages() {
             .as_str()
             .unwrap()
             .starts_with("title ")
+    );
+}
+
+#[tokio::test]
+async fn profiles_live_in_go_s_behavior_field() {
+    let dir = TempDir::new();
+    let store = FileSessions::new(&dir.0);
+    store
+        .save_history("s", &[Message::user("a")])
+        .await
+        .unwrap();
+    let before = dir.json("s")["updated_at"].clone();
+    store
+        .save_profile("s", &BehaviorProfile::new("terse", 1))
+        .await
+        .unwrap();
+    let file = dir.json("s");
+    assert_eq!(file["behavior"], "terse");
+    assert_eq!(file["behavior_covered"], 1);
+    assert_eq!(file["updated_at"], before, "a profile is not activity");
+
+    store.fork("s", 1, "f").await.unwrap();
+    let forked = FileSessions::new(&dir.0).profile("f").await.unwrap();
+    assert_eq!(forked, Some(BehaviorProfile::new("terse", 1)));
+
+    store
+        .save_profile("s", &BehaviorProfile::new("", 3))
+        .await
+        .unwrap();
+    let file = dir.json("s");
+    assert!(
+        file.get("behavior").is_none() && file.get("behavior_covered").is_none(),
+        "{file}"
+    );
+}
+
+#[tokio::test]
+async fn a_go_behavior_reads_as_a_profile_that_has_read_nothing() {
+    let dir = TempDir::new();
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let go = r#"{"session": {"key": "s", "messages": []}, "behavior": "Likes Go.", "updated_at": "2026-01-01T00:00:00Z"}"#;
+    std::fs::write(dir.file("s"), go).unwrap();
+    let profile = FileSessions::new(&dir.0).profile("s").await.unwrap();
+    assert_eq!(profile, Some(BehaviorProfile::new("Likes Go.", 0)));
+}
+
+#[tokio::test]
+async fn a_profile_for_a_deleted_session_writes_no_file() {
+    let dir = TempDir::new();
+    let store = FileSessions::new(&dir.0);
+    store
+        .save_history("s", &[Message::user("a")])
+        .await
+        .unwrap();
+    store.delete("s").await.unwrap();
+    store
+        .save_profile("s", &BehaviorProfile::new("p", 1))
+        .await
+        .unwrap();
+    assert!(!dir.file("s").exists());
+    // A title-only file has no history either.
+    store.set_title("t", Some("x")).await.unwrap();
+    store
+        .save_profile("t", &BehaviorProfile::new("p", 1))
+        .await
+        .unwrap();
+    assert!(dir.json("t").get("behavior").is_none());
+}
+
+#[tokio::test]
+async fn a_fork_s_profile_has_read_no_more_than_the_fork_keeps() {
+    let dir = TempDir::new();
+    let store = FileSessions::new(&dir.0);
+    let msgs = [
+        Message::user("a"),
+        Message::assistant("b"),
+        Message::user("c"),
+    ];
+    store.save_history("s", &msgs).await.unwrap();
+    store
+        .save_profile("s", &BehaviorProfile::new("p", 3))
+        .await
+        .unwrap();
+    store.fork("s", 2, "f").await.unwrap();
+    assert_eq!(
+        store.profile("f").await.unwrap(),
+        Some(BehaviorProfile::new("p", 2))
     );
 }

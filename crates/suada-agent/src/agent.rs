@@ -28,6 +28,7 @@ use crate::hooks::{
 };
 use crate::memory::{Background, Consolidator, Memory, MemoryConfig, MemoryScope};
 use crate::permission::PermissionPolicy;
+use crate::profile::ProfileSummarizer;
 use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
 use crate::session_lock::SessionLocks;
@@ -115,6 +116,8 @@ pub(crate) struct MemoryWiring {
     pub(crate) notes: Option<Memory>,
     pub(crate) scope: Option<Box<dyn MemoryScope>>,
     pub(crate) consolidator: Option<Arc<Consolidator>>,
+    /// Keeps each session's behavior profile; not scoped like the notes.
+    pub(crate) profiles: Option<Arc<ProfileSummarizer>>,
     pub(crate) background: Background,
 }
 
@@ -142,6 +145,7 @@ impl fmt::Debug for MemoryWiring {
             .field("notes", &self.notes)
             .field("scope", &self.scope.is_some())
             .field("consolidator", &self.consolidator)
+            .field("profiles", &self.profiles)
             .field("background", &self.background)
             .finish()
     }
@@ -277,9 +281,11 @@ impl Agent {
         RunStream::new(Box::pin(run.instrument(Span::current())), queue)
     }
 
-    /// Waits until the memory consolidations that runs started in the
-    /// background (see [`AgentBuilder::memory_consolidator`]) have
-    /// finished, those started meanwhile included (Go's `Shutdown`). Call
+    /// Waits until the memory consolidations and behavior profiles that
+    /// runs started in the background (see
+    /// [`AgentBuilder::memory_consolidator`] and
+    /// [`AgentBuilder::profile_summarizer`]) have finished, those started
+    /// meanwhile included (Go's `Shutdown`). Call
     /// it before the process exits, after new runs have stopped: the tokio
     /// runtime drops background work when it shuts down, and dropping the
     /// agent cancels it. It stops nothing and the agent stays usable;
@@ -927,6 +933,24 @@ impl AgentBuilder {
     /// nor does one without a tokio runtime (a warning says so).
     pub fn memory_consolidator(mut self, consolidator: Consolidator) -> Self {
         self.memory.consolidator = Some(Arc::new(consolidator));
+        self
+    }
+
+    /// Keeps a [behavior profile](suada_core::BehaviorProfile) of each
+    /// session's user: each run reads the session's profile once and adds
+    /// it to the system prompt of every request it sends (after the
+    /// markers the agent looks for there, so a profile quoting one changes
+    /// nothing), never to the stored history; a run that saved enough new
+    /// messages starts a summary that updates it, in the background as for
+    /// a [consolidation](Self::memory_consolidator). The session store
+    /// must keep profiles (`SessionManager::profile` and `save_profile`):
+    /// both stores of `suada-history` do; with one that does not, a
+    /// warning says so once and nothing else happens. A profile that
+    /// cannot be read or written is logged and the run goes on. Profiles
+    /// are read only with a summarizer set, those Go wrote included. Off
+    /// by default.
+    pub fn profile_summarizer(mut self, summarizer: ProfileSummarizer) -> Self {
+        self.memory.profiles = Some(Arc::new(summarizer));
         self
     }
 

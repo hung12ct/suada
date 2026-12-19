@@ -42,6 +42,7 @@ use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
 use crate::hooks::{LlmCall, RetryAttempt, RunKind, RunStart};
 use crate::memory::Job;
+use crate::profile;
 use crate::sink::Sink;
 use crate::spans;
 use crate::text;
@@ -98,6 +99,13 @@ pub(crate) struct Turn<'a, S> {
     /// The memory notes every request merges into its system prompt;
     /// empty without any.
     notes: String,
+    /// What the session's behavior profile adds to every request (empty
+    /// without one), and how many messages it has read: read at run start
+    /// when a profile summarizer is set, `None` when it could not be.
+    profile_block: String,
+    profile_covered: Option<usize>,
+    /// How many messages the run's last save stored.
+    saved_len: usize,
     /// The tools the selector picked for this run, if it picked.
     offered: Option<Arc<Offered>>,
     /// The run got past its start: its history loaded and its turn stored.
@@ -116,6 +124,16 @@ impl<S> Turn<'_, S> {
             return;
         }
         let wiring = &self.inner.memory;
+        if let (Some(summarizer), Some(covered)) = (&wiring.profiles, self.profile_covered) {
+            let job = profile::Job {
+                summarizer,
+                sessions: &self.inner.sessions,
+                session_key: self.key,
+                saved: self.saved_len,
+                covered,
+            };
+            job.fire(&wiring.background, &self.span);
+        }
         let (Some(consolidator), Some(scope)) = (&wiring.consolidator, self.scope.take()) else {
             return;
         };
@@ -171,6 +189,9 @@ impl<'a, S: Sink> Turn<'a, S> {
             plan_mode: false,
             scope: None,
             notes: String::new(),
+            profile_block: String::new(),
+            profile_covered: None,
+            saved_len: 0,
             offered: None,
             started: false,
             span: Span::none(),
@@ -253,10 +274,36 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(())
     }
 
+    /// Reads the session's behavior profile, once per run, when a profile
+    /// summarizer is set. A store that fails reads none, and the run starts
+    /// no summary: one could not see what the profile has read.
+    async fn load_profile(&mut self) {
+        let Some(summarizer) = &self.inner.memory.profiles else {
+            return;
+        };
+        match self.inner.sessions.profile(self.key).await {
+            Ok(profile) => {
+                let profile = profile.filter(|p| !p.text.is_empty());
+                self.profile_covered = Some(profile.as_ref().map_or(0, |p| p.covered));
+                self.profile_block = profile
+                    .as_ref()
+                    .map(profile::prompt_block)
+                    .unwrap_or_default();
+            }
+            Err(err) if profile::is_unsupported(&err) => summarizer.warn_unsupported(),
+            Err(err) => tracing::warn!(
+                session_key = self.key,
+                error = &err as &dyn std::error::Error,
+                "agent: behavior profile not read"
+            ),
+        }
+    }
+
     /// Resolves the memory scope and reads its notes, once per run, when
     /// memory is set; announces what loaded. A scope of `None` leaves
     /// memory alone, unannounced (Go: fail-closed).
     async fn load_memory(&mut self) {
+        self.load_profile().await;
         let wiring = &self.inner.memory;
         if !wiring.is_set() {
             return;
@@ -641,8 +688,9 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// whether its system messages already hold the soft-landing hint.
     /// What the derivation trimmed or left out is in the report.
     ///
-    /// Every marker is looked for before the notes join: notes are
-    /// model-written, and one quoting a marker must not switch a hint off.
+    /// Every marker is looked for before the profile and the notes join:
+    /// both are model-written, and one quoting a marker must not switch a
+    /// hint off.
     fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report, bool) {
         let policy = self.inner.context.policy;
         let (mut request, report) = Request::derive(history, policy, self.iteration);
@@ -650,7 +698,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         let chaining = self.inner.chaining_hint && !request.system_mentions(text::CHAINING_MARKER);
         let plan = self.plan_mode && !request.system_mentions(text::PLAN_MODE_SENTINEL);
         let landing_marked = request.system_mentions(text::SOFT_LANDING_SENTINEL);
-        // First, as Go merges the notes before the other head hints.
+        // The profile, then the notes, as Go reads the profile into the
+        // stored prompt and merges the notes before the other head hints.
+        // A folded compaction summary comes before the profile here (Go:
+        // after), so the profile stays outside the summary's frame.
+        if !self.profile_block.is_empty() {
+            request.join_system(&self.profile_block);
+        }
         if !self.notes.is_empty() {
             request.join_system(&self.notes);
         }
@@ -916,12 +970,14 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(())
     }
 
-    pub(super) async fn save(&self, history: &[Message]) -> Result<(), AgentError> {
+    pub(super) async fn save(&mut self, history: &[Message]) -> Result<(), AgentError> {
         self.inner
             .sessions
             .save_history(self.key, history)
             .await
-            .map_err(AgentError::SaveHistory)
+            .map_err(AgentError::SaveHistory)?;
+        self.saved_len = history.len();
+        Ok(())
     }
 }
 

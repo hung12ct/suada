@@ -185,6 +185,14 @@ pub(crate) fn background_consolidation(run: &Span, session_key: &str, scope: &st
     span
 }
 
+/// The span of a behavior-profile summary started after `run`: a root
+/// that follows from it, as a consolidation's.
+pub(crate) fn background_profile(run: &Span, session_key: &str) -> Span {
+    let span = tracing::info_span!(parent: None, "agent.profile", session_key);
+    span.follows_from(run);
+    span
+}
+
 /// Records how many notes a consolidation's scope held before it.
 pub(crate) fn notes_before(span: &Span, before: usize) {
     span.record("before", before);

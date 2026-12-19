@@ -79,6 +79,10 @@ pub(crate) struct Record<'a> {
     async_tasks: Option<BTreeMap<String, AsyncTask>>,
     #[serde(default)]
     pub(crate) behavior: Option<String>,
+    /// Ours: how many messages the behavior summary has read. Go neither
+    /// reads nor keeps it.
+    #[serde(default)]
+    pub(crate) behavior_covered: Option<usize>,
     #[serde(default, with = "suada_core::rfc3339")]
     pub(crate) updated_at: Option<SystemTime>,
     #[serde(default, with = "suada_core::rfc3339")]
@@ -102,6 +106,9 @@ impl<'a> Record<'a> {
         // Go writes "" for no behavior or title only by omitting it; read
         // an empty one as none all the same.
         record.behavior = record.behavior.filter(|b| !b.is_empty());
+        if record.behavior.is_none() {
+            record.behavior_covered = None;
+        }
         record.title = record.title.filter(|t| !t.is_empty());
         Ok(record)
     }
@@ -143,6 +150,8 @@ pub(crate) struct RecordOut<'a> {
     pub(crate) session: SessionOut<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) behavior: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) behavior_covered: Option<usize>,
     /// Go writes it always.
     #[serde(with = "suada_core::rfc3339")]
     pub(crate) updated_at: Option<SystemTime>,

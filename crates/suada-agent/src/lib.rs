@@ -120,6 +120,7 @@ mod hint;
 mod hooks;
 mod memory;
 mod permission;
+mod profile;
 mod reflect;
 mod retry;
 mod session_lock;
@@ -147,6 +148,7 @@ pub use memory::{
     ConsolidateError, Consolidation, Consolidator, FirePolicy, MemoryConfig, MemoryScope,
 };
 pub use permission::{Permission, PermissionPolicy, PermissionRules};
+pub use profile::ProfileSummarizer;
 pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
 pub use retry::RetryPolicy;
 pub use sink::RunStream;

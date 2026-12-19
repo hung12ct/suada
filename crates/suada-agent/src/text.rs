@@ -465,6 +465,29 @@ pub(crate) fn selector_failed(error: &str) -> String {
     format!("Tool selector error, falling back to full registry: {error}")
 }
 
+/// The system prompt of a behavior-profile summary (Go's
+/// `SummaryProvider`).
+pub(crate) const PROFILE_PROMPT: &str =
+    "You are a behavioral analyst maintaining a running user preference profile.
+
+Given:
+1. An existing profile (may be empty on first run)
+2. New conversation messages since the last update
+
+Your job: merge new evidence into the existing profile, updating or adding insights.
+Output a single updated paragraph (max 150 words) covering:
+- Communication style (detailed vs concise, formal vs casual)
+- Technical depth (expert, intermediate, beginner)
+- Topics of interest or domain focus
+- Recurring patterns or pet peeves
+- Preferred response format (code, prose, bullets)
+
+Preserve confirmed previous insights. Override only if new evidence contradicts them.
+Be specific and actionable — this is injected into the AI system prompt.";
+
+/// What a behavior profile follows in the system prompt (Go's).
+pub(crate) const PROFILE_HEADER: &str = "\n\n[USER BEHAVIORAL PROFILE & LONG-TERM MEMORY]: ";
+
 #[cfg(test)]
 mod tests {
     use super::*;

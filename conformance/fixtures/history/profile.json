@@ -1,0 +1,157 @@
+{
+  "name": "profile",
+  "kind": "history.profile",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "every": 10,
+    "first_at": 20,
+    "read_system": "You are helpful.\n\n[USER BEHAVIORAL PROFILE & LONG-TERM MEMORY]: profile 5",
+    "requests": [
+      {
+        "name": "first",
+        "messages": [
+          {
+            "role": "system",
+            "content": "prompt"
+          },
+          {
+            "role": "user",
+            "content": "Keep answers short."
+          },
+          {
+            "role": "assistant",
+            "content": "OK."
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "user",
+            "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ],
+        "previous": "",
+        "reply": [
+          "  Prefers ",
+          "terse answers.  "
+        ],
+        "called": true,
+        "system": "You are a behavioral analyst maintaining a running user preference profile.\n\nGiven:\n1. An existing profile (may be empty on first run)\n2. New conversation messages since the last update\n\nYour job: merge new evidence into the existing profile, updating or adding insights.\nOutput a single updated paragraph (max 150 words) covering:\n- Communication style (detailed vs concise, formal vs casual)\n- Technical depth (expert, intermediate, beginner)\n- Topics of interest or domain focus\n- Recurring patterns or pet peeves\n- Preferred response format (code, prose, bullets)\n\nPreserve confirmed previous insights. Override only if new evidence contradicts them.\nBe specific and actionable — this is injected into the AI system prompt.",
+        "user": "NEW MESSAGES TO ANALYZE:\n[USER]: Keep answers short.\n[AI]: OK.\n[AI]: \n[TOOL]: result of c1\n[USER]: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...\n",
+        "max_tokens": 200,
+        "result": "Prefers terse answers."
+      },
+      {
+        "name": "merge",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Use Rust."
+          },
+          {
+            "role": "assistant",
+            "content": "Sure."
+          }
+        ],
+        "previous": "Likes Go.",
+        "reply": [
+          "Likes Go and Rust."
+        ],
+        "called": true,
+        "system": "You are a behavioral analyst maintaining a running user preference profile.\n\nGiven:\n1. An existing profile (may be empty on first run)\n2. New conversation messages since the last update\n\nYour job: merge new evidence into the existing profile, updating or adding insights.\nOutput a single updated paragraph (max 150 words) covering:\n- Communication style (detailed vs concise, formal vs casual)\n- Technical depth (expert, intermediate, beginner)\n- Topics of interest or domain focus\n- Recurring patterns or pet peeves\n- Preferred response format (code, prose, bullets)\n\nPreserve confirmed previous insights. Override only if new evidence contradicts them.\nBe specific and actionable — this is injected into the AI system prompt.",
+        "user": "EXISTING PROFILE:\nLikes Go.\n\nNEW MESSAGES TO ANALYZE:\n[USER]: Use Rust.\n[AI]: Sure.\n",
+        "max_tokens": 200,
+        "result": "Likes Go and Rust."
+      },
+      {
+        "name": "only_system",
+        "messages": [
+          {
+            "role": "system",
+            "content": "prompt"
+          }
+        ],
+        "previous": "Kept.",
+        "reply": null,
+        "called": false,
+        "result": "Kept."
+      },
+      {
+        "name": "no_messages",
+        "messages": null,
+        "previous": "Kept.",
+        "reply": null,
+        "called": false,
+        "result": "Kept."
+      }
+    ],
+    "system_prompt": "You are helpful.",
+    "triggers": [
+      {
+        "len": 5,
+        "fired": false
+      },
+      {
+        "len": 19,
+        "fired": false
+      },
+      {
+        "len": 20,
+        "fired": true
+      },
+      {
+        "len": 25,
+        "fired": false
+      },
+      {
+        "len": 29,
+        "fired": false
+      },
+      {
+        "len": 30,
+        "fired": true,
+        "from": 20,
+        "previous": "profile 1"
+      },
+      {
+        "len": 39,
+        "fired": false
+      },
+      {
+        "len": 40,
+        "fired": true,
+        "from": 30,
+        "previous": "profile 2"
+      },
+      {
+        "len": 52,
+        "fired": true,
+        "from": 40,
+        "previous": "profile 3"
+      },
+      {
+        "len": 61,
+        "fired": false
+      },
+      {
+        "len": 62,
+        "fired": true,
+        "from": 52,
+        "previous": "profile 4"
+      }
+    ]
+  }
+}

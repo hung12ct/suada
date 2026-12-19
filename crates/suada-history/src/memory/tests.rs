@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use futures_executor::block_on;
-use suada_core::{AsyncTask, Compaction, Message, SessionError, SessionManager, ToolCall};
+use suada_core::{
+    AsyncTask, BehaviorProfile, Compaction, Message, SessionError, SessionManager, ToolCall,
+};
 
 use super::*;
 use crate::{SessionCatalog, SessionQuery};
@@ -263,4 +265,63 @@ fn delete_removes_everything_and_missing_is_fine() {
         [Message::system("p")]
     );
     assert!(block_on(store.async_tasks("s")).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn profiles_are_kept_copied_by_forks_and_cleared_by_an_empty_one() {
+    let store = InMemorySessions::new();
+    assert_eq!(store.profile("s").await.unwrap(), None);
+    store
+        .save_history("s", &[Message::user("a"), Message::assistant("b")])
+        .await
+        .unwrap();
+    let profile = BehaviorProfile::new("terse", 2);
+    store.save_profile("s", &profile).await.unwrap();
+    assert_eq!(store.profile("s").await.unwrap(), Some(profile));
+    store.fork("s", 1, "f").await.unwrap();
+    // The branch keeps one message: the profile has read that one.
+    let forked = BehaviorProfile::new("terse", 1);
+    assert_eq!(store.profile("f").await.unwrap(), Some(forked));
+    store
+        .save_profile("s", &BehaviorProfile::new("", 9))
+        .await
+        .unwrap();
+    assert_eq!(store.profile("s").await.unwrap(), None);
+    assert_eq!(
+        store.history("s").await.unwrap().len(),
+        2,
+        "the history stays"
+    );
+}
+
+#[tokio::test]
+async fn a_profile_for_a_session_not_saved_is_not_kept() {
+    let store = InMemorySessions::new();
+    store
+        .save_profile("gone", &BehaviorProfile::new("p", 2))
+        .await
+        .unwrap();
+    assert_eq!(store.profile("gone").await.unwrap(), None);
+    let listed = store.query("", &SessionQuery::default()).await.unwrap();
+    assert_eq!(listed, []);
+}
+
+#[tokio::test]
+async fn a_fork_s_profile_has_read_no_more_than_the_fork_keeps() {
+    let store = InMemorySessions::new();
+    let msgs = [
+        Message::user("a"),
+        Message::assistant("b"),
+        Message::user("c"),
+    ];
+    store.save_history("s", &msgs).await.unwrap();
+    store
+        .save_profile("s", &BehaviorProfile::new("p", 3))
+        .await
+        .unwrap();
+    store.fork("s", 2, "f").await.unwrap();
+    assert_eq!(
+        store.profile("f").await.unwrap(),
+        Some(BehaviorProfile::new("p", 2))
+    );
 }

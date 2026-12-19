@@ -33,6 +33,10 @@ name = "sessions"
 path = "sessions.rs"
 
 [[example]]
+name = "profile"
+path = "profile.rs"
+
+[[example]]
 name = "openai_compat"
 path = "openai_compat.rs"
 

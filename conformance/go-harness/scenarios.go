@@ -13,6 +13,7 @@ func scenarios() []scenario {
 		{Dir: "history", Name: "catalog", Kind: "history.catalog", Run: historyCatalog},
 		{Dir: "history", Name: "file_formats", Kind: "history.file_formats", Run: historyFileFormats},
 		{Dir: "history", Name: "prompt_version", Kind: "history.prompt_version", Run: historyPromptVersion},
+		{Dir: "history", Name: "profile", Kind: "history.profile", Run: historyProfile},
 		{Dir: "core", Name: "messages", Kind: "core.messages", Run: coreMessages},
 		{Dir: "core", Name: "events", Kind: "core.events", Run: coreEvents},
 		{Dir: "tools", Name: "schema_for", Kind: "tools.schema_for", Run: toolsSchemaFor},

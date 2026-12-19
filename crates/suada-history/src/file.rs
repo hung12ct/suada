@@ -12,7 +12,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use serde_json::value::RawValue;
-use suada_core::{AsyncTask, BoxFuture, InvalidKeyReason, Message, SessionError, SessionManager};
+use suada_core::{
+    AsyncTask, BehaviorProfile, BoxFuture, InvalidKeyReason, Message, SessionError, SessionManager,
+};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use self::disk::{DiskError, Record, RecordOut, SessionOut};
@@ -32,8 +34,9 @@ const LOCK_STRIPES: usize = 64;
 /// other saved, and this one reads legacy bare-`Session` files too. A file
 /// this store makes for a title or tasks before the first save holds no
 /// history (`"messages": null`); Go lists such a file with no messages.
-/// The behavior summary Go keeps in a file is kept and copied by forks; it
-/// is not read into the prompt. It is also a [`SessionCatalog`].
+/// The [behavior profile](BehaviorProfile) is Go's `behavior` field, so
+/// either library reads the other's; forks copy it. It is also a
+/// [`SessionCatalog`].
 ///
 /// Every call reads the file, so several of these stores, in one process
 /// or several, can share the directory and see each other's writes (Go's
@@ -211,6 +214,7 @@ impl FileSessions {
                     async_tasks: &tasks,
                 },
                 behavior: record.behavior.as_deref(),
+                behavior_covered: record.behavior.as_ref().and(record.behavior_covered),
                 updated_at: record.updated_at,
                 deleted_at: record.deleted_at,
                 title: record.title.as_deref(),
@@ -408,6 +412,50 @@ impl SessionManager for FileSessions {
         })
     }
 
+    fn profile<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<BehaviorProfile>, SessionError>> {
+        Box::pin(async move {
+            let path = self.path(key)?;
+            blocking(move || {
+                let Some(bytes) = disk::read(&path)? else {
+                    return Ok(None);
+                };
+                let record = Record::parse(&path, &bytes)?;
+                let covered = record.behavior_covered.unwrap_or_default();
+                Ok(record
+                    .behavior
+                    .map(|text| BehaviorProfile::new(text, covered)))
+            })
+            .await
+        })
+    }
+
+    /// Writes the profile to Go's `behavior` field, which Go reads into
+    /// its prompt, and how much it has read to a field of ours. The update
+    /// time stays: a profile is not activity in the session.
+    fn save_profile<'a>(
+        &'a self,
+        key: &'a str,
+        profile: &'a BehaviorProfile,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        let profile = profile.clone();
+        Box::pin(async move {
+            self.update(key, move |record, _, _| {
+                // Only for a saved session: a summary that ends after a
+                // delete must not bring the session back.
+                record.messages()?;
+                let empty = profile.text.is_empty();
+                record.behavior = (!empty).then_some(profile.text);
+                record.behavior_covered = (!empty).then_some(profile.covered);
+                Some(Update::default())
+            })
+            .await
+            .map(drop)
+        })
+    }
+
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>> {
         Box::pin(async move {
             let path = self.path(key)?;
@@ -429,7 +477,7 @@ impl SessionManager for FileSessions {
         Box::pin(async move {
             let source = self.path(from)?;
             let prompt = self.prompt.clone();
-            let (kept, behavior) = blocking(move || {
+            let (kept, behavior, covered) = blocking(move || {
                 let Some(bytes) = disk::read(&source)? else {
                     return Ok(None);
                 };
@@ -439,9 +487,12 @@ impl SessionManager for FileSessions {
                 };
                 let stored: Vec<Message> =
                     serde_json::from_str(raw.get()).map_err(|e| DiskError::corrupt(&source, &e))?;
-                let kept = serde_json::value::to_raw_value(stored_prefix(&prompt, &stored, at))
+                let prefix = stored_prefix(&prompt, &stored, at);
+                let kept = serde_json::value::to_raw_value(prefix)
                     .map_err(|e| DiskError::encode(&source, &e))?;
-                Ok(Some((kept, record.behavior)))
+                // Every message the branch keeps was read, at most.
+                let covered = record.behavior_covered.map(|c| c.min(prefix.len()));
+                Ok(Some((kept, record.behavior, covered)))
             })
             .await?
             .ok_or_else(|| SessionError::NotFound {
@@ -452,6 +503,7 @@ impl SessionManager for FileSessions {
                 *record = Record::default();
                 tasks.clear();
                 record.behavior = behavior;
+                record.behavior_covered = covered;
                 record.updated_at = Some(at.now);
                 Some(Update {
                     messages: Some(kept),
