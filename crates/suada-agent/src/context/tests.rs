@@ -47,11 +47,13 @@ fn hints_are_undone_whichever_way_they_went_in() {
     let mut history = original.clone();
     {
         let (mut req, _) = Request::derive(&mut history, Policy::default(), 0);
-        req.merge_system("hint", "<marker>");
+        req.merge_system("hint <marker>", "<marker>");
+        // A hint whose marker is already there stays out; another joins.
         req.merge_system("again", "<marker>");
+        req.merge_system("more", "<other>");
         req.append(Message::system("tail"));
         req.stamp_cache();
-        assert_eq!(contents(&req), ["s\n\nhint", "u", "tail"]);
+        assert_eq!(contents(&req), ["s\n\nhint <marker>\n\nmore", "u", "tail"]);
         assert!(req[0].cache_hint);
     }
     assert_eq!(history, original);
@@ -73,9 +75,10 @@ fn hints_are_undone_whichever_way_they_went_in() {
     {
         let (mut req, _) = Request::derive(&mut bare, Policy::default(), 0);
         req.merge_system("hint", "<marker>");
+        req.merge_system("more", "<other>");
         req.append(Message::system("tail"));
         req.stamp_cache();
-        assert_eq!(contents(&req), ["hint", "u", "tail"]);
+        assert_eq!(contents(&req), ["hint\n\nmore", "u", "tail"]);
         assert!(req[0].cache_hint);
     }
     assert_eq!(bare, [Message::user("u")]);

@@ -21,7 +21,7 @@ pub use llm::{
 pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
 };
-pub use repair::{INTERRUPTED_TOOL_RESULT, patch_dangling_tool_calls};
+pub use repair::{INTERRUPTED_TOOL_RESULT, patch_dangling_tool_calls, safe_prefix_len};
 pub use session::{AsyncTask, Session, SessionError, SessionManager, TaskStatus};
 pub use usage::TokenUsage;
 

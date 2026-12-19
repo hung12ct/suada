@@ -65,6 +65,31 @@ pub(crate) mod duration_nanos {
 }
 
 /// Go encodes a nil slice as `null`; read it as empty.
+/// An optional index, written `-1` when absent, as Go writes a missing
+/// index.
+pub(crate) mod index_or_minus_one {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[expect(
+        clippy::ref_option,
+        reason = "serde's `with` passes the field by reference"
+    )]
+    pub(crate) fn serialize<S: Serializer>(
+        index: &Option<usize>,
+        ser: S,
+    ) -> Result<S::Ok, S::Error> {
+        match index {
+            Some(i) => ser.serialize_u64(*i as u64),
+            None => ser.serialize_i64(-1),
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Option<usize>, D::Error> {
+        let raw = i64::deserialize(de)?;
+        Ok(usize::try_from(raw).ok())
+    }
+}
+
 pub(crate) fn null_as_default<'de, D, T>(de: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

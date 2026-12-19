@@ -1,4 +1,4 @@
-//! Phase 4a–4f gate: the agent loop streams the same events, sends the
+//! Phase 4a–4g gate: the agent loop streams the same events, sends the
 //! same requests and stores the same history as the Go reference's
 //! `AgentLoop`, including concurrent tool waves, call caps, speculative
 //! tool execution, model-call retry, tool chaining through `<output_of:>`
@@ -7,7 +7,9 @@
 //! request derivation: trimming, the token budget, the history window,
 //! compaction (the summarizer's requests compared too), dynamic context,
 //! the system cache breakpoint, the run-cost rollup, the token budget and
-//! the thinking budget each request carries.
+//! the thinking budget each request carries, the permission policy, the
+//! approval gate (deferred approvals and resume included), continue,
+//! regenerate and plan mode.
 //!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
@@ -15,8 +17,8 @@
 //! virtual time, and a wait that would deadlock times out and fails the
 //! case. Correlation IDs are labelled after the call they answered
 //! (`corr-<tool_call_id>`), and in cases with concurrent waves each run of
-//! wave events is sorted, as the harness does. Nine documented differences
-//! are handled before comparing:
+//! wave events is sorted, as the harness does. Ten documented
+//! differences are handled before comparing:
 //! - At the per-run tool-call cap Go ends the run with an error; Rust asks
 //!   the model once more with tools forbidden and the tool-budget hint, and
 //!   stores the answer. The harness scripts that closing turn (Go never
@@ -43,6 +45,11 @@
 //! - Go reports a spent token budget (an agent-layer error from a
 //!   `BeforeLLMHook`) wrapped as a failed model call, though no call was
 //!   made; Rust ends with the budget error itself, Go's inner message.
+//! - Go refuses a resume, continue or regenerate it cannot do before
+//!   returning a stream; Rust checks under the session lock, inside the
+//!   stream, and ends it with the error as its only event.
+//! - A regenerate that cuts back to the system prompt announces
+//!   `session_created` in Go; Rust does not, the session is not new.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
@@ -57,8 +64,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use suada_agent::{
-    Agent, BudgetLimit, BudgetTracker, Candidate, Compactor, ModelPricing, PromptCache, Reflection,
-    RetryPolicy, ScoreError, ToolErrorContext,
+    Agent, ApprovalRequest, BudgetLimit, BudgetTracker, Candidate, Compactor, Decision,
+    ModelPricing, PermissionRules, PlanProposal, PromptCache, Reflection, RetryPolicy, ScoreError,
+    ToolErrorContext,
 };
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
@@ -99,7 +107,7 @@ struct Case {
     script: Option<Vec<TurnSpec>>,
     tools: Option<Vec<ToolSpec>>,
     save_error: Option<String>,
-    inputs: Vec<String>,
+    inputs: Option<Vec<String>>,
     runs: Vec<Run>,
     #[serde(default)]
     max_tool_calls_per_turn: usize,
@@ -116,6 +124,75 @@ struct Case {
     context: ContextKnobs,
     #[serde(flatten)]
     spending: SpendKnobs,
+    #[serde(flatten)]
+    control: ControlKnobs,
+}
+
+/// The Phase 4g knobs of a case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ControlKnobs {
+    permissions: Option<PermissionSpec>,
+    approvals: Option<Vec<String>>,
+    approval_timeout_ms: u64,
+    defer_approvals: bool,
+    plan_mode: bool,
+    plan_approvals: Option<Vec<String>>,
+    actions: Option<Vec<ActionSpec>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PermissionSpec {
+    allow: Vec<String>,
+    deny: Vec<String>,
+    confirm: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ActionSpec {
+    kind: String,
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    decisions: HashMap<String, bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct AskRecord {
+    tool: String,
+    args: String,
+}
+
+/// The harness's scripted approvals: each prompt takes the next answer
+/// ("approve", "deny", or "wait", which never answers) and is recorded;
+/// a prompt past the script is denied.
+#[derive(Default)]
+struct Approvals {
+    answers: Mutex<std::collections::VecDeque<String>>,
+    asked: Mutex<Vec<AskRecord>>,
+}
+
+impl Approvals {
+    fn next(&self, tool: &str, args: &str) -> String {
+        self.asked.lock().unwrap().push(AskRecord {
+            tool: tool.to_owned(),
+            args: args.to_owned(),
+        });
+        self.answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| "deny".to_owned())
+    }
+
+    async fn decide(answer: String) -> Decision {
+        match answer.as_str() {
+            "approve" => Decision::Approve,
+            "wait" => std::future::pending().await,
+            _ => Decision::Deny,
+        }
+    }
 }
 
 /// The Phase 4f knobs of a case.
@@ -229,6 +306,11 @@ struct Run {
     compactor_requests: Vec<Vec<Value>>,
     #[serde(default)]
     thinking_budgets: Vec<u32>,
+    #[serde(default)]
+    asked: Vec<AskRecord>,
+    start_error: Option<String>,
+    pending: Option<Vec<String>>,
+    plan_mode: Option<bool>,
 }
 
 impl TurnSpec {
@@ -770,33 +852,29 @@ async fn replay(case: &Case) {
     let state = Arc::new(CaseState::default());
     let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
     let llm = Arc::new(Recording::new(ScriptedProvider::new(script)));
-    let store = InMemorySessions::new();
-    if let Some(seed) = &case.seed {
-        store.save_history(SESSION, seed).await.unwrap();
-    }
-    let sessions: Arc<dyn SessionManager> = match &case.save_error {
-        Some(error) => Arc::new(FailingSaves {
-            inner: store,
-            error: error.clone(),
-        }),
-        None => Arc::new(store),
-    };
+    let sessions = store(case).await;
     let summarizer = case.context.compactor.as_ref().map(|spec| {
         let script = spec.script.iter().map(|t| t.to_turn(&state));
         Arc::new(Recording::new(ScriptedProvider::new(script)))
     });
+    let approvals = Arc::new(Approvals::default());
     let agent = build_agent(
         case,
         &state,
         llm.clone(),
         summarizer.clone(),
         Arc::clone(&sessions),
+        &approvals,
     );
+    if case.control.plan_mode {
+        agent.set_plan_mode(SESSION, true);
+    }
 
-    assert_eq!(case.inputs.len(), case.runs.len(), "{}", case.name);
+    let actions = actions(case);
+    assert_eq!(actions.len(), case.runs.len(), "{}", case.name);
     let mut ids = Correlation::default();
     let mut played = 0;
-    for (n, (input, want)) in case.inputs.iter().zip(&case.runs).enumerate() {
+    for (n, (action, want)) in actions.iter().zip(&case.runs).enumerate() {
         let label = format!("{}[{n}]", case.name);
         let next_turn = case
             .script
@@ -804,7 +882,7 @@ async fn replay(case: &Case) {
             .and_then(|s| s.get(played + want.requests.len()));
         let want = &loop_kill(&closing_call(want, next_turn), case);
         played += want.requests.len();
-        let events: Vec<_> = agent.run(SESSION, Message::user(input)).collect().await;
+        let events: Vec<_> = start(&agent, action).collect().await;
         let mut history = values(&sessions.history(SESSION).await.unwrap());
         ids.learn(&history);
         ids.history(&mut history);
@@ -818,6 +896,8 @@ async fn replay(case: &Case) {
         }
         let mut want_events = normalized(want.events.clone());
         let mut got_events = normalized(got_events);
+        control_departures(action, want, &mut want_events, &mut got_events, &label);
+        check_control(&agent, case, want, &approvals, &label).await;
         if case.unordered_waves {
             sort_wave_events(&mut want_events);
             sort_wave_events(&mut got_events);
@@ -864,12 +944,115 @@ async fn replay(case: &Case) {
     }
 }
 
+/// The case's store, seeded, failing saves if the case says so.
+async fn store(case: &Case) -> Arc<dyn SessionManager> {
+    let store = InMemorySessions::new();
+    if let Some(seed) = &case.seed {
+        store.save_history(SESSION, seed).await.unwrap();
+    }
+    match &case.save_error {
+        Some(error) => Arc::new(FailingSaves {
+            inner: store,
+            error: error.clone(),
+        }),
+        None => Arc::new(store),
+    }
+}
+
+/// Compares what a run left behind in the Phase 4g state: the approval
+/// prompts it raised, the approvals still pending, and plan mode.
+async fn check_control(agent: &Agent, case: &Case, want: &Run, approvals: &Approvals, label: &str) {
+    let asked = std::mem::take(&mut *approvals.asked.lock().unwrap());
+    assert_eq!(asked, want.asked, "{label}: approval prompts");
+    if case.control.defer_approvals {
+        let pending: Vec<String> = agent
+            .pending_approvals(SESSION)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(
+            pending,
+            want.pending.clone().unwrap_or_default(),
+            "{label}: pending approvals"
+        );
+    }
+    if case.control.plan_mode {
+        assert_eq!(
+            Some(agent.is_plan_mode(SESSION)),
+            want.plan_mode,
+            "{label}: plan mode"
+        );
+    }
+}
+
+/// The case's actions, or one run per input.
+fn actions(case: &Case) -> Vec<ActionSpec> {
+    if let Some(actions) = &case.control.actions {
+        return actions.clone();
+    }
+    let inputs = case.inputs.iter().flatten();
+    inputs
+        .map(|input| ActionSpec {
+            kind: "run".to_owned(),
+            input: input.clone(),
+            decisions: HashMap::new(),
+        })
+        .collect()
+}
+
+fn start(agent: &Agent, action: &ActionSpec) -> suada_agent::RunStream {
+    match action.kind.as_str() {
+        "run" => agent.run(SESSION, Message::user(&action.input)),
+        "resume" => {
+            let decisions = action
+                .decisions
+                .iter()
+                .map(|(id, &ok)| (id.clone(), Decision::from_approved(ok)))
+                .collect();
+            agent.resume(SESSION, decisions)
+        }
+        "continue" => agent.continue_run(SESSION),
+        "regenerate" => agent.regenerate(SESSION),
+        other => panic!("unknown action {other}"),
+    }
+}
+
+/// Maps the Phase 4g differences: Go refuses a resume, continue or
+/// regenerate it cannot do before any stream, and Rust ends the stream
+/// with the error instead; and Go announces `session_created` when a
+/// regenerate leaves only the system prompt, which Rust does not.
+fn control_departures(
+    action: &ActionSpec,
+    want: &Run,
+    want_events: &mut Vec<Value>,
+    got_events: &mut Vec<Value>,
+    label: &str,
+) {
+    if let Some(error) = &want.start_error {
+        assert!(want_events.is_empty(), "{label}: Go streamed nothing");
+        assert_eq!(got_events.len(), 1, "{label}: one error event");
+        assert_eq!(got_events[0]["type"], "error", "{label}");
+        assert_eq!(
+            got_events[0]["payload"]["message"].as_str(),
+            Some(error.as_str()),
+            "{label}: start error"
+        );
+        got_events.clear();
+    }
+    if action.kind == "regenerate" {
+        want_events.retain(|e| e["type"] != "session_created");
+    }
+}
+
 fn build_agent(
     case: &Case,
     state: &Arc<CaseState>,
     llm: Arc<Recording>,
     summarizer: Option<Arc<Recording>>,
     sessions: Arc<dyn SessionManager>,
+    approvals: &Arc<Approvals>,
 ) -> Agent {
     let mut tools = Registry::builder();
     for spec in case.tools.iter().flatten() {
@@ -938,7 +1121,42 @@ fn build_agent(
     if let Some(cap) = NonZeroU32::new(case.max_tool_calls_per_session) {
         builder = builder.max_tool_calls_per_run(cap);
     }
+    builder = control_knobs(builder, &case.control, approvals);
     spending_knobs(builder, &case.spending).build()
+}
+
+/// Applies a case's Phase 4g knobs.
+fn control_knobs(
+    mut builder: suada_agent::AgentBuilder,
+    knobs: &ControlKnobs,
+    approvals: &Arc<Approvals>,
+) -> suada_agent::AgentBuilder {
+    if let Some(p) = &knobs.permissions {
+        let rules = PermissionRules::new()
+            .allow(&p.allow)
+            .and_then(|r| r.deny(&p.deny))
+            .and_then(|r| r.confirm(&p.confirm))
+            .unwrap();
+        builder = builder.permissions(rules);
+    }
+    let mut answers = approvals.answers.lock().unwrap();
+    if let Some(script) = &knobs.approvals {
+        answers.extend(script.iter().cloned());
+        let a = Arc::clone(approvals);
+        builder = builder
+            .approver(move |r: ApprovalRequest| Approvals::decide(a.next(&r.tool, &r.arguments)));
+    }
+    if knobs.approval_timeout_ms > 0 {
+        builder = builder.approval_timeout(Duration::from_millis(knobs.approval_timeout_ms));
+    }
+    if let Some(script) = &knobs.plan_approvals {
+        answers.extend(script.iter().cloned());
+        let a = Arc::clone(approvals);
+        builder = builder.plan_approver(move |p: PlanProposal| {
+            Approvals::decide(a.next("exit_plan_mode", &p.plan))
+        });
+    }
+    builder.defer_approvals(knobs.defer_approvals)
 }
 
 /// Applies a case's Phase 4f knobs.
@@ -991,6 +1209,15 @@ fn context_knobs(
             .dynamic_context(move |session: &str| Some(format!("{text} (session {session})")));
     }
     builder
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_hitl_matches_go() {
+    let cases = load_cases("agent.hitl");
+    assert!(cases.len() >= 30);
+    for case in &cases {
+        replay(case).await;
+    }
 }
 
 fn load_cases(kind: &str) -> Vec<Case> {

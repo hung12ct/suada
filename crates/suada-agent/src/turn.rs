@@ -13,31 +13,47 @@
 //! out of the call.
 
 mod chain;
+mod gate;
 mod reflect;
 mod wave;
 
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use suada_core::event::{
-    ActionRequiredEvent, CompactedEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent,
-    EventKind, LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, RunCostEvent,
-    SessionCreatedEvent, ThoughtEvent, ToolCallReadyEvent, ToolDegradation, UsageEvent,
+    CompactedEvent, ContentEvent, DegradedEvent, DoneEvent, ErrorEvent, EventKind,
+    LimitExhaustedEvent, LimitKind, MaxItersReachedEvent, RunCostEvent, SessionCreatedEvent,
+    ThoughtEvent, ToolCallReadyEvent, ToolDegradation, UsageEvent,
 };
 use suada_core::{
-    Compaction, Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolCall,
-    ToolChoice, patch_dangling_tool_calls,
+    Compaction, Delta, GenerateRequest, LlmError, LlmResult, Message, Role, TokenUsage, ToolChoice,
+    patch_dangling_tool_calls,
 };
 
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
+use crate::approval::Decision;
 use crate::compaction;
 use crate::context::{PromptCache, Report, Request};
 use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
 use crate::sink::Sink;
 use crate::text;
+pub(crate) use gate::awaiting_approval;
 use wave::Dispatch;
+
+/// How a run starts.
+pub(crate) enum Start {
+    /// With a new message.
+    Input(Message),
+    /// By deciding the calls a run left waiting on deferred approvals.
+    Resume(HashMap<String, Decision>),
+    /// From the stored history as it is.
+    Continue,
+    /// By answering the last user message again.
+    Regenerate,
+}
 
 /// The state one run threads through its steps.
 pub(crate) struct Turn<'a, S> {
@@ -52,6 +68,12 @@ pub(crate) struct Turn<'a, S> {
     detector: LoopDetector,
     /// What the run's model calls used and cost so far.
     spent: Spend,
+    /// Decisions on calls waiting for approval, handed to a resume.
+    decisions: HashMap<String, Decision>,
+    /// Whether the request being sent was built in plan mode: read once
+    /// per request, so its hint and its tool list agree even when plan
+    /// mode changes meanwhile.
+    plan_mode: bool,
 }
 
 /// What a compaction check may fold in.
@@ -64,7 +86,7 @@ enum Scope {
 }
 
 impl<'a, S: Sink> Turn<'a, S> {
-    pub(crate) const fn new(inner: &'a Inner, key: &'a str, sink: &'a mut S) -> Self {
+    pub(crate) fn new(inner: &'a Inner, key: &'a str, sink: &'a mut S) -> Self {
         Self {
             inner,
             key,
@@ -73,20 +95,29 @@ impl<'a, S: Sink> Turn<'a, S> {
             degraded: Vec::new(),
             detector: LoopDetector::new(inner.loop_policy),
             spent: Spend::ZERO,
+            decisions: HashMap::new(),
+            plan_mode: false,
         }
     }
 
-    /// Runs `input` to a final answer. Before its last event (the answer's
-    /// `done`, or the error) a run reports what half-succeeded, then what
-    /// it cost.
-    pub(crate) async fn run(&mut self, input: Message) -> Result<(), AgentError> {
+    /// Runs from `start` to a final answer. Before its last event (the
+    /// answer's `done`, or the error) a run reports what half-succeeded,
+    /// then what it cost.
+    pub(crate) async fn run(&mut self, start: Start) -> Result<(), AgentError> {
         // Held to the end of the run, so another run on the key cannot
-        // save over this one's turn.
+        // save over this one's turn, and a resume or regenerate reads the
+        // history it acts on under it.
         let _session = self.inner.session_locks.lock(self.key).await;
         // A session already out of budget stores nothing: the input is not
         // left unanswered in its history.
         self.check_budget()?;
-        let result = match self.start(input).await {
+        let started = match start {
+            Start::Input(input) => self.start(input).await,
+            Start::Resume(decisions) => self.start_resume(decisions).await,
+            Start::Continue => self.start_continue().await,
+            Start::Regenerate => self.start_regenerate().await,
+        };
+        let result = match started {
             Ok(mut history) => self.iterate(&mut history).await,
             Err(err) => Err(err),
         };
@@ -162,17 +193,31 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.sink.emit(DegradedEvent { units }.into()).await;
     }
 
-    /// Loads the session, compacts it if it outgrew the window, repairs an
-    /// interrupted tool turn, appends `input` and saves.
+    /// Loads the session and starts a turn with `input`.
     async fn start(&mut self, input: Message) -> Result<Vec<Message>, AgentError> {
-        let mut history = self
-            .inner
+        let history = self.load().await?;
+        self.open_turn(history, input, true).await
+    }
+
+    async fn load(&self) -> Result<Vec<Message>, AgentError> {
+        self.inner
             .sessions
             .history(self.key)
             .await
-            .map_err(AgentError::LoadHistory)?;
+            .map_err(AgentError::LoadHistory)
+    }
+
+    /// Compacts `history` if it outgrew the window, repairs an interrupted
+    /// tool turn, appends `input` and saves. A history that is fresh is
+    /// announced as a new session when `announce` says so.
+    async fn open_turn(
+        &mut self,
+        mut history: Vec<Message>,
+        input: Message,
+        announce: bool,
+    ) -> Result<Vec<Message>, AgentError> {
         check_input(&history, &input)?;
-        if is_fresh(&history) {
+        if announce && is_fresh(&history) {
             let session_key = self.key.to_owned();
             self.sink
                 .emit(SessionCreatedEvent { session_key }.into())
@@ -415,11 +460,15 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// The request `history` sends at this iteration, with the
     /// tool-chaining hint: the first steps of every request. What the
     /// derivation trimmed or left out is in the report.
-    fn open_request<'h>(&self, history: &'h mut Vec<Message>) -> (Request<'h>, Report) {
+    fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report) {
         let policy = self.inner.context.policy;
         let (mut request, report) = Request::derive(history, policy, self.iteration);
         if self.inner.chaining_hint {
             request.merge_system(text::TOOL_CHAINING_HINT, text::CHAINING_MARKER);
+        }
+        self.plan_mode = self.inner.plan_modes.is_on(self.key);
+        if self.plan_mode {
+            request.merge_system(text::PLAN_MODE_HINT, text::PLAN_MODE_SENTINEL);
         }
         (request, report)
     }
@@ -522,8 +571,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         source: Option<&Arc<str>>,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
+        let tools = if self.plan_mode {
+            inner.plan_modes.specs(&inner.tools)
+        } else {
+            inner.tools.specs()
+        };
         let mut req = GenerateRequest::new(messages)
-            .with_tools(inner.tools.specs())
+            .with_tools(tools)
             .with_tool_choice(choice);
         req.thinking_budget = inner.thinking_budget;
         let mut stream = inner.llm.stream(&req);
@@ -601,31 +655,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(())
     }
 
-    /// The approval gate with nothing to approve: fail closed and tell the
-    /// model it was a configuration gap, not a refusal.
-    async fn refuse_unconfirmed(&mut self, call: &ToolCall) -> Message {
-        if !self
-            .inner
-            .warned_unconfirmed
-            .swap(true, std::sync::atomic::Ordering::Relaxed)
-        {
-            tracing::warn!(
-                tool = %call.name,
-                "agent: a tool requires confirmation but no approval handler is configured; denying every such call"
-            );
-        }
-        let message = text::CONFIRMATION_NOTICE.to_owned();
-        self.sink.emit(ThoughtEvent { message }.into()).await;
-        let action = ActionRequiredEvent {
-            id: Some(call.id.clone()),
-            tool: call.name.clone(),
-            args: call.arguments.clone(),
-        };
-        self.sink.emit(action.into()).await;
-        Message::tool_error(call.id.clone(), text::confirmation_unconfigured(&call.name))
-    }
-
-    async fn save(&self, history: &[Message]) -> Result<(), AgentError> {
+    pub(super) async fn save(&self, history: &[Message]) -> Result<(), AgentError> {
         self.inner
             .sessions
             .save_history(self.key, history)
@@ -643,7 +673,7 @@ struct Failed {
 
 /// A session never written to: empty, or only the system prompt a backend
 /// seeds.
-fn is_fresh(history: &[Message]) -> bool {
+pub(crate) fn is_fresh(history: &[Message]) -> bool {
     match history {
         [] => true,
         [only] => only.role == Role::System,

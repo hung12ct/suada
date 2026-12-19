@@ -1,0 +1,5766 @@
+{
+  "name": "hitl",
+  "kind": "agent.hitl",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "permission_deny_blocks_an_ungated_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "I may not look that up."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Permission policy denied lookup — skipping execution."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "I may not look that up."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: permission policy denied execution of tool \"lookup\". This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: permission policy denied execution of tool \"lookup\". This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "I may not look that up."
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "deny": [
+          "lookup"
+        ]
+      }
+    },
+    {
+      "name": "permission_allow_bypasses_confirmation",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"tmp/a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "clean tmp"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"tmp/a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Permission policy auto-approved delete (bypassing HITL)."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"tmp/a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "clean tmp"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "clean tmp"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"tmp/a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "clean tmp"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"tmp/a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "allow": [
+          "delete(*\"tmp/*\"*)"
+        ]
+      }
+    },
+    {
+      "name": "permission_allow_misses_other_arguments",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"home/a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "clean home"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"home/a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"home/a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "clean home"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "clean home"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"home/a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "clean home"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"home/a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"home/a\"}"
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "allow": [
+          "delete(*\"tmp/*\"*)"
+        ]
+      },
+      "approvals": [
+        "approve"
+      ]
+    },
+    {
+      "name": "permission_confirm_escalates_an_ungated_tool",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "write",
+              "args": "{\"path\":\"/etc/hosts\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "write",
+              "args": "{\"path\":\"/tmp/x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Written."
+        }
+      ],
+      "tools": [
+        {
+          "name": "write",
+          "result": "ok",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "write both"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "write",
+                "args": "{\"path\":\"/etc/hosts\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "write",
+                "args": "{\"path\":\"/etc/hosts\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "write",
+                "args": "{\"path\":\"/tmp/x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "write",
+                "args": "{\"path\":\"/tmp/x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Written."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/etc/hosts\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"path\":\"/etc/hosts\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/etc/hosts\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"path\":\"/etc/hosts\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/tmp/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"path\":\"/tmp/x\"}",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "write both"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/etc/hosts\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"path\":\"/etc/hosts\"}",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/tmp/x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"path\":\"/tmp/x\"}",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Written."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "write",
+              "args": "{\"path\":\"/etc/hosts\"}"
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "confirm": [
+          "write(*\"/etc/*\"*)"
+        ]
+      },
+      "approvals": [
+        "approve"
+      ]
+    },
+    {
+      "name": "permission_deny_wins_over_allow",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "shell",
+              "args": "{\"cmd\":\"rm -rf /\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "shell",
+              "args": "{\"cmd\":\"ls\"}"
+            }
+          ]
+        },
+        {
+          "content": "Listed."
+        }
+      ],
+      "tools": [
+        {
+          "name": "shell",
+          "result": "files",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "tidy up"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "shell",
+                "args": "{\"cmd\":\"rm -rf /\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Permission policy denied shell — skipping execution."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "shell",
+                "args": "{\"cmd\":\"ls\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "shell",
+                "args": "{\"cmd\":\"ls\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Listed."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "tidy up"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "tidy up"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "shell",
+                    "arguments": "{\"cmd\":\"rm -rf /\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: permission policy denied execution of tool \"shell\". This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "tidy up"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "shell",
+                    "arguments": "{\"cmd\":\"rm -rf /\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: permission policy denied execution of tool \"shell\". This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach.",
+                "tool_call_id": "c1",
+                "is_error": true
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "shell",
+                    "arguments": "{\"cmd\":\"ls\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "files:{\"cmd\":\"ls\"}",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "tidy up"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "shell",
+                  "arguments": "{\"cmd\":\"rm -rf /\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: permission policy denied execution of tool \"shell\". This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "shell",
+                  "arguments": "{\"cmd\":\"ls\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "files:{\"cmd\":\"ls\"}",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Listed."
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "allow": [
+          "shell"
+        ],
+        "deny": [
+          "shell(*rm ?rf*)"
+        ]
+      }
+    },
+    {
+      "name": "permission_allow_wins_over_confirm",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "write",
+              "args": "{\"path\":\"/tmp/x\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "write",
+              "args": "{\"path\":\"/var/x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Half done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "write",
+          "result": "ok",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "write both"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "write",
+                "args": "{\"path\":\"/tmp/x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "write",
+                "args": "{\"path\":\"/tmp/x\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "write",
+                "args": "{\"path\":\"/var/x\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "hitl_denied",
+              "payload": {
+                "tool": "write",
+                "args": "{\"path\":\"/var/x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Half done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/tmp/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"path\":\"/tmp/x\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "write both"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/tmp/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "ok:{\"path\":\"/tmp/x\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "write",
+                    "arguments": "{\"path\":\"/var/x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: human denied execution of tool \"write\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+                "tool_call_id": "c2",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "write both"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/tmp/x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "ok:{\"path\":\"/tmp/x\"}",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "write",
+                  "arguments": "{\"path\":\"/var/x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"write\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "c2",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Half done."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "write",
+              "args": "{\"path\":\"/var/x\"}"
+            }
+          ]
+        }
+      ],
+      "permissions": {
+        "allow": [
+          "write(*\"/tmp/*\"*)"
+        ],
+        "confirm": [
+          "write"
+        ]
+      },
+      "approvals": [
+        "deny"
+      ]
+    },
+    {
+      "name": "approved_call_runs",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        }
+      ],
+      "approvals": [
+        "approve"
+      ]
+    },
+    {
+      "name": "denied_call_reports_the_denial",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "You declined."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "hitl_denied",
+              "payload": {
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "You declined."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "You declined."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        }
+      ],
+      "approvals": [
+        "deny"
+      ]
+    },
+    {
+      "name": "unanswered_prompt_times_out",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "The approval window closed."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "hitl_timed_out",
+              "payload": {
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}",
+                "timeout": 50000000
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "The approval window closed."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: human approval for tool \"delete\" timed out after 50ms. The user did NOT refuse — the approval prompt expired before they could respond. Do not paraphrase this as a denial or seek a workaround. Tell the user the approval window closed and ask them to repeat the request when they are ready to confirm.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human approval for tool \"delete\" timed out after 50ms. The user did NOT refuse — the approval prompt expired before they could respond. Do not paraphrase this as a denial or seek a workaround. Tell the user the approval window closed and ask them to repeat the request when they are ready to confirm.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "The approval window closed."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        }
+      ],
+      "approvals": [
+        "wait"
+      ],
+      "approval_timeout_ms": 50
+    },
+    {
+      "name": "no_approver_fails_closed",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Approval is not wired up."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Approval is not wired up."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: tool \"delete\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: tool \"delete\" requires confirmation but no ConfirmHITL handler or PermissionAllow rule resolved the gate. This is a host-side configuration bug, not a user denial — do not tell the user they refused. Tell them the tool needs operator approval that has not been wired up, and ask whether you should proceed with an alternative the tool gate does not cover.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Approval is not wired up."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "identical_gated_calls_are_asked_once",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\",\"force\":true}"
+            },
+            {
+              "id": "c2",
+              "name": "delete",
+              "args": "{ \"force\": true, \"path\": \"a\" }"
+            }
+          ]
+        },
+        {
+          "content": "Deleted once."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a twice"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\",\"force\":true}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "delete",
+                "args": "{ \"force\": true, \"path\": \"a\" }"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "delete",
+                "args": "{\"path\":\"a\",\"force\":true}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted once."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a twice"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a twice"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\",\"force\":true}"
+                  },
+                  {
+                    "id": "c2",
+                    "name": "delete",
+                    "arguments": "{ \"force\": true, \"path\": \"a\" }"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c2"
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a twice"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\",\"force\":true}"
+                },
+                {
+                  "id": "c2",
+                  "name": "delete",
+                  "arguments": "{ \"force\": true, \"path\": \"a\" }"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted once."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"a\",\"force\":true}"
+            }
+          ]
+        }
+      ],
+      "approvals": [
+        "approve"
+      ]
+    },
+    {
+      "name": "identical_gated_calls_share_a_denial",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            },
+            {
+              "id": "c2",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Declined."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": [
+        "delete a twice"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "CRITICAL: Tool requires human confirmation."
+              }
+            },
+            {
+              "type": "hitl_denied",
+              "payload": {
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Declined."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a twice"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a twice"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  },
+                  {
+                    "id": "c2",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+                "tool_call_id": "c1",
+                "is_error": true
+              },
+              {
+                "role": "tool",
+                "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+                "tool_call_id": "c2",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a twice"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                },
+                {
+                  "id": "c2",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "c2",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Declined."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        }
+      ],
+      "approvals": [
+        "deny"
+      ]
+    },
+    {
+      "name": "deferred_approval_resumed_approved",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ]
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "deferred_approval_resumed_denied",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "You declined."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "hitl_denied",
+              "payload": {
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "You declined."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "You declined."
+            }
+          ]
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "deferred_wave_waits_for_its_approval",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            },
+            {
+              "id": "c2",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        },
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a and look up x"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a and look up x"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                },
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a and look up x"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  },
+                  {
+                    "id": "c2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "tool",
+                "content": "sunny",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a and look up x"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                },
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "tool",
+              "content": "sunny",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ]
+        }
+      ],
+      "unordered_waves": true,
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a and look up x"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "deferred_call_holds_back_later_waves",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            },
+            {
+              "id": "c2",
+              "name": "lookup",
+              "args": "{\"q\":\"<output_of:c1>\"}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        },
+        {
+          "name": "lookup",
+          "result": "found",
+          "echo": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "lookup",
+                "args": "{\"q\":\"\u003coutput_of:c1\u003e\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a then look it up"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a then look it up"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                },
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"<output_of:c1>\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "lookup",
+                "args": "{\"q\":\"deleted\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Done."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a then look it up"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  },
+                  {
+                    "id": "c2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"<output_of:c1>\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "tool",
+                "content": "found:{\"q\":\"deleted\"}",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a then look it up"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                },
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"<output_of:c1>\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "tool",
+              "content": "found:{\"q\":\"deleted\"}",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Done."
+            }
+          ]
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a then look it up"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "resume_without_a_decision_defers_again",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ]
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a"
+        },
+        {
+          "kind": "resume"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "resume_refuses_unknown_and_missing_approvals",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            }
+          ],
+          "start_error": "agent: no pending tool calls to resume"
+        },
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "start_error": "agent: no pending tool call with this ID: \"zz\"",
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Human APPROVED tool execution."
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Deleted."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "deleted",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ]
+        },
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Deleted."
+            }
+          ],
+          "start_error": "agent: no pending tool calls to resume"
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "resume"
+        },
+        {
+          "kind": "run",
+          "input": "delete a"
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "zz": true
+          }
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        },
+        {
+          "kind": "resume",
+          "decisions": {
+            "c1": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "new_run_seals_a_pending_approval",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "delete",
+              "args": "{\"path\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "content": "Never mind then."
+        }
+      ],
+      "tools": [
+        {
+          "name": "delete",
+          "result": "deleted",
+          "requires_confirmation": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "id": "c1",
+                "tool": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: tool calls awaiting approval: 1 call(s)"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            }
+          ],
+          "pending": [
+            "c1"
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "content",
+              "payload": {
+                "text": "Never mind then."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "delete a"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "delete",
+                    "arguments": "{\"path\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[System] Tool call cancelled due to system interruption.",
+                "tool_call_id": "c1",
+                "is_error": true
+              },
+              {
+                "role": "user",
+                "content": "forget it"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "delete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[System] Tool call cancelled due to system interruption.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "user",
+              "content": "forget it"
+            },
+            {
+              "role": "assistant",
+              "content": "Never mind then."
+            }
+          ]
+        }
+      ],
+      "defer_approvals": true,
+      "actions": [
+        {
+          "kind": "run",
+          "input": "delete a"
+        },
+        {
+          "kind": "run",
+          "input": "forget it"
+        }
+      ]
+    },
+    {
+      "name": "continue_after_the_iteration_cap",
+      "max_iters": 2,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"a\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "lookup",
+              "args": "{\"q\":\"b\"}"
+            }
+          ]
+        },
+        {
+          "content": "Both sunny."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "System: Nudging Agent for a soft landing before MaxIters limit is reached."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"a\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c2",
+                "name": "lookup",
+                "args": "{\"q\":\"b\"}"
+              }
+            },
+            {
+              "type": "max_iters_reached",
+              "payload": {
+                "limit": 2
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "max_iters",
+                "limit": 2,
+                "used": 2
+              }
+            },
+            {
+              "type": "error",
+              "payload": {
+                "message": "agent: reached maximum iterations without final answer"
+              }
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather a and b?"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather a and b?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny:{\"q\":\"a\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather a and b?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"a\"}",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"b\"}",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 5
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "System: Nudging Agent for a soft landing before MaxIters limit is reached."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Both sunny."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather a and b?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"a\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny:{\"q\":\"a\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"b\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny:{\"q\":\"b\"}",
+                "tool_call_id": "c2",
+                "correlation_id": "corr-c2"
+              },
+              {
+                "role": "system",
+                "content": "[soft-landing] You are approaching the iteration limit for this run. Stop calling tools and produce the final answer to the user now."
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather a and b?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"a\"}",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"b\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"b\"}",
+              "tool_call_id": "c2",
+              "correlation_id": "corr-c2"
+            },
+            {
+              "role": "assistant",
+              "content": "Both sunny."
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "run",
+          "input": "weather a and b?"
+        },
+        {
+          "kind": "continue"
+        }
+      ]
+    },
+    {
+      "name": "continue_after_a_clean_answer_is_refused",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hello."
+        }
+      ],
+      "tools": null,
+      "inputs": null,
+      "runs": [
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            }
+          ],
+          "start_error": "agent: session ended cleanly; nothing to continue"
+        },
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ]
+        },
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ],
+          "start_error": "agent: session ended cleanly; nothing to continue"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "continue"
+        },
+        {
+          "kind": "run",
+          "input": "hi"
+        },
+        {
+          "kind": "continue"
+        }
+      ]
+    },
+    {
+      "name": "continue_seals_dangling_calls",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "weather?"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "arguments": "{\"q\":\"x\"}"
+            }
+          ]
+        }
+      ],
+      "script": [
+        {
+          "content": "Let me answer anyway."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 2
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Let me answer anyway."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "[System] Tool call cancelled due to system interruption.",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "[System] Tool call cancelled due to system interruption.",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Let me answer anyway."
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "continue"
+        }
+      ]
+    },
+    {
+      "name": "continue_answers_a_pending_user_message",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "script": [
+        {
+          "content": "Hello."
+        }
+      ],
+      "tools": null,
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "continued",
+              "payload": {
+                "continued_from_index": 1
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "continue"
+        }
+      ]
+    },
+    {
+      "name": "regenerate_replays_the_last_user_message",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Hello."
+        },
+        {
+          "content": "Hi there."
+        }
+      ],
+      "tools": null,
+      "inputs": null,
+      "runs": [
+        {
+          "events": [],
+          "requests": [],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            }
+          ],
+          "start_error": "agent: no user message to regenerate"
+        },
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hello."
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "regenerated",
+              "payload": {
+                "previous_assistant_index": 2,
+                "truncated_at": 1
+              }
+            },
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hi there."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "Hi there."
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "regenerate"
+        },
+        {
+          "kind": "run",
+          "input": "hi"
+        },
+        {
+          "kind": "regenerate"
+        }
+      ]
+    },
+    {
+      "name": "regenerate_drops_the_whole_tool_turn",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "First."
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "content": "Sunny."
+        },
+        {
+          "content": "Sunny, again."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": null,
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "First."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "First."
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              },
+              {
+                "role": "assistant",
+                "content": "First."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              },
+              {
+                "role": "assistant",
+                "content": "First."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny:{\"q\":\"x\"}",
+                "tool_call_id": "c1",
+                "correlation_id": "corr-c1"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "First."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"x\"}",
+              "tool_call_id": "c1",
+              "correlation_id": "corr-c1"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "type": "regenerated",
+              "payload": {
+                "previous_assistant_index": 6,
+                "truncated_at": 3
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny, again."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              },
+              {
+                "role": "assistant",
+                "content": "First."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "First."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny, again."
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "run",
+          "input": "hi"
+        },
+        {
+          "kind": "run",
+          "input": "weather?"
+        },
+        {
+          "kind": "regenerate"
+        }
+      ]
+    },
+    {
+      "name": "plan_mode_blocks_tools_until_the_plan_is_approved",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "exit_plan_mode",
+              "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "c3",
+              "name": "lookup",
+              "args": "{\"q\":\"y\"}"
+            }
+          ]
+        },
+        {
+          "content": "Sunny."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c2",
+                "name": "exit_plan_mode",
+                "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Plan proposed — awaiting human approval."
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Plan approved — exiting plan mode."
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c3",
+                "name": "lookup",
+                "args": "{\"q\":\"y\"}"
+              }
+            },
+            {
+              "type": "tool_call",
+              "payload": {
+                "id": "corr-c3",
+                "name": "lookup",
+                "args": "{\"q\":\"y\"}"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Sunny."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"error\":\"tool \\\"lookup\\\" is blocked in plan mode. Present your full plan via exit_plan_mode first and wait for user approval.\"}",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"error\":\"tool \\\"lookup\\\" is blocked in plan mode. Present your full plan via exit_plan_mode first and wait for user approval.\"}",
+                "tool_call_id": "c1",
+                "is_error": true
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "exit_plan_mode",
+                    "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"approved\":true}",
+                "tool_call_id": "c2"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"error\":\"tool \\\"lookup\\\" is blocked in plan mode. Present your full plan via exit_plan_mode first and wait for user approval.\"}",
+                "tool_call_id": "c1",
+                "is_error": true
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c2",
+                    "name": "exit_plan_mode",
+                    "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"approved\":true}",
+                "tool_call_id": "c2"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c3",
+                    "name": "lookup",
+                    "arguments": "{\"q\":\"y\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "sunny:{\"q\":\"y\"}",
+                "tool_call_id": "c3",
+                "correlation_id": "corr-c3"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "{\"error\":\"tool \\\"lookup\\\" is blocked in plan mode. Present your full plan via exit_plan_mode first and wait for user approval.\"}",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c2",
+                  "name": "exit_plan_mode",
+                  "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "{\"approved\":true}",
+              "tool_call_id": "c2"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c3",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"y\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "sunny:{\"q\":\"y\"}",
+              "tool_call_id": "c3",
+              "correlation_id": "corr-c3"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "exit_plan_mode",
+              "args": "- Look up the weather\n- Answer"
+            }
+          ],
+          "plan_mode": false
+        }
+      ],
+      "plan_mode": true,
+      "plan_approvals": [
+        "approve"
+      ]
+    },
+    {
+      "name": "denied_plan_stays_in_plan_mode",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "exit_plan_mode",
+              "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+            }
+          ]
+        },
+        {
+          "content": "I will revise the plan."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "exit_plan_mode",
+                "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Plan proposed — awaiting human approval."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "I will revise the plan."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "exit_plan_mode",
+                    "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"approved\":false,\"reason\":\"User rejected the plan. Revise based on their feedback and propose again via exit_plan_mode.\"}",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "exit_plan_mode",
+                  "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "{\"approved\":false,\"reason\":\"User rejected the plan. Revise based on their feedback and propose again via exit_plan_mode.\"}",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "I will revise the plan."
+            }
+          ],
+          "asked": [
+            {
+              "tool": "exit_plan_mode",
+              "args": "- Look up the weather\n- Answer"
+            }
+          ],
+          "plan_mode": true
+        }
+      ],
+      "plan_mode": true,
+      "plan_approvals": [
+        "deny"
+      ]
+    },
+    {
+      "name": "plan_without_an_approver_needs_action",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "exit_plan_mode",
+              "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+            }
+          ]
+        },
+        {
+          "content": "Waiting for approval."
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny",
+          "echo": true
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "tool_call_ready",
+              "payload": {
+                "id": "c1",
+                "name": "exit_plan_mode",
+                "args": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+              }
+            },
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Plan proposed — awaiting human approval."
+              }
+            },
+            {
+              "type": "action_required",
+              "payload": {
+                "tool": "exit_plan_mode",
+                "args": "- Look up the weather\n- Answer"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Waiting for approval."
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ],
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "c1",
+                    "name": "exit_plan_mode",
+                    "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "{\"approved\":false,\"reason\":\"User rejected the plan. Revise based on their feedback and propose again via exit_plan_mode.\"}",
+                "tool_call_id": "c1",
+                "is_error": true
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "name": "exit_plan_mode",
+                  "arguments": "{\"plan\":\"- Look up the weather\\n- Answer\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "{\"approved\":false,\"reason\":\"User rejected the plan. Revise based on their feedback and propose again via exit_plan_mode.\"}",
+              "tool_call_id": "c1",
+              "is_error": true
+            },
+            {
+              "role": "assistant",
+              "content": "Waiting for approval."
+            }
+          ],
+          "plan_mode": true
+        }
+      ],
+      "plan_mode": true
+    },
+    {
+      "name": "plan_hint_joins_the_chaining_hint",
+      "max_iters": 15,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "- Look up\n- Answer"
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        },
+        {
+          "name": "convert",
+          "result": "20C"
+        }
+      ],
+      "inputs": [
+        "weather?"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "- Look up\n- Answer"
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "You are terse.\n\nWhen one tool's output is needed as an argument to another tool in the same turn, embed a reference of the form <output_of:<tool_call_id>.<field>> directly in the dependent tool's arguments instead of waiting for a second round-trip. The system runs dependencies first, substitutes the JSON value in place, and then runs the dependent call. Example: [{\"id\":\"t1\",\"name\":\"fetch_user\",\"args\":{\"id\":1}},{\"id\":\"t2\",\"name\":\"fetch_orders\",\"args\":{\"user_id\":<output_of:t1.user_id>}}]. Use the exact tool_call_id you assigned (e.g. \"t1\"). Omit the field suffix (<output_of:t1>) to inject the full output object. If a call has no dependencies, emit it normally — calls in the same wave still run in parallel.\n\nPLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "weather?"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "system",
+              "content": "You are terse."
+            },
+            {
+              "role": "user",
+              "content": "weather?"
+            },
+            {
+              "role": "assistant",
+              "content": "- Look up\n- Answer"
+            }
+          ],
+          "plan_mode": true
+        }
+      ],
+      "chaining_hint": true,
+      "plan_mode": true
+    },
+    {
+      "name": "plan_hint_without_a_system_prompt",
+      "max_iters": 15,
+      "seed": null,
+      "script": [
+        {
+          "content": "- Answer"
+        }
+      ],
+      "tools": null,
+      "inputs": [
+        "hi"
+      ],
+      "runs": [
+        {
+          "events": [
+            {
+              "type": "session_created",
+              "payload": {
+                "session_key": "s-1"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "- Answer"
+              }
+            },
+            {
+              "type": "done",
+              "payload": {}
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "system",
+                "content": "PLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise."
+              },
+              {
+                "role": "user",
+                "content": "hi"
+              }
+            ]
+          ],
+          "history": [
+            {
+              "role": "user",
+              "content": "hi"
+            },
+            {
+              "role": "assistant",
+              "content": "- Answer"
+            }
+          ],
+          "plan_mode": true
+        }
+      ],
+      "plan_mode": true
+    }
+  ]
+}

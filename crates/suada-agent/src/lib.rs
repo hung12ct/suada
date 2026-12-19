@@ -38,19 +38,33 @@
 //! [`BudgetTracker`] ([`AgentBuilder::budget`]) adds each session's spend
 //! up and stops its runs at a token or dollar limit.
 //!
+//! Tool calls can be gated: a [`PermissionPolicy`] (such as
+//! [`PermissionRules`]) lets a call run, refuses it or asks first; an
+//! [`Approver`] answers while the run waits (with a timeout), or
+//! [`AgentBuilder::defer_approvals`] ends the run and [`Agent::resume`]
+//! carries it on once a human decides, from any process. In plan mode
+//! ([`Agent::set_plan_mode`]) the model must have a plan approved by the
+//! [`PlanApprover`] before any tool runs. [`Agent::continue_run`] carries
+//! on a stopped run, [`Agent::regenerate`] answers the last message again,
+//! and [`Agent::fork_at_last_user`] branches a session before its last
+//! message.
+//!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
 //! - [`Agent::answer`] runs to completion and returns the answer text.
 
 mod agent;
 mod anti_loop;
+mod approval;
 mod budget;
 mod compaction;
 mod context;
 mod cost;
 mod dynamic;
 mod error;
+mod gate;
 mod hint;
+mod permission;
 mod reflect;
 mod retry;
 mod session_lock;
@@ -60,6 +74,7 @@ mod turn;
 
 pub use agent::{Agent, AgentBuilder};
 pub use anti_loop::LoopPolicy;
+pub use approval::{ApprovalRequest, Approver, Decision, PlanApprover, PlanProposal};
 pub use budget::{BudgetLimit, BudgetTracker};
 pub use compaction::Compactor;
 pub use context::PromptCache;
@@ -67,6 +82,7 @@ pub use cost::{ModelPricing, Spend};
 pub use dynamic::DynamicContext;
 pub use error::{AgentError, LoopKind};
 pub use hint::{ToolErrorContext, ToolErrorFormatter};
+pub use permission::{Permission, PermissionPolicy, PermissionRules};
 pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
 pub use retry::RetryPolicy;
 pub use sink::RunStream;
@@ -90,6 +106,12 @@ mod tests {
         check::<crate::Candidate<'_>>();
         check::<Box<dyn crate::Scorer>>();
         check::<crate::ToolErrorContext<'_>>();
+        check::<crate::PermissionRules>();
+        check::<Box<dyn crate::PermissionPolicy>>();
+        check::<Box<dyn crate::Approver>>();
+        check::<Box<dyn crate::PlanApprover>>();
+        check::<crate::ApprovalRequest>();
+        check::<crate::PlanProposal>();
         check::<Box<dyn crate::ToolErrorFormatter>>();
         check_send::<crate::RunStream>();
     }

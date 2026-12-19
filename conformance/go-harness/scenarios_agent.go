@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"sync"
 	"time"
@@ -72,6 +73,88 @@ type agentCase struct {
 	Pricing        *pricingSpec `json:"pricing,omitempty"`
 	TokenBudget    int          `json:"token_budget,omitempty"`
 	ThinkingBudget int          `json:"thinking_budget,omitempty"`
+
+	// HITL and control-flow knobs (Phase 4g). Permissions installs a
+	// PermissionRuleSet. Approvals scripts ConfirmHITL: each prompt takes
+	// the next answer, "approve", "deny" or "wait" (block until the
+	// prompt's context ends, which ApprovalTimeoutMs turns into a
+	// timeout); nil leaves ConfirmHITL unset. PlanApprovals scripts
+	// ConfirmPlan the same way. PlanMode turns plan mode on before the
+	// first action. Actions, when set, replace Inputs: each is one Run,
+	// Resume, Continue or Regenerate.
+	Permissions       *permissionSpec `json:"permissions,omitempty"`
+	Approvals         []string        `json:"approvals,omitempty"`
+	ApprovalTimeoutMs int             `json:"approval_timeout_ms,omitempty"`
+	DeferApprovals    bool            `json:"defer_approvals,omitempty"`
+	PlanMode          bool            `json:"plan_mode,omitempty"`
+	PlanApprovals     []string        `json:"plan_approvals,omitempty"`
+	Actions           []actionSpec    `json:"actions,omitempty"`
+}
+
+// permissionSpec is a PermissionRuleSet's patterns.
+type permissionSpec struct {
+	Allow   []string `json:"allow,omitempty"`
+	Deny    []string `json:"deny,omitempty"`
+	Confirm []string `json:"confirm,omitempty"`
+}
+
+// actionSpec is one entry point of the loop: "run" (Input), "resume"
+// (Decisions), "continue" or "regenerate".
+type actionSpec struct {
+	Kind      string          `json:"kind"`
+	Input     string          `json:"input,omitempty"`
+	Decisions map[string]bool `json:"decisions,omitempty"`
+}
+
+// askRecord is one approval prompt: ConfirmHITL's tool and arguments, or
+// exit_plan_mode and the plan ConfirmPlan was shown.
+type askRecord struct {
+	Tool string `json:"tool"`
+	Args string `json:"args"`
+}
+
+// approvals plays scripted answers to approval prompts and records each
+// prompt. A prompt past the script is denied.
+type approvals struct {
+	mu      sync.Mutex
+	answers []string
+	asked   []askRecord
+}
+
+func (a *approvals) next(tool, args string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked = append(a.asked, askRecord{Tool: tool, Args: args})
+	if len(a.answers) == 0 {
+		return "deny"
+	}
+	answer := a.answers[0]
+	a.answers = a.answers[1:]
+	return answer
+}
+
+func (a *approvals) take() []askRecord {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.asked
+	a.asked = nil
+	return out
+}
+
+// confirm is the ConfirmHITL the Approvals script installs.
+func (a *approvals) confirm(ctx context.Context, tool, args string) bool {
+	switch a.next(tool, args) {
+	case "approve":
+		return true
+	case "wait":
+		<-ctx.Done()
+	}
+	return false
+}
+
+// confirmPlan is the ConfirmPlan the PlanApprovals script installs.
+func (a *approvals) confirmPlan(_ context.Context, p agent.PlanProposal) bool {
+	return a.next(agent.ExitPlanModeToolName, p.Plan) == "approve"
 }
 
 // pricingSpec is agent.WithPriceTable over a one-entry table.
@@ -183,6 +266,17 @@ type agentRun struct {
 	// ThinkingBudgets is the thinking budget each request carried, when
 	// any did.
 	ThinkingBudgets []int `json:"thinking_budgets,omitempty"`
+	// Asked is every approval prompt the run raised, in order.
+	Asked []askRecord `json:"asked,omitempty"`
+	// StartError is the error Resume, Continue or Regenerate returned in
+	// place of a stream.
+	StartError string `json:"start_error,omitempty"`
+	// Pending is the call IDs PendingApprovals lists after the run, in
+	// cases that defer approvals.
+	Pending []string `json:"pending,omitempty"`
+	// PlanMode is whether plan mode is on after the run, in plan-mode
+	// cases.
+	PlanMode *bool `json:"plan_mode,omitempty"`
 }
 
 // toTurn plays t the way a streaming provider does: text first, then one
@@ -472,11 +566,19 @@ func runAgentCase(c agentCase) (agentCase, error) {
 	}
 	loop.ThinkingBudget = c.ThinkingBudget
 
+	asked, err := installApprovals(loop, c)
+	if err != nil {
+		return c, err
+	}
+
 	labels := map[string]string{}
-	for _, input := range c.Inputs {
+	for _, action := range c.actions() {
 		var events []agent.StreamEvent
-		for ev := range loop.RunText(context.Background(), agentSessionKey, input) {
-			events = append(events, ev)
+		seq, startErr := startAction(loop, action)
+		if seq != nil {
+			for ev := range seq {
+				events = append(events, ev)
+			}
 		}
 		msgs, err := sessions.History(context.Background(), agentSessionKey)
 		if err != nil {
@@ -484,6 +586,23 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		}
 		learnCorrelation(msgs, labels)
 		run := agentRun{Events: make([]json.RawMessage, 0, len(events)), PeakInFlight: st.takePeak()}
+		if startErr != nil {
+			run.StartError = startErr.Error()
+		}
+		run.Asked = asked.take()
+		if c.DeferApprovals {
+			pending, err := loop.PendingApprovals(context.Background(), agentSessionKey)
+			if err != nil {
+				return c, err
+			}
+			for _, p := range pending {
+				run.Pending = append(run.Pending, p.ID)
+			}
+		}
+		if c.PlanMode {
+			on := loop.IsPlanMode(agentSessionKey)
+			run.PlanMode = &on
+		}
 		for _, ev := range events {
 			normalizeCorrelation(&ev, labels)
 			raw, err := json.Marshal(ev)
@@ -511,6 +630,65 @@ func runAgentCase(c agentCase) (agentCase, error) {
 		c.Runs = append(c.Runs, run)
 	}
 	return c, nil
+}
+
+// actions is the case's Actions, or one run per input.
+func (c agentCase) actions() []actionSpec {
+	if c.Actions != nil {
+		return c.Actions
+	}
+	out := make([]actionSpec, 0, len(c.Inputs))
+	for _, input := range c.Inputs {
+		out = append(out, actionSpec{Kind: "run", Input: input})
+	}
+	return out
+}
+
+// installApprovals applies the case's Phase 4g knobs and returns the
+// recorder of the prompts they raise.
+func installApprovals(loop *agent.AgentLoop, c agentCase) (*approvals, error) {
+	if p := c.Permissions; p != nil {
+		rules, err := agent.NewPermissionRuleSet(p.Allow, p.Deny)
+		if err != nil {
+			return nil, err
+		}
+		if err := rules.AddConfirm(p.Confirm...); err != nil {
+			return nil, err
+		}
+		loop.Permissions = rules
+	}
+	a := &approvals{answers: append([]string(nil), c.Approvals...)}
+	if c.Approvals != nil {
+		loop.ConfirmHITL = a.confirm
+	}
+	loop.ConfirmHITLTimeout = time.Duration(c.ApprovalTimeoutMs) * time.Millisecond
+	loop.DeferApprovals = c.DeferApprovals
+	if c.PlanApprovals != nil {
+		// Plan answers follow tool answers in one script; a case uses one
+		// kind or the other.
+		a.answers = append(a.answers, c.PlanApprovals...)
+		loop.ConfirmPlan = a.confirmPlan
+	}
+	if c.PlanMode {
+		loop.SetPlanMode(agentSessionKey, true)
+	}
+	return a, nil
+}
+
+// startAction starts one entry point of the loop.
+func startAction(loop *agent.AgentLoop, a actionSpec) (iter.Seq[agent.StreamEvent], error) {
+	ctx := context.Background()
+	switch a.Kind {
+	case "run":
+		return loop.RunText(ctx, agentSessionKey, a.Input), nil
+	case "resume":
+		return loop.Resume(ctx, agentSessionKey, a.Decisions)
+	case "continue":
+		return loop.Continue(ctx, agentSessionKey)
+	case "regenerate":
+		return loop.Regenerate(ctx, agentSessionKey)
+	}
+	return nil, fmt.Errorf("unknown action %q", a.Kind)
 }
 
 // terminalLast puts a run's terminal event (its last done or error) after

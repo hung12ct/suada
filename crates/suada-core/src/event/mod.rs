@@ -279,6 +279,27 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_regenerated_index_is_minus_one_on_the_wire() {
+        for (index, json) in [
+            (
+                None,
+                r#"{"type":"regenerated","payload":{"previous_assistant_index":-1,"truncated_at":1}}"#,
+            ),
+            (
+                Some(4),
+                r#"{"type":"regenerated","payload":{"previous_assistant_index":4,"truncated_at":1}}"#,
+            ),
+        ] {
+            let ev = decode(json);
+            let EventKind::Regenerated(payload) = &ev.kind else {
+                panic!("decoded as {:?}", ev.kind);
+            };
+            assert_eq!(payload.previous_assistant_index, index);
+            assert_eq!(serde_json::to_string(&ev).unwrap(), json);
+        }
+    }
+
+    #[test]
     fn unknown_type_reencodes_verbatim() {
         let json = r#"{"type":"future_kind","payload":{"x":[1,2]}}"#;
         let ev = decode(json);

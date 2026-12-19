@@ -49,6 +49,67 @@ pub fn patch_dangling_tool_calls(history: &mut Vec<Message>) -> usize {
     added
 }
 
+/// The length of the longest prefix of `history[..at]` that leaves no tool
+/// turn half-answered: it does not end on an assistant message whose
+/// calls lack results, or on tool results that miss some of their turn's
+/// calls or answer no call. `at` past the end means the whole history.
+///
+/// Rewinding a conversation (regenerating the last answer, forking before
+/// a message) cuts at this length, so the kept part is valid to send.
+///
+/// ```
+/// use suada_core::{Message, ToolCall, safe_prefix_len};
+///
+/// let history = [
+///     Message::user("look up a and b"),
+///     Message::assistant_tool_calls(
+///         "",
+///         vec![ToolCall::new("c1", "lookup", "{}"), ToolCall::new("c2", "lookup", "{}")],
+///     ),
+///     Message::tool_result("c1", "sunny"),
+///     Message::tool_result("c2", "rainy"),
+/// ];
+/// // Cutting between the two results drops the whole turn.
+/// assert_eq!(safe_prefix_len(&history, 3), 1);
+/// assert_eq!(safe_prefix_len(&history, 4), 4);
+/// ```
+#[must_use]
+pub fn safe_prefix_len(history: &[Message], at: usize) -> usize {
+    let mut end = at.min(history.len());
+    while let Some(last) = end.checked_sub(1).and_then(|i| history.get(i)) {
+        match last.role {
+            Role::Assistant if !last.tool_calls.is_empty() => end -= 1,
+            Role::Tool => {
+                let prefix = history.get(..end).unwrap_or_default();
+                // The turn these results belong to: the nearest assistant
+                // message with calls, unless a user or system message
+                // comes first.
+                let turn = prefix.iter().rposition(|m| {
+                    m.role != Role::Tool && !(m.role == Role::Assistant && m.tool_calls.is_empty())
+                });
+                match turn.and_then(|t| Some((t, prefix.get(t)?))) {
+                    Some((t, msg)) if msg.role == Role::Assistant => {
+                        let results = prefix.get(t + 1..).unwrap_or_default();
+                        let answered = msg.tool_calls.iter().all(|c| {
+                            results
+                                .iter()
+                                .any(|m| m.tool_call_id.as_deref() == Some(c.id.as_str()))
+                        });
+                        if answered {
+                            return end;
+                        }
+                        end = t;
+                    }
+                    // Results that answer no turn.
+                    _ => end -= 1,
+                }
+            }
+            _ => return end,
+        }
+    }
+    0
+}
+
 /// Every unanswered call as `(index to insert its result at, call ID)`, in
 /// history order. A turn's results are the tool messages between it and
 /// the next user or assistant message.
@@ -110,6 +171,28 @@ mod tests {
                 (role, _) => role.to_string(),
             })
             .collect()
+    }
+
+    #[test]
+    fn safe_prefix_never_splits_a_tool_turn() {
+        let history = [
+            Message::system("s"),
+            Message::user("u"),
+            calls(&["a", "b"]),
+            Message::tool_result("a", "r"),
+            Message::tool_result("b", "r"),
+            Message::assistant("done"),
+        ];
+        // Whole, after the answer, or cut inside the turn.
+        assert_eq!(safe_prefix_len(&history, 99), 6);
+        assert_eq!(safe_prefix_len(&history, 5), 5);
+        assert_eq!(safe_prefix_len(&history, 4), 2);
+        assert_eq!(safe_prefix_len(&history, 3), 2);
+        assert_eq!(safe_prefix_len(&history, 2), 2);
+        assert_eq!(safe_prefix_len(&history, 0), 0);
+        // A result that answers no turn is dropped.
+        let orphan = [Message::user("u"), Message::tool_result("x", "r")];
+        assert_eq!(safe_prefix_len(&orphan, 2), 1);
     }
 
     #[test]

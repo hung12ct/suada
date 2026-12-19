@@ -32,7 +32,8 @@ pub(crate) struct Request<'h> {
     len: usize,
     /// A hint went in as a new first message.
     prepended: bool,
-    /// A hint was merged into this message, whose text had this length.
+    /// Hints were merged into this stored message, whose text had this
+    /// length.
     merged: Option<(usize, usize)>,
     /// The cache breakpoints were set on these messages.
     stamped: Option<usize>,
@@ -183,15 +184,20 @@ impl<'h> Request<'h> {
 
     /// Adds `hint` to the request's first message when it is a system
     /// message, or as a new first message otherwise, unless a system
-    /// message already holds `marker`. At most once per request.
+    /// message already holds `marker`. Later hints join the same message,
+    /// a prepended one included, as Go chains its head hints.
     pub(crate) fn merge_system(&mut self, hint: &str, marker: &str) {
-        if self.prepended || self.merged.is_some() || self.system_mentions(marker) {
+        if self.system_mentions(marker) {
             return;
         }
         let at = self.offset;
         match self.history.get_mut(at) {
             Some(first) if first.role == Role::System => {
-                self.merged = Some((at, first.content.len()));
+                // A prepended message goes whole on drop; a stored one is
+                // cut back to its length before the first hint.
+                if !self.prepended && self.merged.is_none() {
+                    self.merged = Some((at, first.content.len()));
+                }
                 first.content.push_str("\n\n");
                 first.content.push_str(hint);
             }

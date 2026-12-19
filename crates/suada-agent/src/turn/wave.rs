@@ -28,6 +28,7 @@
 //! task per result) costs more than it buys.
 
 use std::any::Any;
+use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::mem;
 use std::num::NonZeroUsize;
@@ -44,9 +45,11 @@ use suada_tools::{Tool, ToolCx, ToolError, ToolOutput};
 
 use super::Turn;
 use super::chain;
+use super::gate::{Ask, Prompt, Screened};
 use crate::anti_loop::Verdict;
 use crate::error::AgentError;
 use crate::hint::ToolErrorContext;
+use crate::permission::Permission;
 use crate::sink::Sink;
 use crate::text;
 
@@ -110,7 +113,7 @@ impl<'a> Dispatch<'a> {
 
     /// The arguments call `index` runs with: resolved, if it had
     /// references.
-    fn arguments<'c>(&'c self, index: usize, call: &'c ToolCall) -> &'c str {
+    pub(super) fn arguments<'c>(&'c self, index: usize, call: &'c ToolCall) -> &'c str {
         self.arguments
             .get(index)
             .and_then(Option::as_deref)
@@ -239,6 +242,14 @@ impl<'a, S: Sink> Turn<'a, S> {
         if descriptor.requires_confirmation || !descriptor.read_only {
             return;
         }
+        // Nor one the gate could stop: a call the policy refuses or gates,
+        // or any call in plan mode.
+        let permission = self.inner.gate.permission(&call.name, &call.arguments);
+        if matches!(permission, Permission::Deny | Permission::Confirm)
+            || self.inner.plan_modes.is_on(self.key)
+        {
+            return;
+        }
         let correlation_id = new_correlation_id();
         // No progress sink: nobody has been told about this call yet.
         let cx = ToolCx::new(correlation_id.as_str());
@@ -283,16 +294,34 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
         self.save(history).await?;
         let mut answers = Answers::new(request, scheduled);
-        let result = self
-            .run_waves(history, &mut answers, scheduled, dispatch)
-            .await;
+        self.run_turn(history, &mut answers, scheduled, dispatch)
+            .await?;
+        Ok(scheduled)
+    }
+
+    /// Runs calls `0..scheduled` of the tool turn `answers` tracks, those
+    /// still without a result, and ends the run if any waits on a deferred
+    /// approval ([`AgentError::ApprovalPending`]): every result is saved,
+    /// and the waiting calls stay unanswered for a resume.
+    pub(super) async fn run_turn(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        scheduled: usize,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Result<(), AgentError> {
+        let result = self.run_waves(history, answers, scheduled, dispatch).await;
         if let Err(AgentError::LoopDetected { .. }) = &result {
             answers.seal(history, text::LOOP_ABORTED);
             self.save(history).await?;
             let discarded = mem::take(dispatch).discard();
             self.degraded.extend(discarded);
         }
-        result.map(|()| scheduled)
+        result?;
+        match answers.deferred {
+            0 => Ok(()),
+            calls => Err(AgentError::ApprovalPending { calls }),
+        }
     }
 
     /// Runs calls `0..scheduled` of the request: one wave when none
@@ -311,13 +340,41 @@ impl<'a, S: Sink> Turn<'a, S> {
             .and_then(|m| m.tool_calls.get(..scheduled))
             .is_some_and(|calls| calls.iter().any(|c| chain::has_refs(&c.arguments)));
         if !chained {
-            return self
-                .run_wave(history, answers, 0..scheduled, dispatch)
-                .await;
+            // A resumed turn runs only the calls still without a result.
+            let unanswered = (!answers.untouched()).then(|| {
+                (0..scheduled)
+                    .filter(|&i| answers.is_pending(i))
+                    .collect::<Vec<_>>()
+            });
+            let folded = match &unanswered {
+                Some(wave) => {
+                    self.fold_duplicates(history, answers, wave.iter().copied(), dispatch)
+                }
+                None => self.fold_duplicates(history, answers, 0..scheduled, dispatch),
+            };
+            return match folded.or(unanswered) {
+                Some(wave) => self.run_wave(history, answers, wave, dispatch).await,
+                None => {
+                    self.run_wave(history, answers, 0..scheduled, dispatch)
+                        .await
+                }
+            };
         }
         for wave in self.plan_waves(history, request, scheduled).await {
+            let wave: Vec<_> = wave
+                .into_iter()
+                .filter(|&i| answers.is_pending(i))
+                .collect();
             let wave = self.resolve_refs(history, answers, wave, dispatch).await?;
+            let wave = self
+                .fold_duplicates(history, answers, wave.iter().copied(), dispatch)
+                .unwrap_or(wave);
             self.run_wave(history, answers, wave, dispatch).await?;
+            // Later waves may need a waiting call's output; a resume runs
+            // them.
+            if answers.deferred > 0 {
+                break;
+            }
         }
         Ok(())
     }
@@ -388,6 +445,13 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// time, saving each result as it arrives. Ends with
     /// [`AgentError::LoopDetected`] once the calls that were running when
     /// the detector stopped the run have finished.
+    ///
+    /// A call that waits on a human is queued while the others start; one
+    /// prompt is open at a time, in call order, and the wave keeps running
+    /// its calls while it waits. An approved call starts when the parallel
+    /// cap has room, before the calls not yet started. Once the detector
+    /// stops the run, no prompt is opened, an open one is dropped, and no
+    /// approved call starts.
     async fn run_wave<W>(
         &mut self,
         history: &mut Vec<Message>,
@@ -401,13 +465,22 @@ impl<'a, S: Sink> Turn<'a, S> {
     {
         let request = answers.request;
         let wave = wave.into_iter();
-        // The calls not yet past the detector, in call order.
-        let mut unchecked = wave.clone().peekable();
+        let mut state = WaveState {
+            unchecked: wave.clone().peekable(),
+            stopped: None,
+        };
         let mut pending = wave.peekable();
-        let mut stopped: Option<AgentError> = None;
+        let mut people = People::default();
         loop {
+            while state.stopped.is_none()
+                && let Some(&next) = people.approved.front()
+                && self.admits(dispatch, next)
+            {
+                people.approved.pop_front();
+                self.start_approved(history, request, next, dispatch).await;
+            }
             while let Some(&next) = pending.peek() {
-                if stopped.is_some() && !dispatch.is_speculated(next) {
+                if state.stopped.is_some() && !dispatch.is_speculated(next) {
                     // Never started: answered as such once the wave ends.
                     pending.next();
                     continue;
@@ -418,29 +491,157 @@ impl<'a, S: Sink> Turn<'a, S> {
                 pending.next();
                 // After a stop only speculations get here: they already
                 // ran, so they keep their results, unchecked.
-                let (result, answer) = match self.begin(history, request, next, dispatch).await {
-                    Begun::Running => continue,
-                    Begun::Refused(result) => (result, Answer::Refused),
-                    Begun::Finished(result) => (result, Answer::Ran),
-                };
-                answers.record(history, next, result, answer);
-                self.settle(history, answers, &mut unchecked, &mut stopped)
-                    .await?;
+                match self.begin(history, request, next, dispatch).await {
+                    Begun::Asking(ask) => people.queued.push_back((next, ask)),
+                    Begun::Deferred => answers.defer(next),
+                    begun => {
+                        self.answer(history, answers, next, begun, &mut state)
+                            .await?;
+                    }
+                }
             }
-            let Some((index, outcome)) = dispatch.running.next().await else {
-                return stopped.map_or(Ok(()), Err);
-            };
+            if state.stopped.is_some() {
+                // Never asked or never started: answered as never run once
+                // the wave ends.
+                people = People::default();
+            }
+            self.open_prompt(history, request, &mut people, dispatch)
+                .await;
+            match self.next_arrival(dispatch, &mut people.prompt).await {
+                Arrival::Done => return state.stopped.map_or(Ok(()), Err),
+                Arrival::Decided(asked, decision) => {
+                    let begun = self
+                        .decided(
+                            history,
+                            request,
+                            (asked.index, asked.ask),
+                            decision,
+                            dispatch,
+                        )
+                        .await;
+                    match begun {
+                        Begun::Approved => people.approved.push_back(asked.index),
+                        begun => {
+                            self.answer(history, answers, asked.index, begun, &mut state)
+                                .await?;
+                        }
+                    }
+                }
+                Arrival::Finished(index, outcome) => {
+                    self.record_batch(history, answers, dispatch, (index, outcome), &mut state)
+                        .await?;
+                }
+            }
+        }
+    }
+
+    /// Records the result of a call that finished, and of every call that
+    /// finished while it was recorded (or while the last save ran), in one
+    /// save: a slow store costs one write per batch, not one per result.
+    async fn record_batch<I: Iterator<Item = usize>>(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        dispatch: &mut Dispatch<'a>,
+        (index, outcome): (usize, Outcome),
+        state: &mut WaveState<I>,
+    ) -> Result<(), AgentError> {
+        self.record_finished(history, answers, dispatch, index, outcome)
+            .await;
+        while let Some(Some((index, outcome))) = dispatch.running.next().now_or_never() {
             self.record_finished(history, answers, dispatch, index, outcome)
                 .await;
-            // Calls that finished while this one was recorded (or while the
-            // last save ran) go into the same save: a slow store costs one
-            // write per batch, not one per result.
-            while let Some(Some((index, outcome))) = dispatch.running.next().now_or_never() {
-                self.record_finished(history, answers, dispatch, index, outcome)
-                    .await;
+        }
+        self.settle(history, answers, &mut state.unchecked, &mut state.stopped)
+            .await
+    }
+
+    /// Records `begun`, the immediate answer to call `index`, if it is one
+    /// (a refusal, or a speculation that already finished), and saves it.
+    async fn answer<I: Iterator<Item = usize>>(
+        &mut self,
+        history: &mut Vec<Message>,
+        answers: &mut Answers,
+        index: usize,
+        begun: Begun,
+        state: &mut WaveState<I>,
+    ) -> Result<(), AgentError> {
+        let (result, answer) = match begun {
+            Begun::Refused(result) => (result, Answer::Refused),
+            Begun::Finished(result) => (result, Answer::Ran),
+            Begun::Running | Begun::Asking(_) | Begun::Deferred | Begun::Approved => {
+                return Ok(());
             }
-            self.settle(history, answers, &mut unchecked, &mut stopped)
-                .await?;
+        };
+        answers.record(history, index, result, answer);
+        self.settle(history, answers, &mut state.unchecked, &mut state.stopped)
+            .await
+    }
+
+    /// Opens the next queued prompt when none is open.
+    async fn open_prompt(
+        &mut self,
+        history: &[Message],
+        request: usize,
+        people: &mut People<'a>,
+        dispatch: &mut Dispatch<'a>,
+    ) {
+        while people.prompt.is_none()
+            && let Some((index, ask)) = people.queued.pop_front()
+        {
+            let arguments = call_at(history, request, index)
+                .map(|c| dispatch.arguments(index, c).to_owned())
+                .unwrap_or_default();
+            people.prompt = self.ask(history, request, (index, ask), arguments).await;
+        }
+    }
+
+    /// Starts call `index`, which a human approved.
+    async fn start_approved(
+        &mut self,
+        history: &[Message],
+        request: usize,
+        index: usize,
+        dispatch: &mut Dispatch<'a>,
+    ) {
+        let inner = self.inner;
+        let Some(call) = call_at(history, request, index) else {
+            return;
+        };
+        if let Some(tool) = inner.tools.get(&call.name) {
+            self.launch(call, index, tool, dispatch).await;
+        }
+    }
+
+    /// What comes next: a call finishing, or the open prompt's answer.
+    /// Both are cancel-safe, so the one that loses the race is polled
+    /// again next time.
+    async fn next_arrival(
+        &self,
+        dispatch: &mut Dispatch<'a>,
+        prompt: &mut Option<Prompt<'a>>,
+    ) -> Arrival<'a> {
+        let Some(open) = prompt.as_mut() else {
+            return match dispatch.running.next().await {
+                Some((index, outcome)) => Arrival::Finished(index, outcome),
+                None => Arrival::Done,
+            };
+        };
+        let decision = if dispatch.running.is_empty() {
+            (&mut open.answer).await
+        } else {
+            match select(&mut open.answer, dispatch.running.next()).await {
+                Either::Left((decision, _)) => decision,
+                Either::Right((Some((index, outcome)), _)) => {
+                    return Arrival::Finished(index, outcome);
+                }
+                // Not empty, checked above.
+                Either::Right((None, _)) => return Arrival::Done,
+            }
+        };
+        match prompt.take() {
+            Some(asked) => Arrival::Decided(asked, decision),
+            None => Arrival::Done,
         }
     }
 
@@ -502,11 +703,16 @@ impl<'a, S: Sink> Turn<'a, S> {
         unchecked: &mut Peekable<impl Iterator<Item = usize>>,
     ) -> LoopCheck {
         let mut check = LoopCheck::default();
-        // Stops at the first call still waiting for its result.
-        while let Some((index, at)) = unchecked
-            .peek()
-            .and_then(|&index| Some((index, answers.position(index)?)))
-        {
+        // Stops at the first call still waiting for its result; a call left
+        // for a resume gets none in this run, so the check moves past it.
+        while let Some(&index) = unchecked.peek() {
+            if answers.is_deferred(index) {
+                unchecked.next();
+                continue;
+            }
+            let Some(at) = answers.position(index) else {
+                break;
+            };
             unchecked.next();
             if !answers.ran(index) {
                 continue;
@@ -586,16 +792,21 @@ impl<'a, S: Sink> Turn<'a, S> {
             return Begun::Running;
         }
 
-        let inner = self.inner;
-        let Some(tool) = inner.tools.get(&call.name) else {
-            let message = text::tool_not_found(&call.name);
-            let result = Message::tool_error(call.id.clone(), message.clone());
-            self.sink.emit(ThoughtEvent { message }.into()).await;
-            return Begun::Refused(result);
+        let tool = match self.screen(call, dispatch.arguments(index, call)).await {
+            Screened::Run(tool) => tool,
+            Screened::Stop(begun) => return begun,
         };
-        if tool.descriptor().requires_confirmation {
-            return Begun::Refused(self.refuse_unconfirmed(call).await);
-        }
+        self.launch(call, index, tool, dispatch).await
+    }
+
+    /// Announces and starts call `index` with `tool`.
+    pub(super) async fn launch(
+        &mut self,
+        call: &ToolCall,
+        index: usize,
+        tool: &'a Arc<dyn Tool>,
+        dispatch: &mut Dispatch<'a>,
+    ) -> Begun {
         let correlation_id = new_correlation_id();
         let arguments = dispatch.arguments(index, call);
         self.announce(call, arguments, &correlation_id, false).await;
@@ -686,23 +897,62 @@ struct LoopCheck {
 }
 
 /// How [`Turn::begin`] left a call.
-enum Begun {
+pub(super) enum Begun {
     /// Started; its result comes later. Also returned for an index past
     /// the request's calls, which cannot happen: waves only hold indices
     /// below the scheduled count, and slots grow on demand.
     Running,
-    /// Answered without running: unknown tool, or no way to approve it.
+    /// Answered without running: unknown tool, refused by the gate.
     Refused(Message),
     /// A speculation that already finished.
     Finished(Message),
+    /// Waits for a human; asked once no other prompt is open.
+    Asking(Ask),
+    /// Left without a result until a resume decides it.
+    Deferred,
+    /// A human approved it: starts when the parallel cap has room.
+    Approved,
+}
+
+/// The loop check's progress through a wave, and why it stopped the run.
+struct WaveState<I: Iterator<Item = usize>> {
+    /// The calls not yet past the detector, in call order.
+    unchecked: Peekable<I>,
+    stopped: Option<AgentError>,
+}
+
+/// The calls of a wave that wait on a human.
+#[derive(Default)]
+struct People<'a> {
+    /// Waiting for their prompt, in call order.
+    queued: VecDeque<(usize, Ask)>,
+    /// The prompt open now.
+    prompt: Option<Prompt<'a>>,
+    /// Approved, waiting for room under the parallel cap.
+    approved: VecDeque<usize>,
+}
+
+/// What [`Turn::next_arrival`] brought.
+enum Arrival<'a> {
+    /// Nothing is running and no prompt is open.
+    Done,
+    /// A call finished.
+    Finished(usize, Outcome),
+    /// The prompt was answered; `None` when it timed out.
+    Decided(Prompt<'a>, Option<crate::approval::Decision>),
 }
 
 /// Where the results of one turn go: right after the request, in call
 /// order among the results recorded so far.
-struct Answers {
-    request: usize,
+pub(super) struct Answers {
+    pub(super) request: usize,
     /// Per call: whether it has a result, and whether the tool ran for it.
     done: Vec<Answer>,
+    /// `(leader, follower)`: the follower repeats the leader's gated call
+    /// and gets a copy of its result.
+    followers: Vec<(usize, usize)>,
+    /// Calls left waiting on a deferred approval.
+    pub(super) deferred: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -713,6 +963,15 @@ enum Answer {
     Refused,
     /// Answered by the tool.
     Ran,
+    /// Left without a result in this run: it waits on a deferred approval,
+    /// or repeats a call that does.
+    Deferred,
+}
+
+impl Answer {
+    const fn has_result(self) -> bool {
+        matches!(self, Self::Refused | Self::Ran)
+    }
 }
 
 impl Answers {
@@ -720,11 +979,66 @@ impl Answers {
         Self {
             request,
             done: vec![Answer::Pending; len],
+            followers: Vec::new(),
+            deferred: 0,
         }
     }
 
-    /// Puts the result of call `index` in place. `answer` says whether
-    /// the tool produced it, which is what the loop detector watches.
+    /// A turn some of whose calls already have results in `history`, which
+    /// sit right after the request in call order.
+    pub(super) fn seeded(history: &[Message], request: usize, len: usize) -> Self {
+        let mut answers = Self::new(request, len);
+        let results = history.get(request + 1..).unwrap_or_default();
+        for (index, done) in answers.done.iter_mut().enumerate() {
+            let answered = call_at(history, request, index).is_some_and(|c| {
+                results
+                    .iter()
+                    .any(|m| m.tool_call_id.as_deref() == Some(&c.id))
+            });
+            if answered {
+                *done = Answer::Refused;
+            }
+        }
+        answers
+    }
+
+    /// Whether no call has a result yet.
+    pub(super) fn untouched(&self) -> bool {
+        !self.done.iter().any(|a| a.has_result())
+    }
+
+    pub(super) fn is_pending(&self, index: usize) -> bool {
+        self.done.get(index) == Some(&Answer::Pending)
+    }
+
+    /// Leaves call `index`, and the calls that repeat it, waiting on a
+    /// deferred approval: no result in this run.
+    pub(super) fn defer(&mut self, index: usize) {
+        self.deferred += 1;
+        let followers = self
+            .followers
+            .iter()
+            .filter(|&&(leader, _)| leader == index);
+        for &(_, call) in followers.chain([&(index, index)]) {
+            if let Some(done) = self.done.get_mut(call) {
+                *done = Answer::Deferred;
+            }
+        }
+    }
+
+    fn is_deferred(&self, index: usize) -> bool {
+        self.done.get(index) == Some(&Answer::Deferred)
+    }
+
+    /// Answers call `follower` with a copy of call `leader`'s result once
+    /// it has one.
+    pub(super) fn follow(&mut self, leader: usize, follower: usize) {
+        self.followers.push((leader, follower));
+    }
+
+    /// Puts the result of call `index` in place, and a copy for each call
+    /// that repeats it. `answer` says whether the tool produced it, which
+    /// is what the loop detector watches; a copy is never checked.
     fn record(
         &mut self,
         history: &mut Vec<Message>,
@@ -732,6 +1046,21 @@ impl Answers {
         result: Message,
         answer: Answer,
     ) {
+        let copies: Vec<(usize, String)> = self
+            .followers
+            .iter()
+            .filter(|&&(leader, _)| leader == index)
+            .filter_map(|&(_, f)| Some((f, call_at(history, self.request, f)?.id.clone())))
+            .collect();
+        for (follower, id) in copies {
+            let mut copy = result.clone();
+            copy.tool_call_id = Some(id);
+            self.put(history, follower, copy, Answer::Refused);
+        }
+        self.put(history, index, result, answer);
+    }
+
+    fn put(&mut self, history: &mut Vec<Message>, index: usize, result: Message, answer: Answer) {
         let at = self.slot(index).min(history.len());
         if let Some(done) = self.done.get_mut(index) {
             *done = answer;
@@ -745,13 +1074,13 @@ impl Answers {
         let before = self
             .done
             .get(..index)
-            .map_or(0, |d| d.iter().filter(|&&a| a != Answer::Pending).count());
+            .map_or(0, |d| d.iter().filter(|a| a.has_result()).count());
         self.request + 1 + before
     }
 
     /// Where call `index`'s result is, once it has one.
     fn position(&self, index: usize) -> Option<usize> {
-        (self.done.get(index)? != &Answer::Pending).then(|| self.slot(index))
+        self.done.get(index)?.has_result().then(|| self.slot(index))
     }
 
     fn ran(&self, index: usize) -> bool {
@@ -761,7 +1090,7 @@ impl Answers {
     /// Answers every call still without a result with `reason`.
     fn seal(&mut self, history: &mut Vec<Message>, reason: &str) {
         for index in 0..self.done.len() {
-            if self.done.get(index) != Some(&Answer::Pending) {
+            if self.done.get(index).is_some_and(|a| a.has_result()) {
                 continue;
             }
             let Some(id) = call_at(history, self.request, index).map(|c| c.id.clone()) else {
@@ -774,7 +1103,7 @@ impl Answers {
 }
 
 /// The output of the request's call `id`, if it succeeded.
-fn result_of<'h>(history: &'h [Message], request: usize, id: &str) -> Option<&'h str> {
+pub(super) fn result_of<'h>(history: &'h [Message], request: usize, id: &str) -> Option<&'h str> {
     history
         .get(request + 1..)?
         .iter()
@@ -791,7 +1120,6 @@ fn unit(tool: String, degradation: suada_tools::Degradation) -> ToolDegradation 
     }
 }
 
-/// Call `index` of the request at `history[request]`.
 /// The error a panicking tool call ends with, carrying the panic message
 /// when it is a string (as `panic!` with a format makes it).
 fn panicked(payload: &(dyn Any + Send)) -> ToolError {
@@ -805,7 +1133,8 @@ fn panicked(payload: &(dyn Any + Send)) -> ToolError {
     })
 }
 
-fn call_at(history: &[Message], request: usize, index: usize) -> Option<&ToolCall> {
+/// Call `index` of the request at `history[request]`.
+pub(super) fn call_at(history: &[Message], request: usize, index: usize) -> Option<&ToolCall> {
     history.get(request)?.tool_calls.get(index)
 }
 

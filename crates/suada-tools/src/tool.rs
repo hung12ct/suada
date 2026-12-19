@@ -72,7 +72,8 @@ pub struct ToolDescriptor {
     pub description: String,
     /// JSON Schema of the arguments object.
     pub parameters: ToolSchema,
-    /// A human must approve each call before it runs.
+    /// A human must approve each call before it runs, unless the agent's
+    /// permission policy allows the call outright.
     pub requires_confirmation: bool,
     /// Results depend only on the arguments, so the loop may cache them.
     pub cacheable: bool,

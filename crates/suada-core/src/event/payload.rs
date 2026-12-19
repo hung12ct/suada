@@ -310,8 +310,11 @@ pub struct HitlTimedOutEvent {
 /// A regenerate replay started.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegeneratedEvent {
-    /// Index of the superseded final assistant message.
-    pub previous_assistant_index: usize,
+    /// Index of the superseded assistant message: the last one after the
+    /// replayed user message, if the turn had one. `-1` on the wire when
+    /// absent.
+    #[serde(with = "wire::index_or_minus_one")]
+    pub previous_assistant_index: Option<usize>,
     /// Length of the history prefix that survived the rewind.
     pub truncated_at: usize,
 }

@@ -25,6 +25,7 @@ func scenarios() []scenario {
 		{Dir: "agent", Name: "reflect", Kind: "agent.reflect", Run: agentReflect},
 		{Dir: "agent", Name: "context", Kind: "agent.context", Run: agentContext},
 		{Dir: "agent", Name: "budget", Kind: "agent.budget", Run: agentBudget},
+		{Dir: "agent", Name: "hitl", Kind: "agent.hitl", Run: agentHITL},
 	}
 }
 

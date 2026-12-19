@@ -7,7 +7,7 @@ use suada_core::{LlmError, SessionError};
 use crate::budget::{BudgetLimit, Exhausted};
 use crate::cost::Spend;
 
-/// A run ended without a final answer.
+/// A run ended without a final answer, or could not start.
 ///
 /// [`Agent::answer`](crate::Agent::answer) returns it; a
 /// [`RunStream`](crate::RunStream) ends with an
@@ -82,6 +82,55 @@ pub enum AgentError {
         limit: BudgetLimit,
         /// What it had spent.
         spent: Spend,
+    },
+    /// The run's tool calls wait on approvals that were deferred (see
+    /// [`AgentBuilder::defer_approvals`](crate::AgentBuilder::defer_approvals)).
+    /// Not a failure: the turn is saved with those calls unanswered, each
+    /// announced by an
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent), and
+    /// [`Agent::resume`](crate::Agent::resume) carries on once they are
+    /// decided.
+    #[error("agent: tool calls awaiting approval: {calls} call(s)")]
+    ApprovalPending {
+        /// How many calls wait on a decision.
+        calls: usize,
+    },
+    /// [`Agent::resume`](crate::Agent::resume) found no call waiting on an
+    /// approval in the session's last tool turn. Nothing was stored.
+    #[error("agent: no pending tool calls to resume")]
+    NothingToResume,
+    /// [`Agent::resume`](crate::Agent::resume) was given a decision for a
+    /// call that is not waiting on one, so the decision would be lost.
+    /// Nothing was stored.
+    #[error("agent: no pending tool call with this ID: {id:?}")]
+    UnknownApproval {
+        /// The call ID the decision named.
+        id: String,
+    },
+    /// [`Agent::continue_run`](crate::Agent::continue_run) found the
+    /// session ended on a final answer, or empty: send a new message
+    /// instead. Nothing was stored.
+    #[error("agent: session ended cleanly; nothing to continue")]
+    NothingToContinue,
+    /// [`Agent::regenerate`](crate::Agent::regenerate) found no user
+    /// message to answer again. Nothing was stored.
+    #[error("agent: no user message to regenerate")]
+    NothingToRegenerate,
+    /// [`Agent::fork_at_last_user`](crate::Agent::fork_at_last_user) found
+    /// no user message to fork before. Nothing was stored.
+    #[error("agent: session {session:?} has no user message to fork at")]
+    NothingToFork {
+        /// The session key.
+        session: String,
+    },
+    /// A [`PermissionRules`](crate::PermissionRules) pattern is malformed.
+    /// Returned while building the rules, never by a run.
+    #[error("agent: invalid permission rule {rule:?}: {reason}")]
+    InvalidPermissionRule {
+        /// The pattern.
+        rule: String,
+        /// What is wrong with it.
+        reason: &'static str,
     },
 }
 

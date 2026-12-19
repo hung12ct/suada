@@ -95,9 +95,14 @@ pub(crate) fn substitution_failed_notice(tool: &str, error: impl Display) -> Str
 /// The result of a call whose references cannot be resolved: a JSON
 /// object, encoded as Go encodes it (`<`, `>` and `&` escaped).
 pub(crate) fn substitution_failed(tool: &str, error: impl Display) -> String {
-    let message = format!(
+    go_json_error(&format!(
         "tool scheduler: failed to resolve <output_of:...> reference for {tool:?}: {error}. Verify the referenced tool call ID exists and completed without error before re-issuing."
-    );
+    ))
+}
+
+/// `{"error": message}` as Go's `encoding/json` writes it: `<`, `>` and
+/// `&` escaped.
+fn go_json_error(message: &str) -> String {
     let body = serde_json::json!({ "error": message }).to_string();
     let mut out = String::with_capacity(body.len() + 16);
     for c in body.chars() {
@@ -109,6 +114,75 @@ pub(crate) fn substitution_failed(tool: &str, error: impl Display) -> String {
         }
     }
     out
+}
+
+/// Thought: the permission policy refused a call.
+pub(crate) fn permission_denied_notice(tool: &str) -> String {
+    format!("Permission policy denied {tool} — skipping execution.")
+}
+
+/// The result of a call the permission policy refused.
+pub(crate) fn permission_denied(tool: &str) -> String {
+    format!(
+        "agent: permission policy denied execution of tool {tool:?}. This is a permission gate, not a tool failure — the policy denied the call deterministically; do not retry. Tell the user the requested action requires a permission they have not granted, and ask whether they have an alternative approach."
+    )
+}
+
+/// Thought: the permission policy let a gated call skip approval.
+pub(crate) fn permission_allowed_notice(tool: &str) -> String {
+    format!("Permission policy auto-approved {tool} (bypassing HITL).")
+}
+
+/// Thought: a human approved a call.
+pub(crate) const APPROVED_NOTICE: &str = "Human APPROVED tool execution.";
+
+/// The result of a call a human denied.
+pub(crate) fn approval_denied(tool: &str) -> String {
+    format!(
+        "agent: human denied execution of tool {tool:?}. This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround."
+    )
+}
+
+/// The result of a call whose approval prompt expired.
+pub(crate) fn approval_timed_out(tool: &str, timeout: Duration) -> String {
+    format!(
+        "agent: human approval for tool {tool:?} timed out after {}. The user did NOT refuse — the approval prompt expired before they could respond. Do not paraphrase this as a denial or seek a workaround. Tell the user the approval window closed and ask them to repeat the request when they are ready to confirm.",
+        go_duration(timeout)
+    )
+}
+
+/// The tool a model calls to submit its plan in plan mode.
+pub(crate) const EXIT_PLAN_MODE: &str = "exit_plan_mode";
+
+/// Marks the plan-mode hint, so it is not added twice.
+pub(crate) const PLAN_MODE_SENTINEL: &str = "PLAN MODE:";
+
+/// Merged into the system prompt while a session is in plan mode.
+pub(crate) const PLAN_MODE_HINT: &str = "PLAN MODE: Do not call any tool except exit_plan_mode. Produce a tight checklist of 3-7 top-level markdown bullets, each one a single concrete action in imperative form (e.g. \"- Search for benchmark data\", not \"- Investigate the topic\"). Avoid sub-bullets unless one parent step has 2-4 essential sub-actions. No prose preamble, no closing summary — just the bullet list. When the plan is complete, call exit_plan_mode with the plan as the `plan` argument. The user must approve the plan before any tool runs; if they deny, you will receive their feedback and must revise.";
+
+/// The description of the built-in `exit_plan_mode` tool.
+pub(crate) const EXIT_PLAN_MODE_DESCRIPTION: &str = "Propose a completed plan for the user's approval. Call this exactly once — when your plan is fully specified — with the plan text as `plan`. The system pauses execution until the user approves; approval unlocks normal tool use.";
+
+/// The parameters of the built-in `exit_plan_mode` tool.
+pub(crate) const EXIT_PLAN_MODE_PARAMETERS: &str = r#"{"type":"object","properties":{"plan":{"type":"string","description":"The full plan as markdown text: goals, ordered steps, tools you will call, and acceptance criteria."}},"required":["plan"]}"#;
+
+/// Thought: the model proposed its plan.
+pub(crate) const PLAN_PROPOSED_NOTICE: &str = "Plan proposed — awaiting human approval.";
+
+/// Thought: the plan was approved.
+pub(crate) const PLAN_APPROVED_NOTICE: &str = "Plan approved — exiting plan mode.";
+
+/// The result of an approved `exit_plan_mode` call.
+pub(crate) const PLAN_APPROVED: &str = r#"{"approved":true}"#;
+
+/// The result of a denied `exit_plan_mode` call.
+pub(crate) const PLAN_DENIED: &str = r#"{"approved":false,"reason":"User rejected the plan. Revise based on their feedback and propose again via exit_plan_mode."}"#;
+
+/// The result of a call other than `exit_plan_mode` in plan mode.
+pub(crate) fn plan_mode_blocked(tool: &str) -> String {
+    go_json_error(&format!(
+        "tool {tool:?} is blocked in plan mode. Present your full plan via exit_plan_mode first and wait for user approval."
+    ))
 }
 
 /// Appended to the result of a call that half-succeeded.

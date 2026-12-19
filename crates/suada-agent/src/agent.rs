@@ -1,27 +1,32 @@
 //! [`Agent`]: the configured loop, shared across sessions.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use suada_core::event::ErrorEvent;
-use suada_core::{LlmProvider, Message, SessionManager};
+use suada_core::{LlmProvider, Message, Role, SessionManager, safe_prefix_len};
 use suada_tools::Registry;
 
 use crate::anti_loop::LoopPolicy;
+use crate::approval::{ApprovalRequest, Approver, Decision, PlanApprover};
 use crate::budget::{BudgetLimit, BudgetTracker};
 use crate::compaction::Compactor;
 use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache, tool_tokens};
 use crate::cost::ModelPricing;
 use crate::dynamic::DynamicContext;
 use crate::error::AgentError;
+use crate::gate::{GateConfig, PlanModes};
 use crate::hint::ToolErrorFormatter;
+use crate::permission::PermissionPolicy;
 use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
 use crate::session_lock::SessionLocks;
 use crate::sink::{AnswerSink, Queue, RunStream, Sink as _, StreamSink};
-use crate::turn::Turn;
+use crate::turn::{Start, Turn};
 
 /// Iterations a run may take when the builder does not set a cap.
 const DEFAULT_MAX_ITERS: NonZeroU32 = NonZeroU32::MIN.saturating_add(14);
@@ -82,6 +87,12 @@ pub(crate) struct Inner {
     pub(crate) spending: SpendConfig,
     /// The thinking budget every model call asks for.
     pub(crate) thinking_budget: Option<NonZeroU32>,
+    pub(crate) gate: GateConfig,
+    /// Whether any call can stop at the gate: a permission policy is set,
+    /// or a tool requires confirmation. Without either, a wave skips the
+    /// gated-duplicate scan.
+    pub(crate) may_gate: bool,
+    pub(crate) plan_modes: PlanModes,
     emit_thoughts: bool,
     /// Set once the missing-approval-handler warning has been logged.
     pub(crate) warned_unconfirmed: AtomicBool,
@@ -108,6 +119,7 @@ impl Agent {
             compactor: None,
             spending: SpendConfig::default(),
             thinking_budget: None,
+            gate: GateConfig::default(),
             emit_thoughts: true,
         }
     }
@@ -145,16 +157,160 @@ impl Agent {
     /// # }).unwrap();
     /// ```
     pub fn run(&self, session_key: impl Into<String>, input: Message) -> RunStream {
+        self.stream(session_key.into(), Start::Input(input))
+    }
+
+    /// Decides the tool calls a run left waiting on deferred approvals (see
+    /// [`AgentBuilder::defer_approvals`]) and carries that run on: approved
+    /// calls run, denied ones get the denial result, calls of the turn
+    /// that waited behind an approval run now, and a waiting call with no
+    /// decision is asked again (deferred again). Once every call of the
+    /// turn has a result, the loop goes on as in a run, and later calls
+    /// are gated afresh: the decisions answer that turn only, even when a
+    /// later call reuses an ID. `decisions` maps a call's ID (from the
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent), or
+    /// [`pending_approvals`](Self::pending_approvals)) to the decision.
+    ///
+    /// The waiting calls are read from the stored history, so this works
+    /// from any process sharing the store, after a restart too. The stream
+    /// opens with a
+    /// [`ContinuedEvent`](suada_core::event::ContinuedEvent). It ends with
+    /// [`AgentError::NothingToResume`] when no call waits, and
+    /// [`AgentError::UnknownApproval`] when a decision names a call that
+    /// does not wait, without storing anything. Runs on one session take
+    /// turns, so two resumes of one turn never both run a call.
+    pub fn resume(
+        &self,
+        session_key: impl Into<String>,
+        decisions: HashMap<String, Decision>,
+    ) -> RunStream {
+        self.stream(session_key.into(), Start::Resume(decisions))
+    }
+
+    /// Carries on from the stored history without a new message: after a
+    /// run that stopped at the iteration or tool-call cap, failed, or was
+    /// cut off. Tool calls left without a result are answered as
+    /// interrupted first. The stream opens with a
+    /// [`ContinuedEvent`](suada_core::event::ContinuedEvent); a session
+    /// that ended on a final answer (or is empty) ends it with
+    /// [`AgentError::NothingToContinue`] instead, storing nothing.
+    pub fn continue_run(&self, session_key: impl Into<String>) -> RunStream {
+        self.stream(session_key.into(), Start::Continue)
+    }
+
+    /// Answers the last user message again: the history is cut back to
+    /// before it (keeping no half tool turn) and the message is run anew,
+    /// replacing what followed it. The stream opens with a
+    /// [`RegeneratedEvent`](suada_core::event::RegeneratedEvent) naming the
+    /// superseded answer; a session without a user message ends it with
+    /// [`AgentError::NothingToRegenerate`], storing nothing. Spend already
+    /// recorded in a [`BudgetTracker`] is not refunded.
+    pub fn regenerate(&self, session_key: impl Into<String>) -> RunStream {
+        self.stream(session_key.into(), Start::Regenerate)
+    }
+
+    fn stream(&self, key: String, start: Start) -> RunStream {
         let inner = Arc::clone(&self.inner);
-        let key = session_key.into();
         let queue = Arc::new(Queue::default());
         let mut sink = StreamSink::new(Arc::clone(&queue), inner.emit_thoughts);
         let run = async move {
-            if let Err(err) = Turn::new(&inner, &key, &mut sink).run(input).await {
+            if let Err(err) = Turn::new(&inner, &key, &mut sink).run(start).await {
                 sink.emit(ErrorEvent::new(err).into()).await;
             }
         };
         RunStream::new(Box::pin(run), queue)
+    }
+
+    /// The tool calls of the session's last turn that wait on a deferred
+    /// approval, one per distinct call (identical calls share a decision),
+    /// to ask again after a restart or to route a reply to
+    /// [`resume`](Self::resume).
+    ///
+    /// # Errors
+    ///
+    /// [`AgentError::LoadHistory`] if the history cannot be read.
+    pub async fn pending_approvals(
+        &self,
+        session_key: &str,
+    ) -> Result<Vec<ApprovalRequest>, AgentError> {
+        let history = self
+            .inner
+            .sessions
+            .history(session_key)
+            .await
+            .map_err(AgentError::LoadHistory)?;
+        Ok(crate::turn::awaiting_approval(&self.inner, &history))
+    }
+
+    /// Copies the session up to its last user message into a new session
+    /// and returns the new key (`<key>-fork-<8 hex digits>`): "redo my
+    /// last turn" without losing the original. Run the new session with
+    /// another message. Waits for a run in progress on the session to end.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentError::NothingToFork`] when the session has no user message;
+    /// [`AgentError::LoadHistory`] or [`AgentError::SaveHistory`] when the
+    /// store fails.
+    pub async fn fork_at_last_user(&self, session_key: &str) -> Result<String, AgentError> {
+        let inner = &self.inner;
+        let _session = inner.session_locks.lock(session_key).await;
+        let history = inner
+            .sessions
+            .history(session_key)
+            .await
+            .map_err(AgentError::LoadHistory)?;
+        let Some(user) = history.iter().rposition(|m| m.role == Role::User) else {
+            return Err(AgentError::NothingToFork {
+                session: session_key.to_owned(),
+            });
+        };
+        let kept = history
+            .get(..safe_prefix_len(&history, user))
+            .unwrap_or_default();
+        // A random name could, however rarely, be a session already: draw
+        // again rather than overwrite it, holding the name's lock so a run
+        // cannot start on it between the check and the save.
+        let (fork, _fork_session) = loop {
+            let fork = format!("{session_key}-fork-{:08x}", fastrand::u32(..));
+            let lock = inner.session_locks.lock(&fork).await;
+            let taken = inner
+                .sessions
+                .history(&fork)
+                .await
+                .map_err(AgentError::LoadHistory)?;
+            if crate::turn::is_fresh(&taken) {
+                break (fork, lock);
+            }
+        };
+        inner
+            .sessions
+            .save_history(&fork, kept)
+            .await
+            .map_err(AgentError::SaveHistory)?;
+        Ok(fork)
+    }
+
+    /// Puts the session `session_key` in plan mode, or takes it out. In
+    /// plan mode the model is told to answer with a plan and offered an
+    /// `exit_plan_mode` tool to submit it; every other tool call is
+    /// refused. A submitted plan goes to the
+    /// [`plan_approver`](AgentBuilder::plan_approver): approved, the session
+    /// leaves plan mode and the run goes on with its tools; denied, the
+    /// model is asked to revise. Takes effect at the next model or tool
+    /// call, in a run in progress too.
+    ///
+    /// The mode lives in this agent (and its clones), not in the store: a
+    /// restart forgets it. Turn it off when a session is deleted, or the
+    /// entry stays.
+    pub fn set_plan_mode(&self, session_key: &str, on: bool) {
+        self.inner.plan_modes.set(session_key, on);
+    }
+
+    /// Whether the session `session_key` is in plan mode; see
+    /// [`set_plan_mode`](Self::set_plan_mode).
+    pub fn is_plan_mode(&self, session_key: &str) -> bool {
+        self.inner.plan_modes.is_on(session_key)
     }
 
     /// Runs `input` to completion and returns the answer text: the
@@ -169,7 +325,7 @@ impl Agent {
     pub async fn answer(&self, session_key: &str, input: Message) -> Result<String, AgentError> {
         let mut sink = AnswerSink::default();
         Turn::new(&self.inner, session_key, &mut sink)
-            .run(input)
+            .run(Start::Input(input))
             .await?;
         Ok(sink.text)
     }
@@ -193,6 +349,8 @@ impl fmt::Debug for Agent {
             .field("context", &self.inner.context)
             .field("spending", &self.inner.spending)
             .field("thinking_budget", &self.inner.thinking_budget)
+            .field("gate", &self.inner.gate)
+            .field("plan_modes", &self.inner.plan_modes)
             .field("emit_thoughts", &self.inner.emit_thoughts)
             .finish_non_exhaustive()
     }
@@ -218,6 +376,7 @@ pub struct AgentBuilder {
     compactor: Option<Compactor>,
     spending: SpendConfig,
     thinking_budget: Option<NonZeroU32>,
+    gate: GateConfig,
     emit_thoughts: bool,
 }
 
@@ -513,6 +672,75 @@ impl AgentBuilder {
         self
     }
 
+    /// Decides, before approval is asked, which tool calls run without
+    /// asking, which ask, and which never run; see [`PermissionPolicy`]
+    /// and [`PermissionRules`](crate::PermissionRules). Without one, a call
+    /// asks for approval exactly when its tool
+    /// [requires confirmation](suada_tools::ToolDescriptor::requires_confirmation).
+    pub fn permissions(mut self, policy: impl PermissionPolicy + 'static) -> Self {
+        self.gate.permissions = Some(Box::new(policy));
+        self
+    }
+
+    /// Asks `approver` about each tool call that needs approval, and waits
+    /// for its decision; see [`Approver`]. Without one (and without
+    /// [`defer_approvals`](Self::defer_approvals)) such calls are refused,
+    /// the model is told approval is not set up, and an
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent)
+    /// reports each.
+    ///
+    /// One prompt is open at a time: calls of a turn that need approval
+    /// are asked in call order, while the turn's other calls run. A call
+    /// the model repeats in one turn with the same arguments (whatever
+    /// their key order or spacing) is asked once and run once, and each
+    /// copy gets its result. The prompt is preceded by a
+    /// [`ThoughtEvent`](suada_core::event::ThoughtEvent); a denial is
+    /// reported by a
+    /// [`HitlDeniedEvent`](suada_core::event::HitlDeniedEvent), and the
+    /// model reads that the user refused.
+    pub fn approver(mut self, approver: impl Approver + 'static) -> Self {
+        self.gate.approver = Some(Box::new(approver));
+        self
+    }
+
+    /// How long a prompt waits for the [`approver`](Self::approver). When
+    /// it passes, the approver's future is dropped, a
+    /// [`HitlTimedOutEvent`](suada_core::event::HitlTimedOutEvent) reports
+    /// it, and the model reads that the prompt expired (not that the user
+    /// refused). No limit by default. The
+    /// [`plan_approver`](Self::plan_approver) is not timed, as in Go.
+    pub const fn approval_timeout(mut self, timeout: Duration) -> Self {
+        self.gate.timeout = Some(timeout);
+        self
+    }
+
+    /// Makes approvals durable: a call that needs approval does not wait.
+    /// The run reports it with an
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent)
+    /// carrying the call's ID, finishes the turn's other calls (calls that
+    /// depend on a waiting one's output wait too), saves the turn with the
+    /// waiting calls unanswered, and ends with
+    /// [`AgentError::ApprovalPending`]. Answer later, from any process
+    /// sharing the store, with [`Agent::resume`]. For approvals that can
+    /// take longer than a process lives (chat, email). Takes precedence
+    /// over the [`approver`](Self::approver); a plan in plan mode still
+    /// waits for the [`plan_approver`](Self::plan_approver). Off by default.
+    pub const fn defer_approvals(mut self, defer: bool) -> Self {
+        self.gate.defer = defer;
+        self
+    }
+
+    /// Reviews the plans of sessions in plan mode; see
+    /// [`Agent::set_plan_mode`] and [`PlanApprover`]. Without one, a
+    /// submitted plan is reported by an
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent)
+    /// (tool `exit_plan_mode`, the plan as its arguments) and denied: take
+    /// the session out of plan mode yourself once the user approves.
+    pub fn plan_approver(mut self, approver: impl PlanApprover + 'static) -> Self {
+        self.gate.plan_approver = Some(Box::new(approver));
+        self
+    }
+
     /// Whether [`Agent::run`] streams
     /// [`ThoughtEvent`](suada_core::event::ThoughtEvent)s: model reasoning
     /// and loop narration. Default on.
@@ -535,6 +763,11 @@ impl AgentBuilder {
             let tools = tool_tokens(self.tools.specs());
             NonZeroU64::new(budget.get().saturating_sub(tools)).unwrap_or(NonZeroU64::MIN)
         });
+        let may_gate = self.gate.permissions.is_some()
+            || self
+                .tools
+                .iter()
+                .any(|t| t.descriptor().requires_confirmation);
         Agent {
             inner: Arc::new(Inner {
                 llm: self.llm,
@@ -562,6 +795,9 @@ impl AgentBuilder {
                 },
                 spending: self.spending,
                 thinking_budget: self.thinking_budget,
+                may_gate,
+                gate: self.gate,
+                plan_modes: PlanModes::default(),
                 emit_thoughts: self.emit_thoughts,
                 warned_unconfirmed: AtomicBool::new(false),
             }),
@@ -587,6 +823,7 @@ impl fmt::Debug for AgentBuilder {
             .field("compactor", &self.compactor)
             .field("spending", &self.spending)
             .field("thinking_budget", &self.thinking_budget)
+            .field("gate", &self.gate)
             .field("emit_thoughts", &self.emit_thoughts)
             .finish_non_exhaustive()
     }
