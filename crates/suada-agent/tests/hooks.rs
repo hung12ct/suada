@@ -823,3 +823,17 @@ async fn event_hooks_see_the_regenerated_frame() {
         Some("regenerated")
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn generate_typed_counts_what_an_empty_reply_billed() {
+    let llm = ScriptedProvider::new([
+        Turn::text("").with_usage(TokenUsage::new(10, 1)),
+        Turn::text(r#"{"city":"Hanoi"}"#).with_usage(TokenUsage::new(20, 2)),
+    ]);
+    let messages = [Message::user("Where?")];
+    let place = generate_typed::<Place>(&llm, TypedRequest::new(&messages))
+        .await
+        .unwrap();
+    assert_eq!(place.attempts, 2);
+    assert_eq!(place.usage, TokenUsage::new(30, 3));
+}

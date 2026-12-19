@@ -8,7 +8,6 @@ use std::num::NonZeroU32;
 use futures_util::StreamExt as _;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use suada_core::event::ErrorEvent;
 use suada_core::{Delta, GenerateRequest, LlmProvider, Message, StructuredOutput, TokenUsage};
 use suada_tools::ToolSchema;
 use tracing::Instrument as _;
@@ -64,22 +63,32 @@ pub async fn generate_json(
     request: GenerateRequest<'_>,
     output: &StructuredOutput,
 ) -> Result<JsonReply, AgentError> {
-    json_call(llm, request, output, 0).await
+    let (text, usage) = json_call(llm, request, output, 0, Ok).await;
+    text.map(|text| JsonReply { text, usage })
 }
 
-/// One structured call in its span, with what it billed even when it
-/// failed; `attempt` is the span's.
-async fn json_call(
+/// One structured call in its span, its reply read with `read`, and what
+/// it billed even when it failed; `attempt` is the span's. The reply is
+/// read before the span ends, so one that does not decode is an error
+/// there too.
+async fn json_call<T>(
     llm: &dyn LlmProvider,
     request: GenerateRequest<'_>,
     output: &StructuredOutput,
     attempt: u32,
-) -> Result<JsonReply, AgentError> {
+    read: fn(String) -> Result<T, AgentError>,
+) -> (Result<T, AgentError>, TokenUsage) {
     let span = spans::structured_call(attempt);
-    let (result, usage) = ask(llm, request, output).instrument(span.clone()).await;
-    let error = result.as_ref().err().map(|e| || ErrorEvent::message_for(e));
+    let (text, usage) = ask(llm, request, output).instrument(span.clone()).await;
+    let result = text.and_then(read);
+    let error = result.as_ref().err().map(|e| || spans::describe(e));
     spans::end_llm_call(&span, usage, error);
-    result.map(|text| JsonReply { text, usage })
+    (result, usage)
+}
+
+/// Decodes a reply, keeping its text when it does not decode.
+fn decode<T: DeserializeOwned>(raw: String) -> Result<T, AgentError> {
+    serde_json::from_str(&raw).map_err(|source| AgentError::Decode { raw, source })
 }
 
 /// The reply's text, or why there is none, and the call's usage either way.
@@ -266,24 +275,17 @@ where
         call.thinking_budget = request.thinking_budget;
         call.max_tokens = request.max_tokens;
         let last = attempt > request.retries;
-        let (reply, problem) = match json_call(llm, call, &output, attempt - 1).await {
-            Ok(reply) => {
-                usage += reply.usage;
-                match serde_json::from_str::<T>(&reply.text) {
-                    Ok(value) => {
-                        return Ok(Typed {
-                            value,
-                            usage,
-                            attempts: attempt,
-                        });
-                    }
-                    Err(source) if last => {
-                        let raw = reply.text;
-                        return Err(AgentError::Decode { raw, source });
-                    }
-                    Err(source) => (Some(reply.text), source.to_string()),
-                }
+        let (result, spent) = json_call(llm, call, &output, attempt - 1, decode::<T>).await;
+        usage += spent;
+        let (reply, problem) = match result {
+            Ok(value) => {
+                return Ok(Typed {
+                    value,
+                    usage,
+                    attempts: attempt,
+                });
             }
+            Err(AgentError::Decode { raw, source }) if !last => (Some(raw), source.to_string()),
             Err(AgentError::EmptyReply { .. }) if !last => (None, "the reply was empty".to_owned()),
             Err(err) => return Err(err),
         };

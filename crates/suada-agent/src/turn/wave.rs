@@ -262,7 +262,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         let correlation_id = new_correlation_id();
         // No progress sink: nobody has been told about this call yet.
         let cx = ToolCx::new(correlation_id.as_str());
-        let span = spans::tool_call(&self.span, &call.name, &call.id, true);
+        let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, true);
         dispatch.start(index, tool, parse_arguments(&call.arguments), cx, span);
         if let Some(slot) = dispatch.slot_mut(index) {
             *slot = Slot::Speculated {
@@ -519,20 +519,14 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .await;
             match self.next_arrival(dispatch, &mut people.prompt).await {
                 Arrival::Done => return state.stopped.map_or(Ok(()), Err),
-                Arrival::Decided(asked, decision) => {
+                Arrival::Decided(index, ask, decision) => {
                     let begun = self
-                        .decided(
-                            history,
-                            request,
-                            (asked.index, asked.ask),
-                            decision,
-                            dispatch,
-                        )
+                        .decided(history, request, (index, ask), decision, dispatch)
                         .await;
                     match begun {
-                        Begun::Approved => people.approved.push_back(asked.index),
+                        Begun::Approved => people.approved.push_back(index),
                         begun => {
-                            self.answer(history, answers, asked.index, begun, &mut state)
+                            self.answer(history, answers, index, begun, &mut state)
                                 .await?;
                         }
                     }
@@ -630,7 +624,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         &self,
         dispatch: &mut Dispatch<'a>,
         prompt: &mut Option<Prompt<'a>>,
-    ) -> Arrival<'a> {
+    ) -> Arrival {
         let Some(open) = prompt.as_mut() else {
             return match dispatch.running.next().await {
                 Some((index, outcome)) => Arrival::Finished(index, outcome),
@@ -650,7 +644,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         };
         match prompt.take() {
-            Some(asked) => Arrival::Decided(asked, decision),
+            Some(asked) => {
+                spans::end_approval(&asked.span, decision);
+                Arrival::Decided(asked.index, asked.ask, decision)
+            }
             None => Arrival::Done,
         }
     }
@@ -825,7 +822,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Some(progress) = self.sink.progress(&call.name) {
             cx = cx.with_progress(progress);
         }
-        let span = spans::tool_call(&self.span, &call.name, &call.id, false);
+        let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, false);
         dispatch.start(index, tool, args, cx, span);
         dispatch.set_slot(index, Slot::Started { correlation_id });
         Begun::Running
@@ -983,13 +980,13 @@ struct People<'a> {
 }
 
 /// What [`Turn::next_arrival`] brought.
-enum Arrival<'a> {
+enum Arrival {
     /// Nothing is running and no prompt is open.
     Done,
     /// A call finished.
     Finished(usize, Outcome),
     /// The prompt was answered; `None` when it timed out.
-    Decided(Prompt<'a>, Option<crate::approval::Decision>),
+    Decided(usize, Ask, Option<crate::approval::Decision>),
 }
 
 /// Where the results of one turn go: right after the request, in call

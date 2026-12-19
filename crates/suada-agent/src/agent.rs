@@ -11,6 +11,7 @@ use suada_core::event::{ErrorEvent, Event};
 use suada_core::memory::NoteStore;
 use suada_core::{LlmProvider, Message, Role, SessionManager, safe_prefix_len};
 use suada_tools::{Registry, Selector};
+use tracing::{Instrument as _, Span};
 
 use crate::anti_loop::LoopPolicy;
 use crate::approval::{ApprovalRequest, Approver, Decision, PlanApprover};
@@ -271,7 +272,9 @@ impl Agent {
                 sink.emit(ErrorEvent::new(err).into()).await;
             }
         };
-        RunStream::new(Box::pin(run), queue)
+        // The run starts when the stream is first polled, often elsewhere
+        // (a streaming HTTP body): it belongs to the span it was asked in.
+        RunStream::new(Box::pin(run.instrument(Span::current())), queue)
     }
 
     /// Waits until the memory consolidations that runs started in the

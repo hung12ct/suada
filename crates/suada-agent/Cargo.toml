@@ -33,6 +33,8 @@ suada-tools = { workspace = true, features = ["fake"] }
 futures-executor.workspace = true
 suada-memory.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
+# `Subscriber::current_span`'s type, which `tracing` does not re-export.
+tracing-core.workspace = true
 
 [[bench]]
 name = "run"

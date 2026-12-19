@@ -79,6 +79,8 @@ pub(crate) struct Turn<'a, S> {
     sink: &'a mut S,
     /// The iteration under way, from 0.
     iteration: u32,
+    /// The iteration of the last model call started, for the run's span.
+    last_call: Option<u32>,
     /// Tool calls that half-succeeded, in the order they finished.
     degraded: Vec<ToolDegradation>,
     /// The session's recent tool calls, watched for loops.
@@ -161,6 +163,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             key,
             sink,
             iteration: 0,
+            last_call: None,
             degraded: Vec::new(),
             detector: LoopDetector::new(inner.loop_policy),
             spent: Spend::ZERO,
@@ -181,7 +184,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.span = spans::run(self.key, start.kind());
         let span = self.span.clone();
         let result = self.run_steps(start).instrument(span).await;
-        spans::end_run(&self.span, self.iteration, &result);
+        // A success was recorded before its `done` went out (`finish`).
+        if let Err(err) = &result {
+            spans::end_run(&self.span, self.last_call, Some(err));
+        }
         result
     }
 
@@ -721,15 +727,16 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .pricing
                 .as_ref()
                 .map(|(m, _)| m.as_str());
-            let span = spans::llm_call(
-                &self.span,
-                self.iteration,
-                attempt,
-                source.map(|s| &**s),
-                model,
-            );
-            let reply = self.stream_reply(messages, choice, dispatch, source, &span);
-            let failed = match reply.instrument(span.clone()).await {
+            // In a block, so the attempt's span closes with it and not
+            // after the backoff below.
+            let result = {
+                let source_name = source.map(|s| &**s);
+                let span = spans::llm_call(&self.span, self.iteration, attempt, source_name, model);
+                self.last_call = Some(self.iteration);
+                let reply = self.stream_reply(messages, choice, dispatch, source, &span);
+                reply.instrument(span.clone()).await
+            };
+            let failed = match result {
                 Ok(reply) => return Ok(reply),
                 Err(failed) => failed,
             };
@@ -899,6 +906,9 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.report_degraded().await;
         self.report_cost().await;
         self.consolidate_later();
+        // Recorded first: a consumer may drop the stream at `done`, and
+        // nothing after this emit would run.
+        spans::end_run(&self.span, self.last_call, None);
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
     }

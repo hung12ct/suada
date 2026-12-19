@@ -413,7 +413,7 @@ impl Consolidator {
         let work = self.consolidate_in(&span, scope, transcript);
         let result = work.instrument(span.clone()).await;
         if let Err(err) = &result {
-            spans::fail(&span, || ErrorEvent::message_for(&err.source));
+            spans::fail(&span, || spans::describe(&err.source));
         }
         result
     }
@@ -439,7 +439,8 @@ impl Consolidator {
                 },
                 |notes| notes.len(),
             );
-            spans::end_consolidation(span, "skipped", before, before);
+            spans::notes_before(span, before);
+            spans::end_consolidation(span, "skipped", before);
             return Ok(Consolidation {
                 before,
                 after: before,
@@ -451,6 +452,7 @@ impl Consolidator {
             source: Box::new(AgentError::Memory(err)),
         })?;
         let before = existing.len();
+        spans::notes_before(span, before);
         let failed = |source| ConsolidateError {
             before,
             source: Box::new(source),
@@ -476,7 +478,7 @@ impl Consolidator {
             .replace_all(scope, notes)
             .await
             .map_err(|err| failed(AgentError::Memory(err)))?;
-        spans::end_consolidation(span, "ok", before, after);
+        spans::end_consolidation(span, "ok", after);
         Ok(Consolidation {
             before,
             after,
@@ -652,7 +654,9 @@ impl Job {
             scope: self.scope,
             ..MemoryConsolidatedEvent::default()
         };
-        let message = match outcome {
+        // The event quotes the error whole; the trace and the log do not
+        // quote the model's reply (`spans::describe`).
+        let failure = match outcome {
             Ok(Ok(done)) => {
                 event.before = done.before;
                 event.after = done.after;
@@ -661,18 +665,24 @@ impl Job {
             Ok(Err(err)) => {
                 // `after` stays 0 with the error set, as in Go.
                 event.before = err.before;
-                Some(ErrorEvent::message_for(&err.source))
+                event.error = Some(ErrorEvent::message_for(&err.source));
+                Some(spans::describe(&err.source))
             }
-            Err(_) => Some(PANICKED.to_owned()),
+            Err(_) => {
+                event.error = Some(PANICKED.to_owned());
+                Some(PANICKED.to_owned())
+            }
         };
-        if let Some(message) = message {
-            spans::fail(span, || message.clone());
-            tracing::warn!(
-                scope = event.scope,
-                error = message,
-                "agent: memory consolidation failed"
-            );
-            event.error = Some(message);
+        if let Some(error) = failure {
+            span.in_scope(|| {
+                tracing::warn!(
+                    session_key = self.session_key,
+                    scope = event.scope,
+                    error,
+                    "agent: memory consolidation failed"
+                );
+            });
+            spans::fail(span, || error);
         }
         observe(&self.hooks, &self.session_key, &Event::new(event));
     }

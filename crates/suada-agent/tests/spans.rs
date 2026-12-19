@@ -10,26 +10,36 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::StreamExt as _;
-use suada_agent::{Agent, AgentError, Compactor, Consolidator, Reflection, RetryPolicy};
+use suada_agent::{
+    Agent, AgentError, ApprovalRequest, Compactor, Consolidator, Decision, HookError, Reflection,
+    RetryPolicy, TypedRequest, generate_typed,
+};
 use suada_core::{LlmError, Message, TokenUsage, ToolCall};
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
 use suada_memory::InMemoryNotes;
 use suada_tools::fake::FakeTool;
 use suada_tools::{Registry, ToolError};
+use tokio::time::Instant;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
+use tracing_core::span::Current;
 
 /// One recorded span: its name, parent and fields as text.
 #[derive(Debug, Clone)]
 struct Recorded {
     name: &'static str,
+    metadata: &'static Metadata<'static>,
     parent: Option<u64>,
     fields: BTreeMap<&'static str, String>,
     follows: Vec<u64>,
+    handles: usize,
+    /// When its last handle was dropped.
+    closed: Option<Instant>,
 }
 
 /// Keeps every span it is told of; the current span is tracked per
@@ -39,7 +49,11 @@ struct Recorder {
     next: AtomicU64,
     spans: Mutex<BTreeMap<u64, Recorded>>,
     stack: Mutex<Vec<u64>>,
+    events: Mutex<Vec<LoggedEvent>>,
 }
+
+/// The span an event was logged in, and its fields.
+type LoggedEvent = (Option<u64>, BTreeMap<&'static str, String>);
 
 struct Fields<'a>(&'a mut BTreeMap<&'static str, String>);
 
@@ -73,9 +87,12 @@ impl Subscriber for Shared {
         attrs.record(&mut Fields(&mut fields));
         let span = Recorded {
             name: attrs.metadata().name(),
+            metadata: attrs.metadata(),
             parent,
             fields,
             follows: Vec::new(),
+            handles: 1,
+            closed: None,
         };
         self.0.spans.lock().unwrap().insert(id, span);
         Id::from_u64(id)
@@ -93,7 +110,36 @@ impl Subscriber for Shared {
         span.follows.push(follows.into_u64());
     }
 
-    fn event(&self, _: &Event<'_>) {}
+    fn event(&self, event: &Event<'_>) {
+        let mut fields = BTreeMap::new();
+        event.record(&mut Fields(&mut fields));
+        let current = self.0.stack.lock().unwrap().last().copied();
+        self.0.events.lock().unwrap().push((current, fields));
+    }
+
+    fn current_span(&self) -> Current {
+        let Some(id) = self.0.stack.lock().unwrap().last().copied() else {
+            return Current::none();
+        };
+        let metadata = self.0.spans.lock().unwrap()[&id].metadata;
+        Current::new(Id::from_u64(id), metadata)
+    }
+
+    fn clone_span(&self, id: &Id) -> Id {
+        let mut spans = self.0.spans.lock().unwrap();
+        spans.get_mut(&id.into_u64()).unwrap().handles += 1;
+        id.clone()
+    }
+
+    fn try_close(&self, id: Id) -> bool {
+        let mut spans = self.0.spans.lock().unwrap();
+        let span = spans.get_mut(&id.into_u64()).unwrap();
+        span.handles -= 1;
+        if span.handles == 0 {
+            span.closed = Some(Instant::now());
+        }
+        span.handles == 0
+    }
 
     fn enter(&self, span: &Id) {
         self.0.stack.lock().unwrap().push(span.into_u64());
@@ -188,6 +234,7 @@ async fn a_failed_attempt_and_a_failed_run_say_why() {
     let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
         .retry(RetryPolicy::new(1).with_jitter(false))
         .build();
+    let started = Instant::now();
     assert!(agent.answer("s1", Message::user("hi")).await.is_err());
 
     let calls = recorder.named("agent.llm_call");
@@ -199,8 +246,12 @@ async fn a_failed_attempt_and_a_failed_run_say_why() {
     );
     assert!(field(&calls[0].1, "error").ends_with("connection reset"));
     let (_, run) = &recorder.named("agent.run")[0];
-    assert_eq!(field(run, "outcome"), "error");
+    assert_eq!(field(run, "outcome"), "llm_error");
     assert!(field(run, "error").ends_with("connection reset"), "{run:?}");
+    // The first attempt failed at once: its span does not cover the backoff.
+    let closed: Vec<Instant> = calls.iter().map(|(_, c)| c.closed.unwrap()).collect();
+    assert_eq!(closed[0], started);
+    assert!(closed[1] > started);
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -368,4 +419,150 @@ async fn a_consolidation_says_when_it_was_skipped_or_failed() {
     assert_eq!(field(&spans[0].1, "outcome"), "skipped");
     assert_eq!(field(&spans[1].1, "outcome"), "error");
     assert!(field(&spans[1].1, "error").ends_with("connection reset"));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_consumer_that_stops_at_done_still_sees_the_run_succeed() {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("Hi.")]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    let mut run = agent.run("s1", Message::user("hi"));
+    while let Some(event) = run.next().await {
+        if event.wire_type() == "done" {
+            break;
+        }
+    }
+    drop(run);
+    let (_, span) = &recorder.named("agent.run")[0];
+    assert_eq!(field(span, "outcome"), "done");
+    assert_eq!(field(span, "last_iteration"), "0");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_run_stopped_before_any_model_call_has_no_last_iteration() {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let agent = Agent::builder(
+        Arc::new(ScriptedProvider::new([])),
+        Arc::new(InMemorySessions::new()),
+    )
+    .before_run(|_: suada_agent::RunStart<'_>| async { Err(HookError::msg("no")) })
+    .build();
+    agent.answer("s1", Message::user("hi")).await.unwrap_err();
+    let (_, run) = &recorder.named("agent.run")[0];
+    assert_eq!(field(run, "outcome"), "hook_rejected");
+    assert!(!run.fields.contains_key("last_iteration"), "{run:?}");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_run_belongs_to_the_span_it_was_asked_in() {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("Hi.")]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    let request = tracing::info_span!("request");
+    let run = request.in_scope(|| agent.run("s1", Message::user("hi")));
+    // Polled outside `request`, as a streaming HTTP body is.
+    run.collect::<Vec<_>>().await;
+    let parent = recorder.named("request")[0].0;
+    assert_eq!(recorder.named("agent.run")[0].1.parent, Some(parent));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn time_waiting_on_a_person_has_its_own_span() {
+    let minute = Duration::from_secs(60);
+    for (decision, waits, outcome) in [
+        (Decision::Approve, minute, "approved"),
+        (Decision::Deny, minute, "denied"),
+        (Decision::Approve, minute * 10, "timed_out"),
+    ] {
+        let recorder = Arc::new(Recorder::default());
+        let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+        let llm = Arc::new(ScriptedProvider::new([
+            Turn::tool_calls([ToolCall::new("c1", "pay", "{}")]),
+            Turn::text("Done."),
+        ]));
+        let mut tools = Registry::builder();
+        tools
+            .register(FakeTool::new("pay").with_descriptor(|d| d.with_confirmation(true)))
+            .unwrap();
+        let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+            .tools(tools.build().unwrap())
+            .approver(move |_: ApprovalRequest| async move {
+                tokio::time::sleep(waits).await;
+                decision
+            })
+            .approval_timeout(minute * 2)
+            .build();
+        let started = Instant::now();
+        agent.answer("s1", Message::user("pay")).await.unwrap();
+
+        let run = recorder.named("agent.run")[0].0;
+        let (_, asked) = recorder.named("agent.approval").remove(0);
+        assert_eq!(asked.parent, Some(run));
+        assert_eq!(
+            (field(&asked, "tool"), field(&asked, "call_id")),
+            ("pay", "c1")
+        );
+        assert_eq!(field(&asked, "outcome"), outcome);
+        let waited = asked.closed.unwrap() - started;
+        assert_eq!(waited, waits.min(minute * 2), "{outcome}");
+        // Only an approved call runs.
+        let ran = usize::from(outcome == "approved");
+        assert_eq!(recorder.named("agent.tool_call").len(), ran);
+    }
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct Place {
+    #[expect(dead_code, reason = "only decoding matters here")]
+    floor: u32,
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_rejected_reply_is_an_error_that_does_not_quote_it() {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let llm = ScriptedProvider::new([Turn::text(r#"{"floor":"private words"}"#)]);
+    let messages = [Message::user("Which floor?")];
+    let request = TypedRequest::new(&messages).with_retries(0);
+    generate_typed::<Place>(&llm, request).await.unwrap_err();
+    let (_, call) = &recorder.named("agent.llm_call")[0];
+    assert_eq!(field(call, "outcome"), "error");
+    assert!(field(call, "error").contains("does not decode: Data error at line 1"));
+    assert!(!field(call, "error").contains("private"), "{call:?}");
+    // The fake reported no usage: absent, not zero.
+    assert!(!call.fields.contains_key("input_tokens"), "{call:?}");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_failed_background_consolidation_logs_inside_its_span() {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let bad = || Turn::text(r#"{"notes":"private words"}"#);
+    let curator = Arc::new(ScriptedProvider::new([bad(), bad()]));
+    let notes = Arc::new(InMemoryNotes::new());
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("Hi.")]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
+        .memory_consolidator(Consolidator::new(curator, notes).with_min_messages(NonZeroUsize::MIN))
+        .build();
+    agent.answer("s1", Message::user("hi")).await.unwrap();
+    agent.shutdown().await;
+    let (id, span) = recorder.named("agent.consolidation").remove(0);
+    assert_eq!(
+        (field(&span, "outcome"), field(&span, "before")),
+        ("error", "0")
+    );
+    let events = recorder.events.lock().unwrap();
+    let (within, warning) = events
+        .iter()
+        .find(|(_, f)| {
+            f.get("message")
+                .is_some_and(|m| m.contains("consolidation failed"))
+        })
+        .unwrap();
+    assert_eq!(*within, Some(id));
+    assert_eq!(warning["session_key"], "s1");
+    assert!(!warning["error"].contains("private") && !field(&span, "error").contains("private"));
 }

@@ -17,6 +17,7 @@ use suada_core::event::{
 };
 use suada_core::{BoxFuture, Message, Role, ToolCall, patch_dangling_tool_calls, safe_prefix_len};
 use suada_tools::Tool;
+use tracing::{Instrument as _, Span};
 
 use super::Turn;
 use super::chain;
@@ -28,6 +29,7 @@ use crate::error::AgentError;
 use crate::hooks::RunKind;
 use crate::permission::Permission;
 use crate::sink::Sink;
+use crate::spans;
 use crate::text;
 
 /// What waits on a human.
@@ -45,6 +47,8 @@ pub(super) struct Prompt<'a> {
     pub(super) ask: Ask,
     /// `None` when the approval timeout passed first.
     pub(super) answer: BoxFuture<'a, Option<Decision>>,
+    /// Open as long as the prompt is.
+    pub(super) span: Span,
 }
 
 /// How the gate left a call.
@@ -137,31 +141,42 @@ impl<'a, S: Sink> Turn<'a, S> {
         let call = call_at(history, request, index)?;
         let (id, tool) = (call.id.clone(), call.name.clone());
         let gate = &self.inner.gate;
+        let span;
         let answer: BoxFuture<'a, Option<Decision>> = match ask {
             Ask::Tool => {
                 let approver = gate.approver.as_deref()?;
                 let message = text::CONFIRMATION_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
-                let pending = approver.approve(ApprovalRequest::new(id, tool, arguments));
+                span = spans::approval(&self.span, self.iteration, &tool, &id);
+                let request = ApprovalRequest::new(id, tool, arguments);
+                let pending = span.in_scope(|| approver.approve(request));
                 let timeout = gate.timeout;
-                Box::pin(async move {
+                let wait = async move {
                     match timeout {
                         // Dropping the approver's future withdraws the
                         // prompt; Go can only ask its callback to stop.
                         Some(limit) => tokio::time::timeout(limit, pending).await.ok(),
                         None => Some(pending.await),
                     }
-                })
+                };
+                Box::pin(wait.instrument(span.clone()))
             }
             Ask::Plan => {
                 let approver = gate.plan_approver.as_deref()?;
                 let message = text::PLAN_PROPOSED_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
-                let pending = approver.review(PlanProposal::new(plan_text(&arguments), arguments));
-                Box::pin(async move { Some(pending.await) })
+                span = spans::approval(&self.span, self.iteration, &tool, &id);
+                let plan = PlanProposal::new(plan_text(&arguments), arguments);
+                let pending = span.in_scope(|| approver.review(plan));
+                Box::pin(async move { Some(pending.await) }.instrument(span.clone()))
             }
         };
-        Some(Prompt { index, ask, answer })
+        Some(Prompt {
+            index,
+            ask,
+            answer,
+            span,
+        })
     }
 
     /// Acts on `decision`, the answer to the `ask` prompt for call `index`:

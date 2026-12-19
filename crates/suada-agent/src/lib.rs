@@ -66,24 +66,41 @@
 //! Work is traced with [`tracing`](https://docs.rs/tracing) spans, at the
 //! `INFO` level, which allocate nothing without a subscriber:
 //!
-//! - `agent.run`: `session_key`, `kind`, `last_iteration`, `outcome`
-//!   (`done`, `approval_pending` when it stopped for a deferred approval,
-//!   `error`), `error`.
-//! - `agent.llm_call`, one per attempt at any model call: `iteration`,
-//!   `attempt`, `source` (a critique round, or `compaction`), `model` when
-//!   priced, `input_tokens`, `output_tokens`, `cache_read_tokens`,
-//!   `outcome`, `error`. A run's are its children, its compactor's
+//! - `agent.run`: `session_key`, `kind`, `last_iteration` (of its last
+//!   model call; absent when it made none), `outcome`, `error`. The
+//!   outcome is `done`, `approval_pending` (stopped for a deferred
+//!   approval, not an error), `max_iterations`, `tool_call_cap`,
+//!   `loop_detected`, `budget_exhausted`, `hook_rejected`, `llm_error` or
+//!   `error`. A run is a child of the span it was asked in, wherever its
+//!   stream is polled.
+//! - `agent.llm_call`, one per attempt the agent makes (a provider's own
+//!   HTTP retries are inside it): `iteration`, `attempt`, `source` (a
+//!   critique round, or `compaction`), `model` when priced, then what the
+//!   provider reported of `input_tokens`, `output_tokens`,
+//!   `cache_read_tokens`, `cache_write_tokens` and `cost_usd`, `outcome`
+//!   (`ok`, `error`), `error`. A run's are its children, its compactor's
 //!   included; those of [`generate_json`] and [`generate_typed`] have only
-//!   `attempt` and the results, under the caller's span.
-//! - `agent.tool_call`, under the run: `tool`, `call_id`, `speculative`,
-//!   `outcome` (`ok`, `degraded` or `error`, as the tool returned it
-//!   before any hook), `error`.
+//!   `attempt` and the results, under the caller's span, and a reply that
+//!   does not decode is an `error`. In a stream, the time the consumer
+//!   takes over an event counts in the call it came from.
+//! - `agent.tool_call`, under the run, one per call started: `iteration`,
+//!   `tool`, `call_id`, `speculative`, `outcome` (`ok`, `degraded` or
+//!   `error`, before any result hook; arguments that are not JSON are an
+//!   `error`), `error`. A call refused, denied, deferred or dropped before
+//!   it starts has none.
+//! - `agent.approval`, under the run, open while an approver or a plan
+//!   approver decides: `iteration`, `tool`, `call_id`, `outcome`
+//!   (`approved`, `denied`, `timed_out`).
 //! - `agent.consolidation`, around the [`Consolidator`]'s model calls:
 //!   `scope`, `before`, `after`, `outcome` (`ok`, `skipped`, `error`),
 //!   `error`. One started after a run outlives it, so it is a root span
 //!   with the run's `session_key` that follows from the run.
 //!
-//! A span whose work was dropped midway has no `outcome`.
+//! A span whose work was dropped midway has no `outcome`. No prompt,
+//! reply, argument or result is recorded, but `session_key` and `scope`
+//! are the host's own, often user IDs, and `error` carries what a tool or
+//! a provider said, which may quote its input: filter those fields where
+//! traces must not hold user data.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.

@@ -1,9 +1,9 @@
 //! The `tracing` spans of the agent: one per run, per model call (each
-//! attempt), per tool call and per memory consolidation. Without a
-//! subscriber (or with the level filtered out) a span is disabled: its
-//! fields are never evaluated, recording into it does nothing, and nothing
-//! is allocated (P5). OpenTelemetry names come later; these are the stable
-//! baseline.
+//! attempt), per tool call started, per approval prompt and per memory
+//! consolidation. Without a subscriber (or with the level filtered out) a
+//! span is disabled: its fields are never evaluated, recording into it
+//! does nothing, and nothing is allocated (P5). The names and outcome
+//! values are a stable baseline; OpenTelemetry's come later.
 
 use suada_core::TokenUsage;
 use suada_core::event::ErrorEvent;
@@ -11,6 +11,7 @@ use suada_tools::{ToolError, ToolOutput};
 use tracing::Span;
 use tracing::field::Empty;
 
+use crate::approval::Decision;
 use crate::error::AgentError;
 use crate::hooks::RunKind;
 
@@ -26,22 +27,53 @@ pub(crate) fn run(session_key: &str, kind: RunKind) -> Span {
     )
 }
 
-/// Records how a run ended, and its last iteration (from 0, as the model
-/// call spans count).
-pub(crate) fn end_run(span: &Span, last_iteration: u32, result: &Result<(), AgentError>) {
+/// Records how a run ended, and the iteration of its last model call
+/// (`None` when it made none).
+pub(crate) fn end_run(span: &Span, last_iteration: Option<u32>, error: Option<&AgentError>) {
     if span.is_disabled() {
         return;
     }
-    span.record("last_iteration", last_iteration);
-    match result {
-        Ok(()) => span.record("outcome", "done"),
+    if let Some(iteration) = last_iteration {
+        span.record("last_iteration", iteration);
+    }
+    span.record("outcome", error.map_or("done", run_outcome));
+    match error {
         // A pause the host asked for, not a failure to alert on.
-        Err(AgentError::ApprovalPending { .. }) => span.record("outcome", "approval_pending"),
-        Err(err) => {
-            span.record("outcome", "error");
-            span.record("error", ErrorEvent::message_for(err).as_str())
+        None | Some(AgentError::ApprovalPending { .. }) => {}
+        Some(err) => {
+            span.record("error", describe(err).as_str());
         }
-    };
+    }
+}
+
+/// The closed set of ways a run fails, so a dashboard groups by value and
+/// not by message.
+const fn run_outcome(error: &AgentError) -> &'static str {
+    match error {
+        AgentError::ApprovalPending { .. } => "approval_pending",
+        AgentError::MaxIterations { .. } => "max_iterations",
+        AgentError::ToolCallsExhausted { .. } => "tool_call_cap",
+        AgentError::LoopDetected { .. } => "loop_detected",
+        AgentError::BudgetExhausted { .. } => "budget_exhausted",
+        AgentError::HookRejected(_) => "hook_rejected",
+        AgentError::Llm(_) => "llm_error",
+        _ => "error",
+    }
+}
+
+/// The text of `error` for traces and logs: its whole chain, except that a
+/// reply that does not decode is placed, not quoted (`serde_json` repeats
+/// the offending value, which is what the model wrote about the user).
+pub(crate) fn describe(error: &AgentError) -> String {
+    match error {
+        AgentError::Decode { source, .. } => format!(
+            "{error}: {:?} error at line {} column {}",
+            source.classify(),
+            source.line(),
+            source.column()
+        ),
+        _ => ErrorEvent::message_for(error),
+    }
 }
 
 /// The span of one model-call attempt.
@@ -62,6 +94,8 @@ pub(crate) fn llm_call(
         input_tokens = Empty,
         output_tokens = Empty,
         cache_read_tokens = Empty,
+        cache_write_tokens = Empty,
+        cost_usd = Empty,
         outcome = Empty,
         error = Empty,
     )
@@ -77,6 +111,8 @@ pub(crate) fn structured_call(attempt: u32) -> Span {
         input_tokens = Empty,
         output_tokens = Empty,
         cache_read_tokens = Empty,
+        cache_write_tokens = Empty,
+        cost_usd = Empty,
         outcome = Empty,
         error = Empty,
     )
@@ -88,9 +124,20 @@ pub(crate) fn end_llm_call(span: &Span, usage: TokenUsage, error: Option<impl Fn
     if span.is_disabled() {
         return;
     }
-    span.record("input_tokens", usage.prompt_tokens);
-    span.record("output_tokens", usage.completion_tokens);
-    span.record("cache_read_tokens", usage.cache_read_tokens);
+    // Zero means "not reported" (see `TokenUsage`): left out, not a 0.
+    for (field, tokens) in [
+        ("input_tokens", usage.prompt_tokens),
+        ("output_tokens", usage.completion_tokens),
+        ("cache_read_tokens", usage.cache_read_tokens),
+        ("cache_write_tokens", usage.cache_write_tokens),
+    ] {
+        if tokens > 0 {
+            span.record(field, tokens);
+        }
+    }
+    if usage.cost_usd > 0.0 {
+        span.record("cost_usd", usage.cost_usd);
+    }
     match error {
         None => {
             span.record("outcome", "ok");
@@ -138,26 +185,62 @@ pub(crate) fn background_consolidation(run: &Span, session_key: &str, scope: &st
     span
 }
 
-/// Records how a consolidation that did not fail ended (`ok`, or `skipped`
-/// when the transcript was too short), and the scope's note counts.
-pub(crate) fn end_consolidation(span: &Span, outcome: &'static str, before: usize, after: usize) {
+/// Records how many notes a consolidation's scope held before it.
+pub(crate) fn notes_before(span: &Span, before: usize) {
     span.record("before", before);
+}
+
+/// Records how a consolidation that did not fail ended (`ok`, or `skipped`
+/// when the transcript was too short), and how many notes it left.
+pub(crate) fn end_consolidation(span: &Span, outcome: &'static str, after: usize) {
     span.record("after", after);
     span.record("outcome", outcome);
 }
 
-/// The span of one tool call; `speculative` when it started while the
-/// model was still streaming.
-pub(crate) fn tool_call(parent: &Span, tool: &str, call_id: &str, speculative: bool) -> Span {
+/// The span of one started tool call; `speculative` when it started while
+/// the model was still streaming.
+pub(crate) fn tool_call(
+    parent: &Span,
+    iteration: u32,
+    tool: &str,
+    call_id: &str,
+    speculative: bool,
+) -> Span {
     tracing::info_span!(
         parent: parent,
         "agent.tool_call",
+        iteration,
         tool,
         call_id,
         speculative,
         outcome = Empty,
         error = Empty,
     )
+}
+
+/// The span of one open approval prompt: the time a person takes, kept
+/// apart from the model's and the tools'.
+pub(crate) fn approval(parent: &Span, iteration: u32, tool: &str, call_id: &str) -> Span {
+    tracing::info_span!(
+        parent: parent,
+        "agent.approval",
+        iteration,
+        tool,
+        call_id,
+        outcome = Empty,
+    )
+}
+
+/// Records the answer to a prompt; `None` when it timed out.
+pub(crate) fn end_approval(span: &Span, decision: Option<Decision>) {
+    span.record(
+        "outcome",
+        match decision {
+            Some(Decision::Approve) => "approved",
+            Some(Decision::Deny) => "denied",
+            None => "timed_out",
+        },
+    );
 }
 
 /// Records how a tool call ended: `ok`, `degraded` or `error`.
