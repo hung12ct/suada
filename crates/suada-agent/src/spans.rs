@@ -1,8 +1,9 @@
-//! The `tracing` spans of a run: one per run, per model-call attempt and
-//! per tool call, each a child of its run. Without a subscriber (or with
-//! the level filtered out) a span is disabled: its fields are never
-//! evaluated, recording into it does nothing, and nothing is allocated
-//! (P5). OpenTelemetry names come later; these are the stable baseline.
+//! The `tracing` spans of the agent: one per run, per model call (each
+//! attempt), per tool call and per memory consolidation. Without a
+//! subscriber (or with the level filtered out) a span is disabled: its
+//! fields are never evaluated, recording into it does nothing, and nothing
+//! is allocated (P5). OpenTelemetry names come later; these are the stable
+//! baseline.
 
 use suada_core::TokenUsage;
 use suada_core::event::ErrorEvent;
@@ -66,8 +67,24 @@ pub(crate) fn llm_call(
     )
 }
 
-/// Records what a model call billed and how it ended.
-pub(crate) fn end_llm_call(span: &Span, usage: TokenUsage, error: Option<&suada_core::LlmError>) {
+/// The span of a structured-output call, made outside a run's loop: a
+/// child of whatever span the caller is in. `attempt` counts the replies
+/// asked for again, from 0.
+pub(crate) fn structured_call(attempt: u32) -> Span {
+    tracing::info_span!(
+        "agent.llm_call",
+        attempt,
+        input_tokens = Empty,
+        output_tokens = Empty,
+        cache_read_tokens = Empty,
+        outcome = Empty,
+        error = Empty,
+    )
+}
+
+/// Records what a model call billed and how it ended; `error` is called
+/// only when the span is recorded.
+pub(crate) fn end_llm_call(span: &Span, usage: TokenUsage, error: Option<impl FnOnce() -> String>) {
     if span.is_disabled() {
         return;
     }
@@ -75,12 +92,58 @@ pub(crate) fn end_llm_call(span: &Span, usage: TokenUsage, error: Option<&suada_
     span.record("output_tokens", usage.completion_tokens);
     span.record("cache_read_tokens", usage.cache_read_tokens);
     match error {
-        None => span.record("outcome", "ok"),
-        Some(err) => {
-            span.record("outcome", "error");
-            span.record("error", ErrorEvent::message_for(err).as_str())
+        None => {
+            span.record("outcome", "ok");
         }
-    };
+        Some(error) => fail(span, error),
+    }
+}
+
+/// Records that a span's work failed, and why.
+pub(crate) fn fail(span: &Span, error: impl FnOnce() -> String) {
+    if span.is_disabled() {
+        return;
+    }
+    span.record("outcome", "error");
+    span.record("error", error().as_str());
+}
+
+/// The span of a consolidation the host asked for: a child of whatever
+/// span the caller is in.
+pub(crate) fn consolidation(scope: &str) -> Span {
+    tracing::info_span!(
+        "agent.consolidation",
+        scope,
+        before = Empty,
+        after = Empty,
+        outcome = Empty,
+        error = Empty,
+    )
+}
+
+/// The span of a consolidation started after `run`. It outlives the run,
+/// so it is a root that follows from it, not its child.
+pub(crate) fn background_consolidation(run: &Span, session_key: &str, scope: &str) -> Span {
+    let span = tracing::info_span!(
+        parent: None,
+        "agent.consolidation",
+        session_key,
+        scope,
+        before = Empty,
+        after = Empty,
+        outcome = Empty,
+        error = Empty,
+    );
+    span.follows_from(run);
+    span
+}
+
+/// Records how a consolidation that did not fail ended (`ok`, or `skipped`
+/// when the transcript was too short), and the scope's note counts.
+pub(crate) fn end_consolidation(span: &Span, outcome: &'static str, before: usize, after: usize) {
+    span.record("before", before);
+    span.record("after", after);
+    span.record("outcome", outcome);
 }
 
 /// The span of one tool call; `speculative` when it started while the

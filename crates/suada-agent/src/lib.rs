@@ -63,18 +63,27 @@
 //! fit its question. [`generate_json`] and [`generate_typed`] ask a model
 //! for structured output, the latter decoded into a Rust type.
 //!
-//! Runs are traced with [`tracing`](https://docs.rs/tracing) spans, at
-//! the `INFO` level: `agent.run` (`session_key`, `kind`, `last_iteration`,
-//! `outcome`, `error`), and under it one `agent.llm_call` per attempt at
-//! the agent's model (`iteration`, `attempt`, `source`, `model` when
-//! priced, `input_tokens`, `output_tokens`, `cache_read_tokens`,
-//! `outcome`, `error`) and one `agent.tool_call` per tool call (`tool`,
-//! `call_id`, `speculative`, `outcome`: `ok`, `degraded` or `error`, as
-//! the tool returned it before any hook, `error`). A span whose work was
-//! dropped midway has no `outcome`; a run that stopped for a deferred
-//! approval has `approval_pending`, not an error. The compactor's and
-//! consolidator's model calls have no span of their own. Without a
-//! subscriber the spans allocate nothing.
+//! Work is traced with [`tracing`](https://docs.rs/tracing) spans, at the
+//! `INFO` level, which allocate nothing without a subscriber:
+//!
+//! - `agent.run`: `session_key`, `kind`, `last_iteration`, `outcome`
+//!   (`done`, `approval_pending` when it stopped for a deferred approval,
+//!   `error`), `error`.
+//! - `agent.llm_call`, one per attempt at any model call: `iteration`,
+//!   `attempt`, `source` (a critique round, or `compaction`), `model` when
+//!   priced, `input_tokens`, `output_tokens`, `cache_read_tokens`,
+//!   `outcome`, `error`. A run's are its children, its compactor's
+//!   included; those of [`generate_json`] and [`generate_typed`] have only
+//!   `attempt` and the results, under the caller's span.
+//! - `agent.tool_call`, under the run: `tool`, `call_id`, `speculative`,
+//!   `outcome` (`ok`, `degraded` or `error`, as the tool returned it
+//!   before any hook), `error`.
+//! - `agent.consolidation`, around the [`Consolidator`]'s model calls:
+//!   `scope`, `before`, `after`, `outcome` (`ok`, `skipped`, `error`),
+//!   `error`. One started after a run outlives it, so it is a root span
+//!   with the run's `session_key` that follows from the run.
+//!
+//! A span whose work was dropped midway has no `outcome`.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.

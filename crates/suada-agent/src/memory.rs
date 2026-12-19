@@ -11,15 +11,17 @@ use std::time::Duration;
 
 use futures_util::FutureExt as _;
 use serde::Deserialize;
-use suada_core::event::{Event, MemoryConsolidatedEvent, MemoryLoadedEvent};
+use suada_core::event::{ErrorEvent, Event, MemoryConsolidatedEvent, MemoryLoadedEvent};
 use suada_core::memory::{NOTES_HEADER, Note, NoteQuery, NoteStore, format_notes};
 use suada_core::{LlmProvider, Message, Role, SessionManager, TokenUsage};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use tracing::{Instrument as _, Span};
 
 use crate::error::AgentError;
 use crate::hooks::{EventHook, observe};
+use crate::spans;
 use crate::structured::{TypedRequest, generate_typed};
 
 /// Four bytes of text a token, as the loop estimates elsewhere.
@@ -407,6 +409,23 @@ impl Consolidator {
         scope: &str,
         transcript: &[Message],
     ) -> Result<Consolidation, ConsolidateError> {
+        let span = spans::consolidation(scope);
+        let work = self.consolidate_in(&span, scope, transcript);
+        let result = work.instrument(span.clone()).await;
+        if let Err(err) = &result {
+            spans::fail(&span, || ErrorEvent::message_for(&err.source));
+        }
+        result
+    }
+
+    /// [`consolidate`](Self::consolidate), recording a success into `span`;
+    /// the caller records a failure, which may be one this never sees.
+    async fn consolidate_in(
+        &self,
+        span: &Span,
+        scope: &str,
+        transcript: &[Message],
+    ) -> Result<Consolidation, ConsolidateError> {
         let said = transcript.iter().filter(|m| m.role != Role::System).count();
         let all = NoteQuery::default();
         let listed = self.store.list(scope, &all).await;
@@ -420,6 +439,7 @@ impl Consolidator {
                 },
                 |notes| notes.len(),
             );
+            spans::end_consolidation(span, "skipped", before, before);
             return Ok(Consolidation {
                 before,
                 after: before,
@@ -456,6 +476,7 @@ impl Consolidator {
             .replace_all(scope, notes)
             .await
             .map_err(|err| failed(AgentError::Memory(err)))?;
+        spans::end_consolidation(span, "ok", before, after);
         Ok(Consolidation {
             before,
             after,
@@ -575,9 +596,10 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    /// Starts the consolidation in the background if its policy allows.
+    /// Starts the consolidation of what `run` stored in the background,
+    /// if its policy allows.
     /// Needs a tokio runtime; without one it is skipped with a warning.
-    pub(crate) fn fire(self, background: &Background) {
+    pub(crate) fn fire(self, background: &Background, run: &Span) {
         if matches!(self.consolidator.policy, FirePolicy::Manual) {
             return;
         }
@@ -597,9 +619,10 @@ impl Job {
             .cancel
             .get_or_init(CancellationToken::new)
             .clone();
+        let span = spans::background_consolidation(run, &self.session_key, &self.scope);
         let job = async move {
             // A dropped agent reports nothing: nobody is left to hear it.
-            cancel.run_until_cancelled(self.run()).await;
+            cancel.run_until_cancelled(self.run(&span)).await;
         };
         background.tracker.spawn_on(job, &runtime);
     }
@@ -607,7 +630,7 @@ impl Job {
     /// Reads the transcript, consolidates and reports the outcome to the
     /// event hooks, possibly before the run's stream has delivered its
     /// last event.
-    async fn run(self) {
+    async fn run(self, span: &Span) {
         // A panicking provider or store fails this consolidation, not the
         // runtime's worker, and the hooks still hear of it: nobody joins
         // the task to see the panic.
@@ -621,10 +644,10 @@ impl Job {
                     source: Box::new(AgentError::LoadHistory(err)),
                 })?;
             self.consolidator
-                .consolidate(&self.scope, &transcript)
+                .consolidate_in(span, &self.scope, &transcript)
                 .await
         });
-        let outcome = work.catch_unwind().await;
+        let outcome = work.catch_unwind().instrument(span.clone()).await;
         let mut event = MemoryConsolidatedEvent {
             scope: self.scope,
             ..MemoryConsolidatedEvent::default()
@@ -638,11 +661,12 @@ impl Job {
             Ok(Err(err)) => {
                 // `after` stays 0 with the error set, as in Go.
                 event.before = err.before;
-                Some(suada_core::event::ErrorEvent::message_for(&err.source))
+                Some(ErrorEvent::message_for(&err.source))
             }
             Err(_) => Some(PANICKED.to_owned()),
         };
         if let Some(message) = message {
+            spans::fail(span, || message.clone());
             tracing::warn!(
                 scope = event.scope,
                 error = message,

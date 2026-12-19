@@ -8,10 +8,13 @@ use std::num::NonZeroU32;
 use futures_util::StreamExt as _;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
+use suada_core::event::ErrorEvent;
 use suada_core::{Delta, GenerateRequest, LlmProvider, Message, StructuredOutput, TokenUsage};
 use suada_tools::ToolSchema;
+use tracing::Instrument as _;
 
 use crate::error::AgentError;
+use crate::spans;
 
 /// A JSON reply from [`generate_json`].
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +64,30 @@ pub async fn generate_json(
     request: GenerateRequest<'_>,
     output: &StructuredOutput,
 ) -> Result<JsonReply, AgentError> {
+    json_call(llm, request, output, 0).await
+}
+
+/// One structured call in its span, with what it billed even when it
+/// failed; `attempt` is the span's.
+async fn json_call(
+    llm: &dyn LlmProvider,
+    request: GenerateRequest<'_>,
+    output: &StructuredOutput,
+    attempt: u32,
+) -> Result<JsonReply, AgentError> {
+    let span = spans::structured_call(attempt);
+    let (result, usage) = ask(llm, request, output).instrument(span.clone()).await;
+    let error = result.as_ref().err().map(|e| || ErrorEvent::message_for(e));
+    spans::end_llm_call(&span, usage, error);
+    result.map(|text| JsonReply { text, usage })
+}
+
+/// The reply's text, or why there is none, and the call's usage either way.
+async fn ask(
+    llm: &dyn LlmProvider,
+    request: GenerateRequest<'_>,
+    output: &StructuredOutput,
+) -> (Result<String, AgentError>, TokenUsage) {
     let request = request.with_structured_output(output);
     let mut stream = llm.stream(&request);
     let mut text = String::new();
@@ -79,13 +106,12 @@ pub async fn generate_json(
             }
         }
     }
-    if let Some(err) = failure {
-        return Err(AgentError::Llm(err));
-    }
-    if text.is_empty() {
-        return Err(AgentError::EmptyReply { tool_calls });
-    }
-    Ok(JsonReply { text, usage })
+    let result = match failure {
+        Some(err) => Err(AgentError::Llm(err)),
+        None if text.is_empty() => Err(AgentError::EmptyReply { tool_calls }),
+        None => Ok(text),
+    };
+    (result, usage)
 }
 
 /// What [`generate_typed`] sends besides the conversation.
@@ -240,7 +266,7 @@ where
         call.thinking_budget = request.thinking_budget;
         call.max_tokens = request.max_tokens;
         let last = attempt > request.retries;
-        let (reply, problem) = match generate_json(llm, call, &output).await {
+        let (reply, problem) = match json_call(llm, call, &output, attempt - 1).await {
             Ok(reply) => {
                 usage += reply.usage;
                 match serde_json::from_str::<T>(&reply.text) {

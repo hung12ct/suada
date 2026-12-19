@@ -124,7 +124,7 @@ impl<S> Turn<'_, S> {
             session_key: self.key.to_owned(),
             scope,
         };
-        job.fire(&wiring.background);
+        job.fire(&wiring.background, &self.span);
     }
 }
 
@@ -452,7 +452,15 @@ impl<'a, S: Sink> Turn<'a, S> {
             .previous
             .and_then(|r| history.get(r))
             .map(|m| m.content.as_str());
-        let (summary, usage) = compactor.summarize(previous, span).await;
+        let (summary, usage) = {
+            // No model: the summarizer's is not known by name.
+            let traced = spans::llm_call(&self.span, self.iteration, 0, Some("compaction"), None);
+            let call = compactor.summarize(previous, span);
+            let (summary, usage) = call.instrument(traced.clone()).await;
+            let error = summary.as_ref().err().map(|e| || e.message());
+            spans::end_llm_call(&traced, usage, error);
+            (summary, usage)
+        };
         let pricing = compactor.pricing.as_ref().or_else(|| self.pricing());
         self.charge(usage, pricing);
         let summarized = span.len();
@@ -855,7 +863,8 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         }
         drop(stream);
-        spans::end_llm_call(span, reply.usage, failure.as_ref());
+        let error = failure.as_ref().map(|e| || ErrorEvent::message_for(e));
+        spans::end_llm_call(span, reply.usage, error);
         self.report_usage(reply.usage).await;
         match failure {
             Some(error) => Err(Failed { error, streamed }),
