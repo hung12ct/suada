@@ -353,6 +353,6 @@ mod tests {
         assert_eq!(sent["schema"]["required"], json!(["x"]));
         let map = json!({"type": "object", "additionalProperties": {"type": "string"}});
         let sent = format(map.clone());
-        assert_eq!((sent.get("strict"), &sent["schema"]), (None, &map));
+        assert_eq!((&sent["strict"], &sent["schema"]), (&json!(false), &map));
     }
 }

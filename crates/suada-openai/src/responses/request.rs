@@ -418,6 +418,12 @@ mod tests {
             json!({"type": "json_schema", "name": "out", "strict": true, "schema": schema});
         assert_eq!(got["text"]["format"], format);
 
+        let map = json!({"type": "object", "additionalProperties": {"type": "string"}});
+        let lax = StructuredOutput::new("out", raw(&map)).with_strict(true);
+        let lax = GenerateRequest::new(&msgs).with_structured_output(&lax);
+        let sent = body(OpenAi::builder(), &lax);
+        assert_eq!(sent["text"]["format"]["strict"], false, "absent means true");
+
         let object = body(OpenAi::builder().json_mode(JsonMode::Object), &req);
         assert_eq!(object["text"], json!({"format": {"type": "json_object"}}));
         let last = object["input"].as_array().unwrap().last().unwrap();

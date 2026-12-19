@@ -19,7 +19,8 @@ pub(crate) struct OutputFormat<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<&'a str>,
     schema: Cow<'a, RawValue>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// Always sent: left out, the Responses API takes it as true and
+    /// refuses a schema with no strict form.
     strict: bool,
 }
 
