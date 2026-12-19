@@ -1,0 +1,730 @@
+{
+  "name": "fork",
+  "kind": "history.fork",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "forks": [
+      {
+        "at": 1,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      },
+      {
+        "at": 3,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      },
+      {
+        "at": 4,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      },
+      {
+        "at": 5,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "tool",
+            "content": "result of c2",
+            "tool_call_id": "c2"
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      },
+      {
+        "at": 7,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "tool",
+            "content": "result of c2",
+            "tool_call_id": "c2"
+          },
+          {
+            "role": "assistant",
+            "content": "done"
+          },
+          {
+            "role": "user",
+            "content": "next"
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      },
+      {
+        "at": 100,
+        "key": "s-fork-XXXXXXXX",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "tool",
+            "content": "result of c2",
+            "tool_call_id": "c2"
+          },
+          {
+            "role": "assistant",
+            "content": "done"
+          },
+          {
+            "role": "user",
+            "content": "next"
+          }
+        ],
+        "async_tasks": {},
+        "title": ""
+      }
+    ],
+    "missing_source_errors": true,
+    "safe_truncate": [
+      {
+        "name": "plain",
+        "messages": [
+          {
+            "role": "system",
+            "content": "p"
+          },
+          {
+            "role": "user",
+            "content": "a"
+          },
+          {
+            "role": "assistant",
+            "content": "b"
+          },
+          {
+            "role": "user",
+            "content": "c"
+          },
+          {
+            "role": "assistant",
+            "content": "d"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 2
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 4
+          },
+          {
+            "at": 5,
+            "end": 5
+          },
+          {
+            "at": 6,
+            "end": 5
+          }
+        ]
+      },
+      {
+        "name": "two_calls",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "tool",
+            "content": "result of c2",
+            "tool_call_id": "c2"
+          },
+          {
+            "role": "assistant",
+            "content": "done"
+          },
+          {
+            "role": "user",
+            "content": "next"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 1
+          },
+          {
+            "at": 4,
+            "end": 4
+          },
+          {
+            "at": 5,
+            "end": 5
+          },
+          {
+            "at": 6,
+            "end": 6
+          },
+          {
+            "at": 7,
+            "end": 6
+          }
+        ]
+      },
+      {
+        "name": "interrupted_turn",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "user",
+            "content": "stop"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 1
+          },
+          {
+            "at": 4,
+            "end": 4
+          },
+          {
+            "at": 5,
+            "end": 4
+          }
+        ]
+      },
+      {
+        "name": "orphan_result",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "tool",
+            "content": "result of c9",
+            "tool_call_id": "c9"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 3
+          }
+        ]
+      },
+      {
+        "name": "chained_rounds",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c2",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c2",
+            "tool_call_id": "c2"
+          },
+          {
+            "role": "assistant",
+            "content": "done"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 3
+          },
+          {
+            "at": 5,
+            "end": 5
+          },
+          {
+            "at": 6,
+            "end": 6
+          },
+          {
+            "at": 7,
+            "end": 6
+          }
+        ]
+      },
+      {
+        "name": "text_between_call_and_result",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "thinking"
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 4
+          },
+          {
+            "at": 5,
+            "end": 4
+          }
+        ]
+      },
+      {
+        "name": "system_between_call_and_result",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": "note"
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 3
+          },
+          {
+            "at": 5,
+            "end": 3
+          }
+        ]
+      },
+      {
+        "name": "repeated_call_id",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":0}"
+              },
+              {
+                "id": "c1",
+                "name": "lookup",
+                "arguments": "{\"n\":1}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "result of c1",
+            "tool_call_id": "c1"
+          }
+        ],
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 1
+          },
+          {
+            "at": 2,
+            "end": 1
+          },
+          {
+            "at": 3,
+            "end": 3
+          },
+          {
+            "at": 4,
+            "end": 3
+          }
+        ]
+      },
+      {
+        "name": "empty",
+        "messages": null,
+        "cuts": [
+          {
+            "at": 0,
+            "end": 0
+          },
+          {
+            "at": 1,
+            "end": 0
+          }
+        ]
+      }
+    ],
+    "source": [
+      {
+        "role": "system",
+        "content": "old prompt"
+      },
+      {
+        "role": "user",
+        "content": "go"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "name": "lookup",
+            "arguments": "{\"n\":0}"
+          },
+          {
+            "id": "c2",
+            "name": "lookup",
+            "arguments": "{\"n\":1}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "result of c1",
+        "tool_call_id": "c1"
+      },
+      {
+        "role": "tool",
+        "content": "result of c2",
+        "tool_call_id": "c2"
+      },
+      {
+        "role": "assistant",
+        "content": "done"
+      },
+      {
+        "role": "user",
+        "content": "next"
+      }
+    ],
+    "system_prompt": "You are terse."
+  }
+}

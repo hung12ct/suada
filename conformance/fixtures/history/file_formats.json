@@ -1,0 +1,128 @@
+{
+  "name": "file_formats",
+  "kind": "history.file_formats",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "files": {
+      "full.json": {
+        "session": {
+          "key": "full",
+          "messages": [
+            {
+              "cache_hint": true,
+              "content": "You are terse.",
+              "role": "system"
+            },
+            {
+              "content": "What is in this picture?",
+              "parts": [
+                {
+                  "text": "What is in this picture?",
+                  "type": "text"
+                },
+                {
+                  "data": "iVBORw==",
+                  "mime": "image/png",
+                  "type": "image"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "arguments": "{\"q\":\"cat\"}",
+                  "id": "call_1",
+                  "name": "lookup",
+                  "provider_meta": "c2ln"
+                }
+              ]
+            },
+            {
+              "content": "timeout",
+              "correlation_id": "corr-1",
+              "is_error": true,
+              "role": "tool",
+              "tool_call_id": "call_1"
+            },
+            {
+              "compaction": {
+                "summarized": 3
+              },
+              "content": "Summary of earlier turns.",
+              "role": "system"
+            },
+            {
+              "content": "A cat.",
+              "role": "assistant"
+            }
+          ]
+        },
+        "updated_at": "2026-01-01T00:00:00Z"
+      }
+    },
+    "reads": {
+      "absent": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "full": [
+        {
+          "role": "system",
+          "content": "You are terse.",
+          "cache_hint": true
+        },
+        {
+          "role": "user",
+          "content": "What is in this picture?",
+          "parts": [
+            {
+              "type": "text",
+              "text": "What is in this picture?"
+            },
+            {
+              "type": "image",
+              "mime": "image/png",
+              "data": "iVBORw=="
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "name": "lookup",
+              "arguments": "{\"q\":\"cat\"}",
+              "provider_meta": "c2ln"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "timeout",
+          "tool_call_id": "call_1",
+          "is_error": true,
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "system",
+          "content": "Summary of earlier turns.",
+          "compaction": {
+            "summarized": 3
+          }
+        },
+        {
+          "role": "assistant",
+          "content": "A cat."
+        }
+      ]
+    },
+    "system_prompt": "You are terse."
+  }
+}

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use suada_core::event::{ErrorEvent, Event};
 use suada_core::memory::NoteStore;
-use suada_core::{LlmProvider, Message, Role, SessionManager, safe_prefix_len};
+use suada_core::{LlmProvider, Message, Role, SessionManager};
 use suada_tools::{Registry, Selector};
 use tracing::{Instrument as _, Span};
 
@@ -313,7 +313,10 @@ impl Agent {
     /// Copies the session up to its last user message into a new session
     /// and returns the new key (`<key>-fork-<8 hex digits>`): "redo my
     /// last turn" without losing the original. Run the new session with
-    /// another message. Waits for a run in progress on the session to end.
+    /// another message. The copy is the store's
+    /// [`fork`](SessionManager::fork), so whatever else the store keeps per
+    /// session comes along as it decides. Waits for a run in progress on
+    /// the session to end.
     ///
     /// # Errors
     ///
@@ -333,9 +336,6 @@ impl Agent {
                 session: session_key.to_owned(),
             });
         };
-        let kept = history
-            .get(..safe_prefix_len(&history, user))
-            .unwrap_or_default();
         // A random name could, however rarely, be a session already: draw
         // again rather than overwrite it, holding the name's lock so a run
         // cannot start on it between the check and the save.
@@ -353,7 +353,7 @@ impl Agent {
         };
         inner
             .sessions
-            .save_history(&fork, kept)
+            .fork(session_key, user, &fork)
             .await
             .map_err(AgentError::SaveHistory)?;
         Ok(fork)

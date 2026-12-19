@@ -1,0 +1,844 @@
+{
+  "name": "catalog",
+  "kind": "history.catalog",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "file": [
+      {
+        "op": "save",
+        "key": "u1:a",
+        "count": 2
+      },
+      {
+        "op": "save",
+        "key": "u1:b",
+        "count": 4
+      },
+      {
+        "op": "save",
+        "key": "u2:c",
+        "count": 1
+      },
+      {
+        "op": "save",
+        "key": "u1:d",
+        "count": 3
+      },
+      {
+        "op": "save",
+        "key": "u1_e",
+        "count": 2
+      },
+      {
+        "op": "set_title",
+        "key": "u1:b",
+        "title": "Bee"
+      },
+      {
+        "op": "set_title",
+        "key": "ghost",
+        "title": "Named first"
+      },
+      {
+        "op": "soft_delete",
+        "key": "u1:d",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "u1:d #1"
+          },
+          {
+            "role": "user",
+            "content": "u1:d #2"
+          }
+        ]
+      },
+      {
+        "op": "soft_delete",
+        "key": "never-saved",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1:",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1:",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "u1:d",
+            "message_count": 3,
+            "deleted": true
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1_",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "updated_at_asc",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3,
+            "deleted": true
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 2,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 1,
+          "Offset": 1,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 10,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        }
+      },
+      {
+        "op": "restore",
+        "key": "u1:d"
+      },
+      {
+        "op": "save",
+        "key": "ghost",
+        "count": 2
+      },
+      {
+        "op": "save_async_tasks",
+        "key": "u1:a"
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "soft_delete",
+        "key": "u2:c"
+      },
+      {
+        "op": "soft_delete",
+        "key": "u1_e"
+      },
+      {
+        "op": "purge_deleted_before_now",
+        "count": 2
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          }
+        ]
+      },
+      {
+        "op": "delete",
+        "key": "u1:a",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          }
+        ]
+      }
+    ],
+    "files": {
+      "ghost.json": {
+        "session": {
+          "key": "ghost",
+          "messages": [
+            {
+              "content": "old",
+              "role": "system"
+            },
+            {
+              "content": "ghost #1",
+              "role": "user"
+            }
+          ]
+        },
+        "title": "Named first",
+        "updated_at": "2026-01-01T00:00:02Z"
+      },
+      "u1:b.json": {
+        "session": {
+          "key": "u1:b",
+          "messages": [
+            {
+              "content": "old",
+              "role": "system"
+            },
+            {
+              "content": "u1:b #1",
+              "role": "user"
+            },
+            {
+              "content": "u1:b #2",
+              "role": "user"
+            },
+            {
+              "content": "u1:b #3",
+              "role": "user"
+            }
+          ]
+        },
+        "title": "Bee",
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      "u1:d.json": {
+        "session": {
+          "key": "u1:d",
+          "messages": [
+            {
+              "content": "old",
+              "role": "system"
+            },
+            {
+              "content": "u1:d #1",
+              "role": "user"
+            },
+            {
+              "content": "u1:d #2",
+              "role": "user"
+            }
+          ]
+        },
+        "updated_at": "2026-01-01T00:00:01Z"
+      }
+    },
+    "inmem": [
+      {
+        "op": "save",
+        "key": "u1:a",
+        "count": 2
+      },
+      {
+        "op": "save",
+        "key": "u1:b",
+        "count": 4
+      },
+      {
+        "op": "save",
+        "key": "u2:c",
+        "count": 1
+      },
+      {
+        "op": "save",
+        "key": "u1:d",
+        "count": 3
+      },
+      {
+        "op": "save",
+        "key": "u1_e",
+        "count": 2
+      },
+      {
+        "op": "set_title",
+        "key": "u1:b",
+        "title": "Bee"
+      },
+      {
+        "op": "set_title",
+        "key": "ghost",
+        "title": "Named first"
+      },
+      {
+        "op": "soft_delete",
+        "key": "u1:d",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "u1:d #1"
+          },
+          {
+            "role": "user",
+            "content": "u1:d #2"
+          }
+        ]
+      },
+      {
+        "op": "soft_delete",
+        "key": "never-saved",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1:",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1:",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "u1:d",
+            "message_count": 3,
+            "deleted": true
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "prefix": "u1_",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "updated_at_asc",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3,
+            "deleted": true
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 2,
+          "Offset": 0,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 1,
+          "Offset": 1,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 10,
+          "OrderBy": "",
+          "IncludeDeleted": false
+        }
+      },
+      {
+        "op": "restore",
+        "key": "u1:d"
+      },
+      {
+        "op": "save",
+        "key": "ghost",
+        "count": 2
+      },
+      {
+        "op": "save_async_tasks",
+        "key": "u1:a"
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": false
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          },
+          {
+            "key": "u1_e",
+            "message_count": 2
+          },
+          {
+            "key": "u2:c",
+            "message_count": 1
+          }
+        ]
+      },
+      {
+        "op": "soft_delete",
+        "key": "u2:c"
+      },
+      {
+        "op": "soft_delete",
+        "key": "u1_e"
+      },
+      {
+        "op": "purge_deleted_before_now",
+        "count": 2
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:a",
+            "message_count": 2
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          }
+        ]
+      },
+      {
+        "op": "delete",
+        "key": "u1:a",
+        "history": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          }
+        ]
+      },
+      {
+        "op": "query",
+        "opts": {
+          "Limit": 0,
+          "Offset": 0,
+          "OrderBy": "key_asc",
+          "IncludeDeleted": true
+        },
+        "result": [
+          {
+            "key": "ghost",
+            "message_count": 2,
+            "title": "Named first"
+          },
+          {
+            "key": "u1:b",
+            "message_count": 4,
+            "title": "Bee"
+          },
+          {
+            "key": "u1:d",
+            "message_count": 3
+          }
+        ]
+      }
+    ],
+    "system_prompt": "You are terse."
+  }
+}

@@ -10,18 +10,25 @@ use serde::{Deserialize, Deserializer, Serializer, de};
 /// Seconds from 0001-01-01 to 1970-01-01, Go's zero time.
 const ZERO_TIME_SECS: i64 = -62_135_596_800;
 
-// serde's `with` passes the field by reference: `&Option<T>` is its shape.
-#[expect(clippy::ref_option, reason = "the signature serde's `with` calls")]
-pub(crate) fn serialize<S: Serializer>(at: &Option<SystemTime>, ser: S) -> Result<S::Ok, S::Error> {
+/// Writes `at` as Go marshals a `time.Time`; `None` as `null`.
+///
+/// # Errors
+///
+/// Only those of the serializer.
+// `&Option<T>`: serde's `with` passes the field by reference.
+pub fn serialize<S: Serializer>(at: &Option<SystemTime>, ser: S) -> Result<S::Ok, S::Error> {
     match at {
         Some(at) => ser.serialize_str(&format(*at)),
         None => ser.serialize_none(),
     }
 }
 
-pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-    de: D,
-) -> Result<Option<SystemTime>, D::Error> {
+/// Reads a time as Go marshals one; `null` and Go's zero time are `None`.
+///
+/// # Errors
+///
+/// When the value is not an RFC 3339 time.
+pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Option<SystemTime>, D::Error> {
     match Option::<std::borrow::Cow<'de, str>>::deserialize(de)? {
         None => Ok(None),
         Some(text) => {

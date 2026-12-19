@@ -12,7 +12,7 @@ mod llm;
 pub mod memory;
 mod message;
 mod repair;
-mod rfc3339;
+pub mod rfc3339;
 mod session;
 mod usage;
 mod wire;
@@ -25,7 +25,7 @@ pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
 };
 pub use repair::{INTERRUPTED_TOOL_RESULT, patch_dangling_tool_calls, safe_prefix_len};
-pub use session::{AsyncTask, Session, SessionError, SessionManager, TaskStatus};
+pub use session::{AsyncTask, InvalidKeyReason, Session, SessionError, SessionManager, TaskStatus};
 pub use usage::TokenUsage;
 
 #[cfg(test)]

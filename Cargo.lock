@@ -1390,6 +1390,7 @@ dependencies = [
 name = "suada-conformance"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "futures-executor",
  "futures-util",
  "reqwest",
@@ -1438,8 +1439,14 @@ dependencies = [
 name = "suada-history"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "futures-executor",
+ "serde",
+ "serde_json",
  "suada-core",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

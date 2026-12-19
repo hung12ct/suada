@@ -15,12 +15,13 @@ thiserror.workspace = true
 [dev-dependencies]
 suada-agent.workspace = true
 suada-core.workspace = true
-suada-history.workspace = true
+suada-history = { workspace = true, features = ["file"] }
 suada-memory.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
 suada-llm = { workspace = true, features = ["fake"] }
 suada-anthropic.workspace = true
 suada-openai.workspace = true
+fastrand.workspace = true
 futures-executor.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

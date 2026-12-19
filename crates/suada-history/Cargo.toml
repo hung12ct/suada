@@ -11,11 +11,22 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# One JSON file per session in a directory (`FileSessions`).
+file = ["dep:fastrand", "dep:thiserror", "dep:tracing", "tokio/rt", "tokio/sync"]
+
 [dependencies]
 suada-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time"] }
+fastrand = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-executor.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [package.metadata.docs.rs]
 all-features = true

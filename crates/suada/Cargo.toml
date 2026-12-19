@@ -16,6 +16,8 @@ categories.workspace = true
 anthropic = ["dep:suada-anthropic"]
 # OpenAI and compatible endpoints, as `suada::openai`.
 openai = ["dep:suada-openai"]
+# Sessions as JSON files in a directory: `suada::history::FileSessions`.
+file = ["suada-history/file"]
 # Scripted fakes for tests: `suada::llm::fake`, `suada::tools::fake`.
 fake = ["suada-llm/fake", "suada-tools/fake"]
 

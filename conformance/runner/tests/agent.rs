@@ -772,6 +772,28 @@ impl SessionManager for FailingSaves {
         };
         Box::pin(std::future::ready(Err(err)))
     }
+
+    fn async_tasks<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<
+        'a,
+        Result<std::collections::BTreeMap<String, suada_core::AsyncTask>, SessionError>,
+    > {
+        self.inner.async_tasks(key)
+    }
+
+    fn save_async_tasks<'a>(
+        &'a self,
+        key: &'a str,
+        tasks: &'a std::collections::BTreeMap<String, suada_core::AsyncTask>,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        self.inner.save_async_tasks(key, tasks)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>> {
+        self.inner.delete(key)
+    }
 }
 
 /// Labels each correlation ID after the call it answered,

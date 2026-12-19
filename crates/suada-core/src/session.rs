@@ -8,7 +8,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::llm::BoxFuture;
-use crate::message::Message;
+use crate::message::{Message, Role};
+use crate::repair::safe_prefix_len;
 use crate::wire;
 
 /// Where an agent stores its conversations.
@@ -17,6 +18,9 @@ use crate::wire;
 /// whole history after every step, so a run that is cut off (a crash, or a
 /// dropped stream) leaves the last completed step stored. The trait is
 /// object-safe: the loop holds an `Arc<dyn SessionManager>`.
+///
+/// Listing, titles and soft deletion are a separate capability, for the
+/// stores that have them (`suada_history::SessionCatalog`).
 pub trait SessionManager: Send + Sync {
     /// The stored history of the session `key`. A session never saved has
     /// an empty history, or just the system prompt for backends that seed
@@ -31,35 +35,124 @@ pub trait SessionManager: Send + Sync {
         key: &'a str,
         messages: &'a [Message],
     ) -> BoxFuture<'a, Result<(), SessionError>>;
-}
 
-impl<S: SessionManager + ?Sized> SessionManager for Arc<S> {
-    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
-        (**self).history(key)
-    }
-
-    fn save_history<'a>(
+    /// The background tasks started from the session `key`, by task ID;
+    /// empty for a session that has none.
+    fn async_tasks<'a>(
         &'a self,
         key: &'a str,
-        messages: &'a [Message],
-    ) -> BoxFuture<'a, Result<(), SessionError>> {
-        (**self).save_history(key, messages)
-    }
-}
+    ) -> BoxFuture<'a, Result<BTreeMap<String, AsyncTask>, SessionError>>;
 
-impl<S: SessionManager + ?Sized> SessionManager for Box<S> {
-    fn history<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
-        (**self).history(key)
-    }
-
-    fn save_history<'a>(
+    /// Replaces the background tasks of `key` with `tasks`, atomically as
+    /// [`save_history`](Self::save_history). The history is left as it is.
+    fn save_async_tasks<'a>(
         &'a self,
         key: &'a str,
-        messages: &'a [Message],
+        tasks: &'a BTreeMap<String, AsyncTask>,
+    ) -> BoxFuture<'a, Result<(), SessionError>>;
+
+    /// Removes everything stored for `key`, for good. Removing a session
+    /// that does not exist succeeds.
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>>;
+
+    /// Copies the session `from` into the session `to`, up to message `at`:
+    /// a branch of the conversation. `at` indexes the history as
+    /// [`history`](Self::history) returns it, and moves back to a
+    /// [safe boundary](crate::safe_prefix_len) so the branch never ends in
+    /// the middle of a tool turn; past the end, the whole history is
+    /// copied. Whatever `to` held is replaced. A store that keeps more per
+    /// session than the messages (a summary of the user) copies it too;
+    /// background tasks and the title are not copied, as they belong to
+    /// the original.
+    ///
+    /// The provided method saves the prefix [`history`](Self::history)
+    /// returns.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::NotFound`] when `from` has never been saved (by the
+    /// provided method: when its history is empty or only a system
+    /// message), and the store's errors.
+    fn fork<'a>(
+        &'a self,
+        from: &'a str,
+        at: usize,
+        to: &'a str,
     ) -> BoxFuture<'a, Result<(), SessionError>> {
-        (**self).save_history(key, messages)
+        Box::pin(async move {
+            let history = self.history(from).await?;
+            if matches!(
+                history.as_slice(),
+                [] | [Message {
+                    role: Role::System,
+                    ..
+                }]
+            ) {
+                return Err(SessionError::NotFound {
+                    backend: Cow::Borrowed("session"),
+                    key: from.to_owned(),
+                });
+            }
+            let kept = history
+                .get(..safe_prefix_len(&history, at))
+                .unwrap_or_default();
+            self.save_history(to, kept).await
+        })
     }
 }
+
+/// Forwards every method, so a store shared or boxed is still one.
+macro_rules! forward_session_manager {
+    ($ty:ty) => {
+        impl<S: SessionManager + ?Sized> SessionManager for $ty {
+            fn history<'a>(
+                &'a self,
+                key: &'a str,
+            ) -> BoxFuture<'a, Result<Vec<Message>, SessionError>> {
+                (**self).history(key)
+            }
+
+            fn save_history<'a>(
+                &'a self,
+                key: &'a str,
+                messages: &'a [Message],
+            ) -> BoxFuture<'a, Result<(), SessionError>> {
+                (**self).save_history(key, messages)
+            }
+
+            fn async_tasks<'a>(
+                &'a self,
+                key: &'a str,
+            ) -> BoxFuture<'a, Result<BTreeMap<String, AsyncTask>, SessionError>> {
+                (**self).async_tasks(key)
+            }
+
+            fn save_async_tasks<'a>(
+                &'a self,
+                key: &'a str,
+                tasks: &'a BTreeMap<String, AsyncTask>,
+            ) -> BoxFuture<'a, Result<(), SessionError>> {
+                (**self).save_async_tasks(key, tasks)
+            }
+
+            fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>> {
+                (**self).delete(key)
+            }
+
+            fn fork<'a>(
+                &'a self,
+                from: &'a str,
+                at: usize,
+                to: &'a str,
+            ) -> BoxFuture<'a, Result<(), SessionError>> {
+                (**self).fork(from, at, to)
+            }
+        }
+    };
+}
+
+forward_session_manager!(Arc<S>);
+forward_session_manager!(Box<S>);
 
 /// A [`SessionManager`] call failed. `backend` names the store and prefixes
 /// the message.
@@ -74,6 +167,50 @@ pub enum SessionError {
         /// Underlying error.
         source: Box<dyn StdError + Send + Sync>,
     },
+    /// The session an operation reads from has never been saved.
+    #[error("{backend}: no session {key:?}")]
+    NotFound {
+        /// Backend name.
+        backend: Cow<'static, str>,
+        /// The missing session's key.
+        key: String,
+    },
+    /// The backend cannot store a session under this key (a file store
+    /// refuses a path separator).
+    #[error("{backend}: invalid session key {key:?}: {reason}")]
+    InvalidKey {
+        /// Backend name.
+        backend: Cow<'static, str>,
+        /// The key refused.
+        key: String,
+        /// Why.
+        reason: InvalidKeyReason,
+    },
+}
+
+/// Why a store refused a key; see [`SessionError::InvalidKey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InvalidKeyReason {
+    /// The key is empty.
+    Empty,
+    /// The key holds a character the store cannot put in a name (a path
+    /// separator, a NUL, or one the platform forbids in file names).
+    ForbiddenCharacter(char),
+    /// The key is a name the platform reserves (Windows device names such
+    /// as `CON`), or ends as the platform cannot name a file (Windows
+    /// drops a trailing dot or space).
+    ReservedName,
+}
+
+impl std::fmt::Display for InvalidKeyReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("empty"),
+            Self::ForbiddenCharacter(c) => write!(f, "forbidden character {c:?}"),
+            Self::ReservedName => f.write_str("reserved name"),
+        }
+    }
 }
 
 /// A session and its full message history, as storage backends persist it.

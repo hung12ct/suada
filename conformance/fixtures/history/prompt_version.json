@@ -1,0 +1,56 @@
+{
+  "name": "prompt_version",
+  "kind": "history.prompt_version",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "reads": {
+      "system_head": {
+        "read": [
+          {
+            "role": "system",
+            "content": "<!-- prompt-version:v3 -->\nYou are terse."
+          },
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "stored": [
+          {
+            "role": "system",
+            "content": "old"
+          },
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      },
+      "unseen": {
+        "read": [
+          {
+            "role": "system",
+            "content": "<!-- prompt-version:v3 -->\nYou are terse."
+          }
+        ],
+        "stored": null
+      },
+      "user_head": {
+        "read": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "stored": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      }
+    },
+    "system_prompt": "You are terse.",
+    "version": "v3"
+  }
+}
