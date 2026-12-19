@@ -42,6 +42,7 @@ use serde_json::value::RawValue;
 use suada_core::event::{ContentEvent, ThoughtEvent, ToolCallEvent, ToolDegradation};
 use suada_core::{BoxFuture, Delta, LlmError, LlmResult, Message, ToolCall};
 use suada_tools::{Tool, ToolCx, ToolError, ToolOutput};
+use tracing::{Instrument as _, Span};
 
 use super::Turn;
 use super::chain;
@@ -52,6 +53,7 @@ use crate::hint::ToolErrorContext;
 use crate::hooks::ToolCallInfo;
 use crate::permission::Permission;
 use crate::sink::Sink;
+use crate::spans;
 use crate::text;
 
 /// How one call ended.
@@ -154,24 +156,30 @@ impl<'a> Dispatch<'a> {
         tool: &'a Arc<dyn Tool>,
         args: Result<Box<RawValue>, ToolError>,
         cx: ToolCx,
+        span: Span,
     ) {
-        self.running.push(Box::pin(async move {
-            let outcome = match args {
-                // A tool that panics fails its own call, not the run:
-                // the model reads an error result, the other calls of the
-                // wave carry on, and the run's state (the history, the
-                // detector) is not touched by the tool, so nothing it
-                // shares is left half-updated. Go lets the panic kill the
-                // process. The call is made inside the caught future, so
-                // a panic before the tool's first await is caught too.
-                Ok(args) => AssertUnwindSafe(async { tool.call(&args, &cx).await })
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|panic| Err(panicked(&*panic))),
-                Err(err) => Err(err),
-            };
-            (index, outcome)
-        }));
+        let traced = span.clone();
+        self.running.push(Box::pin(
+            async move {
+                let outcome = match args {
+                    // A tool that panics fails its own call, not the run:
+                    // the model reads an error result, the other calls of the
+                    // wave carry on, and the run's state (the history, the
+                    // detector) is not touched by the tool, so nothing it
+                    // shares is left half-updated. Go lets the panic kill the
+                    // process. The call is made inside the caught future, so
+                    // a panic before the tool's first await is caught too.
+                    Ok(args) => AssertUnwindSafe(async { tool.call(&args, &cx).await })
+                        .catch_unwind()
+                        .await
+                        .unwrap_or_else(|panic| Err(panicked(&*panic))),
+                    Err(err) => Err(err),
+                };
+                spans::end_tool_call(&traced, &outcome);
+                (index, outcome)
+            }
+            .instrument(span),
+        ));
     }
 
     /// A finished call's correlation ID, once it has been announced; a
@@ -254,7 +262,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         let correlation_id = new_correlation_id();
         // No progress sink: nobody has been told about this call yet.
         let cx = ToolCx::new(correlation_id.as_str());
-        dispatch.start(index, tool, parse_arguments(&call.arguments), cx);
+        let span = spans::tool_call(&self.span, &call.name, &call.id, true);
+        dispatch.start(index, tool, parse_arguments(&call.arguments), cx, span);
         if let Some(slot) = dispatch.slot_mut(index) {
             *slot = Slot::Speculated {
                 tool: call.name.clone(),
@@ -816,7 +825,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Some(progress) = self.sink.progress(&call.name) {
             cx = cx.with_progress(progress);
         }
-        dispatch.start(index, tool, args, cx);
+        let span = spans::tool_call(&self.span, &call.name, &call.id, false);
+        dispatch.start(index, tool, args, cx, span);
         dispatch.set_slot(index, Slot::Started { correlation_id });
         Begun::Running
     }

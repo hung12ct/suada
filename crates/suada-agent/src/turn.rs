@@ -31,6 +31,7 @@ use suada_core::{
     ToolSpec, patch_dangling_tool_calls,
 };
 use suada_tools::Registry;
+use tracing::{Instrument as _, Span};
 
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
@@ -42,6 +43,7 @@ use crate::error::AgentError;
 use crate::hooks::{LlmCall, RetryAttempt, RunKind, RunStart};
 use crate::memory::Job;
 use crate::sink::Sink;
+use crate::spans;
 use crate::text;
 pub(crate) use gate::awaiting_approval;
 use wave::Dispatch;
@@ -98,6 +100,9 @@ pub(crate) struct Turn<'a, S> {
     offered: Option<Arc<Offered>>,
     /// The run got past its start: its history loaded and its turn stored.
     started: bool,
+    /// The run's `tracing` span, parent of its call spans; disabled until
+    /// the run starts, and without a subscriber.
+    pub(super) span: Span,
 }
 
 impl<S> Turn<'_, S> {
@@ -165,6 +170,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             notes: String::new(),
             offered: None,
             started: false,
+            span: Span::none(),
         }
     }
 
@@ -172,6 +178,14 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// answer's `done`, or the error) a run reports what half-succeeded,
     /// then what it cost.
     pub(crate) async fn run(&mut self, start: Start) -> Result<(), AgentError> {
+        self.span = spans::run(self.key, start.kind());
+        let span = self.span.clone();
+        let result = self.run_steps(start).instrument(span).await;
+        spans::end_run(&self.span, self.iteration, &result);
+        result
+    }
+
+    async fn run_steps(&mut self, start: Start) -> Result<(), AgentError> {
         // Held to the end of the run, so another run on the key cannot
         // save over this one's turn, and a resume or regenerate reads the
         // history it acts on under it.
@@ -693,7 +707,21 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.check_budget()?;
         self.before_llm(messages, attempt, source).await?;
         loop {
-            let failed = match self.stream_reply(messages, choice, dispatch, source).await {
+            let model = self
+                .inner
+                .spending
+                .pricing
+                .as_ref()
+                .map(|(m, _)| m.as_str());
+            let span = spans::llm_call(
+                &self.span,
+                self.iteration,
+                attempt,
+                source.map(|s| &**s),
+                model,
+            );
+            let reply = self.stream_reply(messages, choice, dispatch, source, &span);
+            let failed = match reply.instrument(span.clone()).await {
                 Ok(reply) => return Ok(reply),
                 Err(failed) => failed,
             };
@@ -771,6 +799,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         choice: ToolChoice,
         dispatch: &mut Dispatch<'a>,
         source: Option<&Arc<str>>,
+        span: &Span,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
         // Shared, so the borrow outlives no `&mut self` below.
@@ -826,6 +855,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         }
         drop(stream);
+        spans::end_llm_call(span, reply.usage, failure.as_ref());
         self.report_usage(reply.usage).await;
         match failure {
             Some(error) => Err(Failed { error, streamed }),
