@@ -17,10 +17,8 @@
 //! clear it, so a payload rewritten by Go has no digest and is written
 //! again by the next save.
 
-use std::sync::Arc;
-
-use crate::SessionOrder;
-use crate::sql::TableName;
+pub(super) use crate::sql::Sql;
+use crate::sql::{Listings, Order, TableName};
 
 /// `messages` holds a history (`'[]'` in per-row mode).
 pub(super) const HAS_HISTORY: &str = "JSON_TYPE(messages) <> 'NULL'";
@@ -28,9 +26,6 @@ pub(super) const HAS_HISTORY: &str = "JSON_TYPE(messages) <> 'NULL'";
 /// The escape character of `LIKE` patterns: not `\`, whose meaning in a
 /// literal depends on `NO_BACKSLASH_ESCAPES`.
 pub(super) const LIKE_ESCAPE: char = '!';
-
-/// One statement's text, cheap to hand to each query.
-pub(super) type Sql = Arc<str>;
 
 /// How much of the history the stored profile has read, `NULL` when the
 /// profile is not the one it was counted for.
@@ -93,16 +88,10 @@ pub(super) struct Statements {
     pub(super) purge: Sql,
     /// Per-row mode: those sessions' keys, locked.
     pub(super) lock_purgeable: Sql,
-    /// The listings, by [`listing`](Self::listing).
-    listings: [Sql; 6],
-}
-
-/// The orders a listing is written for, in `listings` order.
-#[derive(Clone, Copy)]
-enum Order {
-    Recent,
-    Oldest,
-    Key,
+    /// The listings. The prefix is bound twice (the `LIKE` pattern, for the
+    /// index, then again compared as bytes: a table of Go's compares keys
+    /// ignoring case), then the limit and offset.
+    pub(super) listings: Listings,
 }
 
 /// A listing's message count: `JSON_LENGTH`, or the rows of the message
@@ -230,34 +219,13 @@ impl Statements {
                 "SELECT session_key FROM {t} WHERE {deleted_before} FOR UPDATE"
             )),
             listings: {
-                let count = &message_count(messages_quoted.as_deref());
-                let listing = |deleted, order| sql(listing(t, count, deleted, order));
-                [
-                    listing(false, Order::Recent),
-                    listing(false, Order::Oldest),
-                    listing(false, Order::Key),
-                    listing(true, Order::Recent),
-                    listing(true, Order::Oldest),
-                    listing(true, Order::Key),
-                ]
+                let count = message_count(messages_quoted.as_deref());
+                Listings::new(|deleted, order| listing(t, &count, deleted, order))
             },
             sessions,
             messages,
             messages_quoted,
         }
-    }
-
-    /// The listing query: `prefix` is bound twice (the `LIKE` pattern, for
-    /// the index, then again compared as bytes: a table of Go's compares
-    /// keys ignoring case), then the limit and offset.
-    pub(super) fn listing(&self, include_deleted: bool, order: SessionOrder) -> &Sql {
-        let order = match order {
-            SessionOrder::Oldest => Order::Oldest,
-            SessionOrder::Key => Order::Key,
-            // Recent, and an order added later until it has its own.
-            _ => Order::Recent,
-        };
-        &self.listings[usize::from(include_deleted) * 3 + order as usize]
     }
 
     /// The DDL [`migrate`](super::MySqlSessions::migrate) runs: tables as
@@ -329,5 +297,39 @@ impl Statements {
             format!("ALTER TABLE {t} ADD INDEX idx_deleted_at (deleted_at)"),
             format!("ALTER TABLE {t} ADD INDEX idx_updated_at (updated_at)"),
         ]
+    }
+}
+
+/// The text of an upsert of `n` rows into `table`, already quoted.
+pub(super) fn upsert_sql(table: &str, n: usize) -> String {
+    const ROW: &str = "(?, ?, ?, ?)";
+    let mut sql = String::with_capacity(160 + n * (ROW.len() + 2));
+    sql.push_str("INSERT INTO ");
+    sql.push_str(table);
+    sql.push_str(" (session_key, idx, payload, payload_digest) VALUES ");
+    for i in 0..n {
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push_str(ROW);
+    }
+    sql.push_str(
+        " AS new ON DUPLICATE KEY UPDATE payload = new.payload, \
+         payload_digest = new.payload_digest, rewritten_at = NULL",
+    );
+    sql
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_upsert_has_four_placeholders_a_row() {
+        let sql = upsert_sql("m", 3);
+        assert_eq!(sql.matches('?').count(), 12);
+        assert!(sql.starts_with(
+            "INSERT INTO m (session_key, idx, payload, payload_digest) VALUES (?, ?, ?, ?), (?"
+        ));
     }
 }

@@ -16,12 +16,23 @@ pub(crate) struct Clock {
 
 impl Clock {
     pub(crate) fn now(&self) -> SystemTime {
+        self.after(1)
+    }
+
+    /// The same for a store that keeps microseconds: no two give the same.
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    pub(crate) fn now_micros(&self) -> SystemTime {
+        self.after(1000)
+    }
+
+    /// The time now, at least `step` nanoseconds after the last.
+    fn after(&self, step: u64) -> SystemTime {
         let wall = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
         let mut last = self.last.load(Ordering::Relaxed);
         loop {
-            let next = wall.max(last.saturating_add(1));
+            let next = wall.max(last.saturating_add(step));
             match self
                 .last
                 .compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed)

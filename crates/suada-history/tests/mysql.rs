@@ -7,7 +7,14 @@
 //! its own tables. Without it the tests pass with a notice, except in CI.
 
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
-#![expect(clippy::unwrap_used, clippy::print_stderr)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod common;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
@@ -17,7 +24,9 @@ use sqlx::{AssertSqlSafe, Row as _};
 use suada_core::{
     AsyncTask, BehaviorProfile, InvalidKeyReason, Message, SessionError, SessionManager,
 };
-use suada_history::{MySqlSessions, SessionCatalog, SessionOrder, SessionQuery, TableName};
+use suada_history::{
+    InMemorySessions, MySqlSessions, SessionCatalog, SessionOrder, SessionQuery, TableName,
+};
 
 /// A database and two fresh tables, dropped with it (a failed test's too).
 struct Db {
@@ -158,8 +167,15 @@ both_modes!(
     concurrent_saves_leave_one_whole_history,
     a_dropped_save_leaves_the_old_or_the_new_history,
     a_profile_rewritten_by_go_has_read_nothing,
+    agrees_with_the_in_memory_store,
     saves_racing_deletes_leave_no_rows_behind,
 );
+
+async fn agrees_with_the_in_memory_store(_: &Db, store: &MySqlSessions) {
+    let store = store.clone().with_system_prompt("Be terse.");
+    let model = InMemorySessions::new().with_system_prompt("Be terse.");
+    common::agrees_with_the_in_memory_store(&store, &model, fastrand::u64(..), 200).await;
+}
 
 fn turn(n: usize) -> Vec<Message> {
     (0..n)
@@ -404,13 +420,19 @@ async fn a_dropped_save_leaves_the_old_or_the_new_history(_: &Db, store: &MySqlS
     store.save_history("cut", &old).await.unwrap();
     let mut new = turn(80);
     new[0] = Message::user("changed");
-    for micros in (0..60).map(|i| i * 150) {
-        let save = store.save_history("cut", &new);
-        let _ = tokio::time::timeout(Duration::from_micros(micros), save).await;
+    let mut polls = 1;
+    loop {
+        let ended = common::ends_within(store.save_history("cut", &new), polls).await;
         let stored = store.history("cut").await.unwrap();
-        assert!(stored == old || stored == new, "a mix after {micros}µs");
+        assert!(stored == old || stored == new, "a mix at wait {polls}");
+        if ended {
+            assert_eq!(stored, new);
+            break;
+        }
         store.save_history("cut", &old).await.unwrap();
+        polls += 1;
     }
+    assert!(polls > 1, "never dropped");
 }
 
 fn err_chain(err: &dyn std::error::Error) -> String {
@@ -657,8 +679,18 @@ async fn a_fork_reads_its_source_from_one_snapshot() {
     exec(format!("LOCK TABLES {messages} WRITE")).await;
     let forker = store.clone();
     let fork = tokio::spawn(async move { forker.fork("from", usize::MAX, "to").await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let fork_waited = !fork.is_finished();
+    let fork_waited = common::until(async || {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.processlist \
+             WHERE state = 'Waiting for table metadata lock' AND info LIKE CONCAT('%', ?, '%')",
+        )
+        .bind(messages)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        waiting > 0
+    })
+    .await;
     exec(format!("DELETE FROM {messages} WHERE session_key = 'from'")).await;
     // Released before any assertion, so a failure can drop the tables.
     exec("UNLOCK TABLES".to_owned()).await;

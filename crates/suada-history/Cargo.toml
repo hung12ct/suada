@@ -16,6 +16,10 @@ categories.workspace = true
 file = ["dep:fastrand", "dep:thiserror", "dep:tracing", "tokio/rt", "tokio/sync"]
 # Sessions in MySQL 8.0.19+ through `sqlx` (`MySqlSessions`).
 mysql = ["dep:futures-util", "dep:sha2", "dep:sqlx", "dep:thiserror", "sqlx/mysql", "sqlx/runtime-tokio", "tokio/rt"]
+# Sessions in Postgres through `sqlx` (`PostgresSessions`).
+postgres = ["dep:futures-util", "dep:sha2", "dep:sqlx", "dep:thiserror", "sqlx/postgres", "sqlx/runtime-tokio", "tokio/rt"]
+# Sessions in SQLite, built in, through `sqlx` (`SqliteSessions`).
+sqlite = ["dep:futures-util", "dep:sha2", "dep:sqlx", "dep:thiserror", "sqlx/sqlite-bundled", "sqlx/runtime-tokio", "tokio/rt"]
 
 [dependencies]
 suada-core.workspace = true
@@ -34,17 +38,26 @@ divan.workspace = true
 fastrand.workspace = true
 futures-executor.workspace = true
 futures-util = { workspace = true, features = ["alloc"] }
-sqlx = { workspace = true, features = ["mysql", "runtime-tokio"] }
+sqlx = { workspace = true, features = ["mysql", "postgres", "runtime-tokio", "sqlite-bundled"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [[test]]
 name = "mysql"
 required-features = ["mysql"]
 
+[[test]]
+name = "sql"
+required-features = ["postgres", "sqlite"]
+
 [[bench]]
 name = "mysql"
 harness = false
 required-features = ["mysql"]
+
+[[bench]]
+name = "sql"
+harness = false
+required-features = ["postgres", "sqlite"]
 
 [package.metadata.docs.rs]
 all-features = true

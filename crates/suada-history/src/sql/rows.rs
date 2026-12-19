@@ -1,4 +1,4 @@
-//! Per-row mode: which message rows a save writes.
+//! A row per message: which rows a save writes.
 //!
 //! Each row keeps a digest of the JSON this store sent for it
 //! (`payload_digest`; MySQL rewrites the JSON it stores, so the stored text
@@ -11,17 +11,17 @@ use suada_core::Message;
 
 /// The first 16 bytes of the SHA-256 of a row's JSON: collisions need
 /// 2^64 work, and the column stays small.
-pub(super) type RowDigest = [u8; 16];
+pub(crate) type RowDigest = [u8; 16];
 
 /// One message, encoded for its row.
 #[derive(Debug)]
-pub(super) struct EncodedRow {
-    pub(super) payload: String,
-    pub(super) digest: RowDigest,
+pub(crate) struct EncodedRow {
+    pub(crate) payload: String,
+    pub(crate) digest: RowDigest,
 }
 
 /// Encodes every message and digests it.
-pub(super) fn encode(messages: &[Message]) -> Result<Vec<EncodedRow>, serde_json::Error> {
+pub(crate) fn encode(messages: &[Message]) -> Result<Vec<EncodedRow>, serde_json::Error> {
     messages
         .iter()
         .map(|message| {
@@ -32,7 +32,7 @@ pub(super) fn encode(messages: &[Message]) -> Result<Vec<EncodedRow>, serde_json
         .collect()
 }
 
-pub(super) fn digest(payload: &str) -> RowDigest {
+pub(crate) fn digest(payload: &str) -> RowDigest {
     let full = Sha256::digest(payload.as_bytes());
     let mut out = RowDigest::default();
     for (to, from) in out.iter_mut().zip(full) {
@@ -41,18 +41,60 @@ pub(super) fn digest(payload: &str) -> RowDigest {
     out
 }
 
-/// What a save of `len` messages does to the stored rows.
+/// One message row to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowRef<'a> {
+    pub(crate) idx: u32,
+    pub(crate) payload: &'a str,
+    /// `None` for a row copied from one without a digest: the next save
+    /// writes it again.
+    pub(crate) digest: Option<RowDigest>,
+}
+
+/// A message row as read: its payload and digest.
+pub(crate) type StoredRow = (String, Option<RowDigest>);
+
+/// `digest` as stored; one of another width is none.
+pub(crate) fn stored_digest(digest: Option<&[u8]>) -> Option<RowDigest> {
+    digest.and_then(|d| RowDigest::try_from(d).ok())
+}
+
+/// Every row of `encoded`, to write.
+pub(crate) fn all(encoded: &[EncodedRow]) -> Vec<RowRef<'_>> {
+    (0u32..)
+        .zip(encoded)
+        .map(|(idx, row)| RowRef {
+            idx,
+            payload: &row.payload,
+            digest: Some(row.digest),
+        })
+        .collect()
+}
+
+/// The first `end` of `stored`, to write under another session.
+pub(crate) fn copied(stored: &[StoredRow], end: usize) -> Vec<RowRef<'_>> {
+    (0u32..)
+        .zip(stored.iter().take(end))
+        .map(|(idx, (payload, digest))| RowRef {
+            idx,
+            payload,
+            digest: *digest,
+        })
+        .collect()
+}
+
+/// What a save does to the stored rows.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Plan {
-    /// Indexes to write, ascending.
-    pub(super) write: Vec<usize>,
+pub(crate) struct Plan<'r> {
+    /// The rows to write, in order.
+    pub(crate) write: Vec<RowRef<'r>>,
     /// Whether rows at `len` or past it are stored and must go.
-    pub(super) truncate: bool,
+    pub(crate) truncate: bool,
 }
 
 /// Builds the [`Plan`] for writing `rows` as the stored rows stream in.
 #[derive(Debug)]
-pub(super) struct Planner<'r> {
+pub(crate) struct Planner<'r> {
     rows: &'r [EncodedRow],
     /// Whether the stored row at each index already holds that message.
     same: Vec<bool>,
@@ -60,7 +102,7 @@ pub(super) struct Planner<'r> {
 }
 
 impl<'r> Planner<'r> {
-    pub(super) fn new(rows: &'r [EncodedRow]) -> Self {
+    pub(crate) fn new(rows: &'r [EncodedRow]) -> Self {
         Self {
             rows,
             same: vec![false; rows.len()],
@@ -69,7 +111,7 @@ impl<'r> Planner<'r> {
     }
 
     /// The stored row `idx` has `digest`.
-    pub(super) fn see(&mut self, idx: u32, digest: Option<RowDigest>) {
+    pub(crate) fn see(&mut self, idx: u32, digest: Option<RowDigest>) {
         let i = usize::try_from(idx).unwrap_or(usize::MAX);
         match (self.rows.get(i), self.same.get_mut(i)) {
             (Some(row), Some(same)) => *same = digest == Some(row.digest),
@@ -77,30 +119,28 @@ impl<'r> Planner<'r> {
         }
     }
 
-    pub(super) fn finish(self) -> Plan {
+    pub(crate) fn finish(self) -> Plan<'r> {
+        let mut write = all(self.rows);
+        let mut same = self.same.iter();
+        write.retain(|_| same.next() == Some(&false));
         Plan {
-            write: self
-                .same
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &same)| (!same).then_some(i))
-                .collect(),
+            write,
             truncate: self.truncate,
         }
     }
 }
 
-/// The most rows one `INSERT` writes: four placeholders each, under
-/// MySQL's 65 535 per statement.
-pub(super) const MAX_ROWS_PER_INSERT: usize = 1000;
+/// The most rows one `INSERT` writes: at most four placeholders each, under
+/// the 65 535 of MySQL and Postgres and the 32 766 of `SQLite`.
+pub(crate) const MAX_ROWS_PER_INSERT: usize = 1000;
 
 /// The most payload bytes one `INSERT` carries, well under MySQL's default
 /// `max_allowed_packet` (64 MiB); a single larger message is sent alone.
-pub(super) const MAX_BYTES_PER_INSERT: usize = 4 << 20;
+pub(crate) const MAX_BYTES_PER_INSERT: usize = 4 << 20;
 
 /// Splits `rows` into the batches of one `INSERT` each, by the caps and
 /// the payload size `size` gives.
-pub(super) fn batches<T>(rows: &[T], size: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
+pub(crate) fn batches<T>(rows: &[T], size: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
     let mut rest = rows;
     std::iter::from_fn(move || {
         if rest.is_empty() {
@@ -122,26 +162,6 @@ pub(super) fn batches<T>(rows: &[T], size: impl Fn(&T) -> usize) -> impl Iterato
     })
 }
 
-/// The text of an upsert of `n` rows into `table`, already quoted.
-pub(super) fn upsert_sql(table: &str, n: usize) -> String {
-    const ROW: &str = "(?, ?, ?, ?)";
-    let mut sql = String::with_capacity(160 + n * (ROW.len() + 2));
-    sql.push_str("INSERT INTO ");
-    sql.push_str(table);
-    sql.push_str(" (session_key, idx, payload, payload_digest) VALUES ");
-    for i in 0..n {
-        if i > 0 {
-            sql.push_str(", ");
-        }
-        sql.push_str(ROW);
-    }
-    sql.push_str(
-        " AS new ON DUPLICATE KEY UPDATE payload = new.payload, \
-         payload_digest = new.payload_digest, rewritten_at = NULL",
-    );
-    sql
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,15 +170,17 @@ mod tests {
         encode(&texts.iter().map(|t| Message::user(*t)).collect::<Vec<_>>()).unwrap()
     }
 
+    /// The indexes written, and whether rows go.
     fn plan(
         rows: &[EncodedRow],
         stored: impl IntoIterator<Item = (u32, Option<RowDigest>)>,
-    ) -> Plan {
+    ) -> (Vec<u32>, bool) {
         let mut planner = Planner::new(rows);
         for (idx, digest) in stored {
             planner.see(idx, digest);
         }
-        planner.finish()
+        let plan = planner.finish();
+        (plan.write.iter().map(|r| r.idx).collect(), plan.truncate)
     }
 
     fn stored(rows: &[EncodedRow]) -> Vec<(u32, Option<RowDigest>)> {
@@ -169,26 +191,23 @@ mod tests {
     fn an_appended_turn_writes_only_the_new_rows() {
         let before = rows(&["a", "b"]);
         let after = rows(&["a", "b", "c", "d"]);
-        let plan = plan(&after, stored(&before));
-        assert_eq!(plan.write, [2, 3]);
-        assert!(!plan.truncate);
+        assert_eq!(plan(&after, stored(&before)), (vec![2, 3], false));
     }
 
     #[test]
     fn a_changed_earlier_row_is_written_and_a_shorter_history_truncates() {
         let before = rows(&["a", "b", "c"]);
         let after = rows(&["A", "b"]);
-        let plan = plan(&after, stored(&before));
-        assert_eq!(plan.write, [0]);
-        assert!(plan.truncate);
+        assert_eq!(plan(&after, stored(&before)), (vec![0], true));
     }
 
     #[test]
     fn rows_without_a_digest_or_missing_are_written() {
         let after = rows(&["a", "b", "c"]);
-        let plan = plan(&after, [(0, None), (2, Some(after[2].digest))]);
-        assert_eq!(plan.write, [0, 1]);
-        assert!(!plan.truncate);
+        assert_eq!(
+            plan(&after, [(0, None), (2, Some(after[2].digest))]),
+            (vec![0, 1], false)
+        );
     }
 
     #[test]
@@ -207,14 +226,5 @@ mod tests {
         let huge = rows(&[&"z".repeat(MAX_BYTES_PER_INSERT + 1), "a"]);
         let sizes: Vec<usize> = batches(&huge, size).map(<[_]>::len).collect();
         assert_eq!(sizes, [1, 1]);
-    }
-
-    #[test]
-    fn the_upsert_has_four_placeholders_a_row() {
-        let sql = upsert_sql("m", 3);
-        assert_eq!(sql.matches('?').count(), 12);
-        assert!(sql.starts_with(
-            "INSERT INTO m (session_key, idx, payload, payload_digest) VALUES (?, ?, ?, ?), (?"
-        ));
     }
 }

@@ -20,6 +20,10 @@ openai = ["dep:suada-openai"]
 file = ["suada-history/file"]
 # Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
 mysql = ["suada-history/mysql"]
+# Sessions in Postgres through `sqlx`: `suada::history::PostgresSessions`.
+postgres = ["suada-history/postgres"]
+# Sessions in SQLite through `sqlx`: `suada::history::SqliteSessions`.
+sqlite = ["suada-history/sqlite"]
 # Scripted fakes for tests: `suada::llm::fake`, `suada::tools::fake`.
 fake = ["suada-llm/fake", "suada-tools/fake"]
 

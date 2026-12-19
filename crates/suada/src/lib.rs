@@ -4,12 +4,12 @@
 //!
 //! This facade crate re-exports the workspace crates: the core types at the
 //! root, the loop as [`agent`], session stores as [`history`] (the file
-//! and MySQL stores behind the `file` and `mysql` features), memory-note
-//! stores as [`notes`], the tool
-//! layer as [`tools`], provider-neutral LLM plumbing (router, SSE) as
-//! [`llm`], and each provider behind its cargo feature (`anthropic`, `openai`). The
-//! types most programs name are in [`prelude`]. See `PLAN.md` in the
-//! repository for the roadmap, and `examples/` for runnable programs.
+//! and SQL stores behind the `file`, `mysql`, `postgres` and `sqlite`
+//! features), memory-note stores as [`notes`], the tool layer as [`tools`],
+//! provider-neutral LLM plumbing (router, SSE) as [`llm`], and each provider
+//! behind its cargo feature (`anthropic`, `openai`). The types most programs
+//! name are in [`prelude`]. See `PLAN.md` in the repository for the roadmap,
+//! and `examples/` for runnable programs.
 //!
 #![cfg_attr(feature = "fake", doc = "```")]
 #![cfg_attr(not(feature = "fake"), doc = "```ignore")]

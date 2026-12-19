@@ -1,30 +1,28 @@
 //! [`MySqlSessions`]: sessions in MySQL, in the tables of Go's
 //! `MySQLSessionManager`.
 
-mod rows;
 mod statements;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use futures_util::TryStreamExt as _;
 use serde::de::DeserializeOwned;
 use sqlx::mysql::{MySql, MySqlDatabaseError, MySqlPool, MySqlRow};
 use sqlx::{AssertSqlSafe, Row as _, Transaction};
-use suada_core::{
-    AsyncTask, BehaviorProfile, BoxFuture, InvalidKeyReason, Message, SessionError, SessionManager,
-};
+use suada_core::{AsyncTask, BehaviorProfile, BoxFuture, Message, SessionError, SessionManager};
 
-use self::rows::RowDigest;
-use self::statements::{LIKE_ESCAPE, Sql, Statements};
+use self::statements::{LIKE_ESCAPE, Sql, Statements, upsert_sql};
 use crate::catalog::{SessionCatalog, SessionMeta, SessionQuery};
 use crate::memory::stored_prefix;
 use crate::prompt::SystemPrompt;
 use crate::sql::TableName;
+use crate::sql::codec::{Backend, cap_covered, from_micros, to_micros};
+use crate::sql::rows::{self, RowDigest, RowRef, StoredRow};
 
-const BACKEND: &str = "mysql";
+const BACKEND: Backend = Backend("mysql");
 
 /// The width of the key column, in characters.
 const MAX_KEY_CHARS: usize = 255;
@@ -251,16 +249,12 @@ impl MySqlSessions {
             .fetch_all(&self.pool)
             .await
             .map_err(storage)?;
-        off_task(key, payloads, |key, payloads| {
-            payloads.iter().map(|p| parse(key, p)).collect()
-        })
-        .await
-        .map(Some)
+        BACKEND.decode_rows(key, payloads).await.map(Some)
     }
 
     async fn save_rows(&self, key: &str, messages: &[Message]) -> Result<(), SessionError> {
-        let encoded = rows::encode(messages).map_err(|_| encode_error(key))?;
-        let len = row_index(key, encoded.len())?;
+        let encoded = rows::encode(messages).map_err(|_| BACKEND.encode_error(key))?;
+        let len = BACKEND.row_index(key, encoded.len())?;
         let mut tx = self.begin().await?;
         // Locks the session row first, as every writer does.
         sqlx::query(sql(&self.sql.save_messages))
@@ -280,19 +274,7 @@ impl MySqlSessions {
             }
         }
         let plan = planner.finish();
-        let write: Vec<RowRef<'_>> = plan
-            .write
-            .iter()
-            .filter_map(|&i| {
-                let row = encoded.get(i)?;
-                Some(RowRef {
-                    idx: u32::try_from(i).ok()?,
-                    payload: &row.payload,
-                    digest: Some(row.digest),
-                })
-            })
-            .collect();
-        self.write_rows(&mut tx, key, &write).await?;
+        self.write_rows(&mut tx, key, &plan.write).await?;
         if plan.truncate {
             sqlx::query(sql(&self.sql.truncate_rows))
                 .bind(key)
@@ -317,7 +299,7 @@ impl MySqlSessions {
         for batch in rows::batches(rows, |row| row.payload.len()) {
             // Prepared and cached per text: a turn writes the same few rows
             // each time, so the text repeats.
-            let mut query = sqlx::query(AssertSqlSafe(rows::upsert_sql(table, batch.len())));
+            let mut query = sqlx::query(AssertSqlSafe(upsert_sql(table, batch.len())));
             for row in batch {
                 query = query
                     .bind(key)
@@ -347,11 +329,14 @@ impl MySqlSessions {
                 .map_err(storage)?;
         let rows = match &row {
             Some((marker, ..)) if self.sql.messages.is_some() && is_rows_marker(marker) => {
-                sqlx::query_as(sql(&self.sql.load_rows))
+                let read: Vec<(String, Option<Vec<u8>>)> = sqlx::query_as(sql(&self.sql.load_rows))
                     .bind(from)
                     .fetch_all(&mut *tx)
                     .await
-                    .map_err(storage)?
+                    .map_err(storage)?;
+                read.into_iter()
+                    .map(|(payload, digest)| (payload, rows::stored_digest(digest.as_deref())))
+                    .collect()
             }
             _ => Vec::new(),
         };
@@ -367,11 +352,8 @@ impl MySqlSessions {
     /// Branches `from` into `to`: the source read from one snapshot, then
     /// the branch written whole in one transaction.
     async fn fork_now(&self, from: &str, at: usize, to: &str) -> Result<(), SessionError> {
-        check_key(to)?;
-        let not_found = || SessionError::NotFound {
-            backend: BACKEND.into(),
-            key: from.to_owned(),
-        };
+        BACKEND.check_len(to, MAX_KEY_CHARS)?;
+        let not_found = || BACKEND.not_found(from);
         let ForkSource {
             marker,
             behavior,
@@ -386,45 +368,23 @@ impl MySqlSessions {
             let covered = cap_covered(behavior.as_deref(), covered, kept.len());
             let mut tx = self.begin().await?;
             if self.sql.messages.is_none() {
-                let text = serde_json::to_string(kept).map_err(|_| encode_error(to))?;
+                let text = serde_json::to_string(kept).map_err(|_| BACKEND.encode_error(to))?;
                 self.save_fork_row(&mut tx, to, &text, behavior.as_deref(), covered)
                     .await?;
             } else {
                 // A history in the column, branched into rows.
-                let encoded = rows::encode(kept).map_err(|_| encode_error(to))?;
-                let copied = (0u32..)
-                    .zip(&encoded)
-                    .map(|(idx, row)| RowRef {
-                        idx,
-                        payload: &row.payload,
-                        digest: Some(row.digest),
-                    })
-                    .collect::<Vec<_>>();
+                let encoded = rows::encode(kept).map_err(|_| BACKEND.encode_error(to))?;
+                let copied = rows::all(&encoded);
                 self.replace_rows(&mut tx, to, behavior.as_deref(), covered, &copied)
                     .await?;
             }
             return tx.commit().await.map_err(storage);
         }
-        let prompt = self.prompt.clone();
-        // The rows are copied as read; they are decoded only to find the cut.
-        let (source_rows, end) = off_task(from, source_rows, move |from, rows| {
-            let stored = rows
-                .iter()
-                .map(|(payload, _)| parse(from, payload))
-                .collect::<Result<Vec<Message>, _>>()?;
-            let end = stored_prefix(&prompt, &stored, at).len();
-            Ok((rows, end))
-        })
-        .await?;
+        let (source_rows, end) = BACKEND
+            .fork_cut(from, source_rows, self.prompt.clone(), at)
+            .await?;
         let covered = cap_covered(behavior.as_deref(), covered, end);
-        let copied: Vec<RowRef<'_>> = (0u32..)
-            .zip(source_rows.iter().take(end))
-            .map(|(idx, (payload, digest))| RowRef {
-                idx,
-                payload,
-                digest: digest.as_deref().and_then(|d| RowDigest::try_from(d).ok()),
-            })
-            .collect();
+        let copied = rows::copied(&source_rows, end);
         let mut tx = self.begin().await?;
         self.replace_rows(&mut tx, to, behavior.as_deref(), covered, &copied)
             .await?;
@@ -511,9 +471,7 @@ impl MySqlSessions {
     }
 
     async fn purge_now(&self, before: SystemTime) -> Result<usize, SessionError> {
-        let micros = before
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX));
+        let micros = to_micros(before);
         if self.sql.messages.is_none() {
             let done = sqlx::query(sql(&self.sql.purge))
                 .bind(micros)
@@ -547,7 +505,7 @@ impl MySqlSessions {
         prefix: &str,
         query: &SessionQuery,
     ) -> Result<Vec<SessionMeta>, SessionError> {
-        let text = self.sql.listing(query.include_deleted, query.order);
+        let text = self.sql.listings.get(query.include_deleted, query.order);
         let pattern = like_prefix(prefix);
         let limit = query
             .limit
@@ -599,17 +557,7 @@ struct ForkSource {
     behavior: Option<String>,
     covered: Option<u32>,
     /// Payloads and digests, in order.
-    rows: Vec<(String, Option<Vec<u8>>)>,
-}
-
-/// One message row to write.
-#[derive(Debug, Clone, Copy)]
-struct RowRef<'a> {
-    idx: u32,
-    payload: &'a str,
-    /// `None` for a row copied from one Go wrote: the next save writes it
-    /// again.
-    digest: Option<RowDigest>,
+    rows: Vec<StoredRow>,
 }
 
 fn sql(statement: &Sql) -> AssertSqlSafe<Sql> {
@@ -634,7 +582,7 @@ fn mysql_code(err: &sqlx::Error) -> Option<u16> {
 fn idx_and_digest(row: &MySqlRow) -> Result<(u32, Option<RowDigest>), SessionError> {
     let idx: u32 = row.try_get(0).map_err(storage)?;
     let digest: Option<&[u8]> = row.try_get(1).map_err(storage)?;
-    Ok((idx, digest.and_then(|d| RowDigest::try_from(d).ok())))
+    Ok((idx, rows::stored_digest(digest)))
 }
 
 /// `prefix` as a `LIKE` pattern matching the keys that start with it.
@@ -650,138 +598,23 @@ fn like_prefix(prefix: &str) -> String {
     pattern
 }
 
-fn from_micros(micros: i64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_micros(u64::try_from(micros).unwrap_or(0))
-}
-
-/// How much of a branch of `kept` messages its profile has read.
-fn cap_covered(behavior: Option<&str>, covered: Option<u32>, kept: usize) -> Option<u32> {
-    behavior?;
-    let kept = u32::try_from(kept).unwrap_or(u32::MAX);
-    Some(covered.unwrap_or(0).min(kept))
-}
-
-/// Refuses a key the key column cannot hold, before a write reaches
-/// MySQL (whose error would not say which limit).
-fn check_key(key: &str) -> Result<(), SessionError> {
-    // Bytes bound characters from above: most keys skip the count.
-    if key.len() <= MAX_KEY_CHARS || key.chars().count() <= MAX_KEY_CHARS {
-        return Ok(());
-    }
-    Err(SessionError::InvalidKey {
-        backend: BACKEND.into(),
-        key: key.to_owned(),
-        reason: InvalidKeyReason::TooLong {
-            max_chars: MAX_KEY_CHARS,
-        },
-    })
-}
-
-/// A row index for message `i` of `key`.
-fn row_index(key: &str, i: usize) -> Result<u32, SessionError> {
-    u32::try_from(i).map_err(|_| encode_error(key))
-}
-
 /// The `messages` of a session whose history is in the message table.
 fn is_rows_marker(text: &str) -> bool {
     text.trim() == "[]"
 }
 
-/// Why a row could not be used. Display names the session, never the
-/// content: a JSON error can quote what a user or the model wrote.
-#[derive(Debug, thiserror::Error)]
-enum RowError {
-    #[error(
-        "mysql: session {key:?} holds data that is not a session ({category} error at line {line}, column {column})"
-    )]
-    Corrupt {
-        key: String,
-        category: &'static str,
-        line: usize,
-        column: usize,
-    },
-    #[error("mysql: cannot encode the session {key:?}")]
-    Encode { key: String },
-}
-
-fn storage(source: impl std::error::Error + Send + Sync + 'static) -> SessionError {
-    SessionError::Storage {
-        backend: BACKEND.into(),
-        source: Box::new(source),
-    }
-}
-
-fn encode_error(key: &str) -> SessionError {
-    storage(RowError::Encode {
-        key: key.to_owned(),
-    })
-}
-
-fn parse<T: DeserializeOwned>(key: &str, text: &str) -> Result<T, SessionError> {
-    serde_json::from_str(text).map_err(|err| {
-        let category = match err.classify() {
-            serde_json::error::Category::Io => "read",
-            serde_json::error::Category::Syntax => "syntax",
-            serde_json::error::Category::Data => "data",
-            serde_json::error::Category::Eof => "truncation",
-        };
-        storage(RowError::Corrupt {
-            key: key.to_owned(),
-            category,
-            line: err.line(),
-            column: err.column(),
-        })
-    })
-}
-
-/// Decodes JSON read for `key`, a large history on the blocking pool.
+/// Decodes a history in the JSON column, a large one on the blocking pool.
 async fn decode<T>(key: &str, text: String) -> Result<T, SessionError>
 where
     T: DeserializeOwned + Send + 'static,
 {
-    off_task(key, text, |key, text| parse(key, &text)).await
-}
-
-/// Runs `work` on what was read for `key`: inline when that is small, else
-/// on the blocking pool, so decoding a long history does not stall the
-/// async workers (C7).
-async fn off_task<D, T, F>(key: &str, data: D, work: F) -> Result<T, SessionError>
-where
-    D: ReadSize + Send + 'static,
-    T: Send + 'static,
-    F: FnOnce(&str, D) -> Result<T, SessionError> + Send + 'static,
-{
-    const INLINE: usize = 64 << 10;
-    if data.read_size() <= INLINE {
-        return work(key, data);
-    }
-    let key = key.to_owned();
-    tokio::task::spawn_blocking(move || work(&key, data))
+    BACKEND
+        .off_task(key, text, |key, text| BACKEND.parse(key, &text))
         .await
-        .map_err(storage)?
 }
 
-/// How many bytes of JSON a read holds.
-trait ReadSize {
-    fn read_size(&self) -> usize;
-}
-
-impl ReadSize for String {
-    fn read_size(&self) -> usize {
-        self.len()
-    }
-}
-
-impl ReadSize for Vec<String> {
-    fn read_size(&self) -> usize {
-        self.iter().map(String::len).sum()
-    }
-}
-
-impl ReadSize for Vec<(String, Option<Vec<u8>>)> {
-    fn read_size(&self) -> usize {
-        self.iter().map(|(payload, _)| payload.len()).sum()
-    }
+fn storage(source: impl std::error::Error + Send + Sync + 'static) -> SessionError {
+    BACKEND.storage(source)
 }
 
 impl SessionManager for MySqlSessions {
@@ -799,13 +632,13 @@ impl SessionManager for MySqlSessions {
         messages: &'a [Message],
     ) -> BoxFuture<'a, Result<(), SessionError>> {
         Box::pin(async move {
-            check_key(key)?;
+            BACKEND.check_len(key, MAX_KEY_CHARS)?;
             if self.sql.messages.is_some() {
                 return self.save_rows(key, messages).await;
             }
             // Encoded on the calling task, as the file store does: moving
             // the messages to the blocking pool would copy as much.
-            let text = serde_json::to_string(messages).map_err(|_| encode_error(key))?;
+            let text = serde_json::to_string(messages).map_err(|_| BACKEND.encode_error(key))?;
             sqlx::query(sql(&self.sql.save_messages))
                 .bind(key)
                 .bind(&text)
@@ -827,7 +660,7 @@ impl SessionManager for MySqlSessions {
                 .await
                 .map_err(storage)?;
             match text.flatten() {
-                Some(text) => Ok(parse::<Option<_>>(key, &text)?.unwrap_or_default()),
+                Some(text) => Ok(BACKEND.parse::<Option<_>>(key, &text)?.unwrap_or_default()),
                 None => Ok(BTreeMap::new()),
             }
         })
@@ -839,8 +672,8 @@ impl SessionManager for MySqlSessions {
         tasks: &'a BTreeMap<String, AsyncTask>,
     ) -> BoxFuture<'a, Result<(), SessionError>> {
         Box::pin(async move {
-            check_key(key)?;
-            let text = serde_json::to_string(tasks).map_err(|_| encode_error(key))?;
+            BACKEND.check_len(key, MAX_KEY_CHARS)?;
+            let text = serde_json::to_string(tasks).map_err(|_| BACKEND.encode_error(key))?;
             sqlx::query(sql(&self.sql.save_tasks))
                 .bind(key)
                 .bind(&text)
@@ -932,7 +765,7 @@ impl SessionCatalog for MySqlSessions {
                 // A title for a session not saved yet gets a row with no
                 // history: listings skip it until the first save.
                 Some(title) => {
-                    check_key(key)?;
+                    BACKEND.check_len(key, MAX_KEY_CHARS)?;
                     sqlx::query(sql(&self.sql.set_title)).bind(key).bind(title)
                 }
                 None => sqlx::query(sql(&self.sql.clear_title)).bind(key),
@@ -980,13 +813,5 @@ mod tests {
     fn like_prefix_escapes_wildcards_and_its_escape() {
         assert_eq!(like_prefix(""), "%");
         assert_eq!(like_prefix("u1_a%b!c\\"), "u1!_a!%b!!c\\%");
-    }
-
-    #[test]
-    fn covered_is_capped_by_the_branch_and_needs_a_profile() {
-        let text = "likes".to_owned();
-        assert_eq!(cap_covered(Some(&text), Some(9), 3), Some(3));
-        assert_eq!(cap_covered(Some(&text), None, 3), Some(0));
-        assert_eq!(cap_covered(None, Some(2), 3), None);
     }
 }
