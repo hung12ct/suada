@@ -1,5 +1,6 @@
 //! Persisted session records and the storage contract the loop uses.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::sync::Arc;
@@ -69,7 +70,7 @@ pub enum SessionError {
     #[error("{backend}: session storage failed")]
     Storage {
         /// Backend name (`memory`, `file`, `mysql`, …).
-        backend: &'static str,
+        backend: Cow<'static, str>,
         /// Underlying error.
         source: Box<dyn StdError + Send + Sync>,
     },

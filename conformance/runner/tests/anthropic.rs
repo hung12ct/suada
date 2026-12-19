@@ -10,115 +10,32 @@
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
 
+#[path = "support/http.rs"]
+mod http;
+#[path = "support/outcome.rs"]
+mod outcome;
+
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::StreamExt as _;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use suada_anthropic::{Anthropic, Effort, HeaderName, HeaderValue};
 use suada_conformance::{fixtures_root, load_dir, normalize};
 use suada_core::{
-    BoxStream, Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, LlmResult, Message,
-    ProviderState, StructuredOutput, TokenUsage, ToolSpec,
+    GenerateRequest, IncompleteKind, LlmError, LlmProvider, LlmResult, Message, StructuredOutput,
+    TokenUsage,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
-// --- HTTP stub ------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct Captured {
-    method: String,
-    path: String,
-    headers: Vec<(String, String)>,
-    body: Value,
-}
-
-/// Serves `responses` in order, one per connection, recording requests.
-async fn stub(responses: Vec<Value>) -> (String, Arc<Mutex<Vec<Captured>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&log);
-    tokio::spawn(async move {
-        for i in 0.. {
-            let Ok((conn, _)) = listener.accept().await else {
-                return;
-            };
-            let reply = responses.get(i).cloned();
-            serve(conn, reply, &seen).await;
-        }
-    });
-    (url, log)
-}
-
-async fn serve(mut conn: TcpStream, reply: Option<Value>, log: &Mutex<Vec<Captured>>) {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let head_end = loop {
-        let n = conn.read(&mut chunk).await.unwrap();
-        assert_ne!(n, 0, "client closed before sending headers");
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-    };
-    let head = String::from_utf8(buf[..head_end].to_vec()).unwrap();
-    let mut lines = head.split("\r\n");
-    let mut request_line = lines.next().unwrap().split(' ');
-    let (method, path) = (request_line.next().unwrap(), request_line.next().unwrap());
-    let headers: Vec<(String, String)> = lines
-        .filter_map(|l| l.split_once(": "))
-        .map(|(k, v)| (k.to_ascii_lowercase(), v.to_owned()))
-        .collect();
-    let len: usize = headers
-        .iter()
-        .find(|(k, _)| k == "content-length")
-        .map_or(0, |(_, v)| v.parse().unwrap());
-    let mut body = buf[head_end..].to_vec();
-    while body.len() < len {
-        let n = conn.read(&mut chunk).await.unwrap();
-        body.extend_from_slice(&chunk[..n]);
-    }
-    log.lock().unwrap().push(Captured {
-        method: method.to_owned(),
-        path: path.to_owned(),
-        headers,
-        body: serde_json::from_slice(&body).unwrap(),
-    });
-
-    let reply = reply.unwrap_or_else(|| json!({"status": 599, "body": ""}));
-    let status = reply["status"].as_u64().unwrap();
-    let text = reply["body"].as_str().unwrap();
-    let mut out = format!(
-        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n",
-        text.len()
-    );
-    for (k, v) in reply["headers"].as_object().into_iter().flatten() {
-        write!(out, "{k}: {}\r\n", v.as_str().unwrap()).unwrap();
-    }
-    out.push_str("\r\n");
-    out.push_str(text);
-    conn.write_all(out.as_bytes()).await.unwrap();
-    conn.shutdown().await.unwrap();
-}
+use http::{Captured, stub};
+use outcome::{Outcome, collect, tools};
 
 // --- one case ---------------------------------------------------------------
-
-/// What one call streamed.
-#[derive(Debug, Default)]
-struct Outcome {
-    thoughts: Vec<String>,
-    text: String,
-    calls: Vec<(String, String, Value)>,
-    usage: TokenUsage,
-    state: Option<ProviderState>,
-    error: Option<LlmError>,
-}
 
 async fn run(case: &Value) -> (Outcome, Vec<Captured>) {
     let replies = case["responses"].as_array().cloned().unwrap_or_default();
@@ -167,55 +84,6 @@ fn provider(case: &Value, url: String) -> Anthropic {
         b = b.top_p(p);
     }
     b.build().unwrap()
-}
-
-/// The case's tools, sorted by name as Go's registry hands them over.
-fn tools(case: &Value) -> Vec<ToolSpec> {
-    let mut tools: Vec<ToolSpec> = case["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|t| {
-            let schema = RawValue::from_string(t["schema"].to_string()).unwrap();
-            ToolSpec::new(
-                t["name"].as_str().unwrap(),
-                t["description"].as_str().unwrap(),
-                schema,
-            )
-        })
-        .collect();
-    tools.sort_by(|a, b| a.name.cmp(&b.name));
-    tools
-}
-
-/// Drains a response, checking that an error is its last item.
-async fn collect(mut stream: BoxStream<'_, Result<Delta, LlmError>>) -> Outcome {
-    let mut out = Outcome::default();
-    while let Some(item) = stream.next().await {
-        match item {
-            Ok(Delta::Thought(t)) => out.thoughts.push(t),
-            Ok(Delta::Text(t)) => out.text.push_str(&t),
-            Ok(Delta::ToolCall(c)) => out.calls.push((
-                c.id,
-                c.name,
-                serde_json::from_str(&c.arguments).unwrap_or(Value::String(c.arguments)),
-            )),
-            Ok(Delta::Usage(u)) => out.usage += u,
-            Ok(Delta::ProviderState(state)) => {
-                assert!(out.state.replace(state).is_none(), "one state per reply");
-            }
-            Ok(other) => panic!("unexpected delta {other:?}"),
-            Err(e) => {
-                out.error = Some(e);
-                assert!(
-                    stream.next().await.is_none(),
-                    "an error must end the stream"
-                );
-                break;
-            }
-        }
-    }
-    out
 }
 
 // --- expectations -----------------------------------------------------------

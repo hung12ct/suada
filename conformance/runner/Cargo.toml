@@ -20,10 +20,12 @@ suada-memory.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
 suada-llm = { workspace = true, features = ["fake"] }
 suada-anthropic.workspace = true
+suada-openai.workspace = true
 futures-executor.workspace = true
 futures-util.workspace = true
+reqwest.workspace = true
 schemars.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "time", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util", "sync", "time", "test-util"] }
 
 [lints]
 workspace = true

@@ -48,10 +48,11 @@ fn sessions() -> Arc<InMemorySessions> {
 fn busy_after(usage: TokenUsage) -> Turn {
     Turn::func(move |_| {
         let busy = LlmError::Status {
-            provider: "test",
+            provider: "test".into(),
             status: 529,
             message: "overloaded".into(),
             kind: None,
+            code: None,
             request_id: None,
             retry_after: None,
         };

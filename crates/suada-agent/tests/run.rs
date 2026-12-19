@@ -333,7 +333,7 @@ async fn error_event_carries_the_typed_error_and_usage_survives_a_failure() {
         Box::pin(stream::iter([
             Ok(Delta::Usage(TokenUsage::new(40, 7))),
             Err(LlmError::Transport {
-                provider: "fake",
+                provider: "fake".into(),
                 source: "reset".into(),
             }),
         ]))
@@ -399,7 +399,7 @@ impl SessionManager for FailAfter {
             return self.inner.save_history(key, messages);
         }
         Box::pin(std::future::ready(Err(SessionError::Storage {
-            backend: "test",
+            backend: "test".into(),
             source: "gone".into(),
         })))
     }
@@ -570,7 +570,7 @@ async fn a_failed_response_cancels_its_speculative_calls() {
         let fail = stream::once(async {
             tokio::task::yield_now().await;
             Err(LlmError::Transport {
-                provider: "test",
+                provider: "test".into(),
                 source: "connection reset".into(),
             })
         });
@@ -602,7 +602,7 @@ async fn a_tool_with_side_effects_is_never_started_early() {
         let fail = stream::once(async {
             tokio::task::yield_now().await;
             Err(LlmError::Transport {
-                provider: "test",
+                provider: "test".into(),
                 source: "connection reset".into(),
             })
         });
@@ -619,7 +619,8 @@ async fn a_tool_with_side_effects_is_never_started_early() {
 /// What one request asked of the model.
 #[derive(Debug, Clone, PartialEq)]
 struct Sent {
-    choice: ToolChoice,
+    /// The request forbade calling them.
+    forbidden: bool,
     tools: usize,
     last: Message,
 }
@@ -649,7 +650,7 @@ impl LlmProvider for Watching {
         req: &'a GenerateRequest<'a>,
     ) -> BoxStream<'a, Result<Delta, LlmError>> {
         self.sent.lock().unwrap().push(Sent {
-            choice: req.tool_choice,
+            forbidden: req.tool_choice == ToolChoice::None,
             tools: req.tools.len(),
             last: req.messages.last().cloned().unwrap(),
         });
@@ -679,8 +680,8 @@ async fn the_closing_call_forbids_tools_but_still_sends_them_with_the_hint() {
 
     let sent = llm.sent();
     assert_eq!(sent.len(), 2);
-    assert_eq!(sent[0].choice, ToolChoice::Auto);
-    assert_eq!((sent[1].choice, sent[1].tools), (ToolChoice::None, 1));
+    assert!(!sent[0].forbidden);
+    assert_eq!((sent[1].forbidden, sent[1].tools), (true, 1));
     assert_eq!(sent[1].last.role, Role::System);
     assert!(sent[1].last.content.starts_with("[tool-budget]"));
     assert!(
@@ -757,7 +758,7 @@ fn retrying(llm: ScriptedProvider, policy: RetryPolicy) -> (Agent, Arc<InMemoryS
 async fn retry_skips_errors_that_fail_the_same_way_every_time() {
     // Go retries these too; a bad key or request would fail every attempt.
     let auth = || LlmError::Auth {
-        provider: "test",
+        provider: "test".into(),
         message: "invalid x-api-key".into(),
     };
     let llm = ScriptedProvider::new([Turn::fail(auth), Turn::text("never sent")]);
@@ -769,10 +770,11 @@ async fn retry_skips_errors_that_fail_the_same_way_every_time() {
 #[tokio::test(start_paused = true)]
 async fn retry_waits_as_long_as_the_server_asks() {
     let busy = || LlmError::Status {
-        provider: "test",
+        provider: "test".into(),
         status: 429,
         message: "slow down".into(),
         kind: None,
+        code: None,
         request_id: None,
         retry_after: Some(Duration::from_secs(3)),
     };
@@ -800,10 +802,11 @@ async fn a_retry_reports_what_its_discarded_speculations_half_did() {
         let fail = stream::once(async {
             tokio::task::yield_now().await;
             Err(LlmError::Status {
-                provider: "test",
+                provider: "test".into(),
                 status: 503,
                 message: "unavailable".into(),
                 kind: None,
+                code: None,
                 request_id: None,
                 retry_after: None,
             })
@@ -841,7 +844,7 @@ async fn a_stream_that_fails_before_any_output_is_retried_with_fresh_speculation
         Box::pin(async { Ok(ToolOutput::text("found")) })
     });
     let fail = || LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "connection reset".into(),
     };
     let llm = ScriptedProvider::new([Turn::fail(fail), call("lookup"), Turn::text("found it")]);
@@ -906,7 +909,7 @@ async fn a_summary_cut_by_its_token_cap_is_kept() {
         stream::iter([
             Ok(Delta::Text("a long summ".into())),
             Err(LlmError::Incomplete {
-                provider: "test",
+                provider: "test".into(),
                 reason: "max_tokens".into(),
                 kind: IncompleteKind::Truncated,
                 max_tokens: Some(6000),
@@ -968,7 +971,7 @@ async fn a_long_tool_loop_is_compacted_mid_run_and_keeps_its_task() {
 #[tokio::test]
 async fn a_failed_compaction_is_reported_and_stores_nothing() {
     let down = || LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "down".into(),
     };
     let (agent, sessions) = compacting(ScriptedProvider::new([Turn::fail(down)])).await;

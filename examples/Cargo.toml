@@ -17,8 +17,8 @@ futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-suada = { path = "../crates/suada", features = ["fake"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+suada = { path = "../crates/suada", features = ["fake", "openai"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [[example]]
 name = "tool_loop"
@@ -27,6 +27,10 @@ path = "tool_loop.rs"
 [[example]]
 name = "hooks_memory"
 path = "hooks_memory.rs"
+
+[[example]]
+name = "openai_compat"
+path = "openai_compat.rs"
 
 [lints]
 workspace = true

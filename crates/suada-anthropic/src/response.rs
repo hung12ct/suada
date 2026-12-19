@@ -1,11 +1,11 @@
 //! Folds Messages API stream events into [`Delta`]s.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use suada_core::{Delta, IncompleteKind, LlmError, TokenUsage, ToolCall};
+use suada_llm::call::{Decode, Queue, cut_short, undecodable};
 use suada_llm::http::status_error;
 use suada_llm::sse::SseEvent;
 
@@ -15,9 +15,6 @@ use crate::state::{self, Recorded};
 /// Content blocks one response may index. Far past any real response;
 /// it keeps a hostile or corrupt `index` from sizing an allocation.
 const MAX_BLOCKS: usize = 1 << 16;
-
-/// Output queued for the consumer.
-pub(crate) type Queue = VecDeque<Result<Delta, LlmError>>;
 
 /// One stream event, decoded in a single pass into a flat struct.
 ///
@@ -184,30 +181,15 @@ pub(crate) struct Accumulator {
     finished: bool,
 }
 
-impl Accumulator {
-    pub(crate) const fn new(max_tokens: u32) -> Self {
-        Self {
-            max_tokens,
-            blocks: Vec::new(),
-            usage: WireUsage {
-                input_tokens: None,
-                output_tokens: None,
-                cache_creation_input_tokens: None,
-                cache_read_input_tokens: None,
-            },
-            stop_reason: None,
-            finished: false,
-        }
-    }
-
+impl Decode for Accumulator {
     /// Whether the response ended (`message_stop` or an error event).
-    pub(crate) const fn is_finished(&self) -> bool {
+    fn is_finished(&self) -> bool {
         self.finished
     }
 
     /// Applies one stream event, queueing what it produces.
     /// Events after the end are ignored.
-    pub(crate) fn on_event(&mut self, ev: SseEvent<'_>, out: &mut Queue) {
+    fn on_event(&mut self, ev: SseEvent<'_>, out: &mut Queue) {
         if self.finished {
             return;
         }
@@ -218,7 +200,7 @@ impl Accumulator {
             // that does not decode is a protocol break. The second parse
             // runs on this error path only.
             Err(_) if !is_known(ev.data) => return,
-            Err(err) => return self.fail(out, decode_error(err)),
+            Err(err) => return self.fail(out, undecodable(PROVIDER, err)),
         };
         match event.kind.as_ref() {
             "message_start" => {
@@ -258,25 +240,38 @@ impl Accumulator {
 
     /// The body ended. Without `message_stop` the response is cut short,
     /// which must not pass for a complete answer.
-    pub(crate) fn on_eof(&mut self, out: &mut Queue) {
+    fn on_eof(&mut self, out: &mut Queue) {
         if !self.finished {
-            self.fail(out, cut_short("stream ended before message_stop"));
+            self.fail(out, cut_short(PROVIDER, "stream ended before message_stop"));
         }
     }
 
     /// A transport failure mid-stream.
-    pub(crate) fn on_error(&mut self, out: &mut Queue, err: LlmError) {
+    fn on_error(&mut self, err: LlmError, out: &mut Queue) {
         self.fail(out, err);
+    }
+}
+
+impl Accumulator {
+    pub(crate) const fn new(max_tokens: u32) -> Self {
+        Self {
+            max_tokens,
+            blocks: Vec::new(),
+            usage: WireUsage {
+                input_tokens: None,
+                output_tokens: None,
+                cache_creation_input_tokens: None,
+                cache_read_input_tokens: None,
+            },
+            stop_reason: None,
+            finished: false,
+        }
     }
 
     fn start_block(&mut self, index: usize, start: BlockStart<'_>, out: &mut Queue) {
         if index >= MAX_BLOCKS {
             let msg = format!("content block index {index} out of range");
-            let err = LlmError::Protocol {
-                provider: PROVIDER,
-                source: msg.into(),
-            };
-            return self.fail(out, err);
+            return self.fail(out, undecodable(PROVIDER, msg));
         }
         let owned = |s: Option<Cow<'_, str>>| s.map(Cow::into_owned).unwrap_or_default();
         let block = match start.kind.as_ref() {
@@ -398,7 +393,7 @@ impl Accumulator {
         out.push_back(Ok(Delta::Usage(self.usage.to_usage())));
         if let Some(kind) = kind {
             out.push_back(Err(LlmError::Incomplete {
-                provider: PROVIDER,
+                provider: PROVIDER.into(),
                 reason,
                 kind,
                 max_tokens: (kind == IncompleteKind::Truncated).then_some(self.max_tokens),
@@ -458,7 +453,6 @@ fn status_for(error: &str) -> u16 {
     }
 }
 
-/// A stream that breaks the documented event protocol.
 /// The event types [`Accumulator::on_event`] reads; any other is skipped
 /// whatever its shape. An event with no readable `type` counts as known:
 /// it is broken, not new.
@@ -480,23 +474,6 @@ fn is_known(data: &str) -> bool {
                 | "error"
         )
     })
-}
-
-/// The stream ended early: usually a dropped connection, so transient.
-fn cut_short(detail: &'static str) -> LlmError {
-    LlmError::Transport {
-        provider: PROVIDER,
-        source: detail.into(),
-    }
-}
-
-/// An event of a known type that does not decode: a protocol break, so
-/// the response cannot be trusted past it, and a retry meets the same.
-fn decode_error(err: serde_json::Error) -> LlmError {
-    LlmError::Protocol {
-        provider: PROVIDER,
-        source: Box::new(err),
-    }
 }
 
 #[cfg(test)]

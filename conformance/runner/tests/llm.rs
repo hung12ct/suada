@@ -113,7 +113,7 @@ fn assert_call(want: &Value, deltas: &[Delta], err: Option<&LlmError>, label: &s
 
 fn boom() -> LlmError {
     LlmError::Transport {
-        provider: "fake",
+        provider: "fake".into(),
         source: "boom".into(),
     }
 }

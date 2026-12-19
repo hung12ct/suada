@@ -11,6 +11,10 @@
 //! approval gate (deferred approvals and resume included), continue,
 //! regenerate and plan mode.
 //!
+//! Every case runs three times: on the scripted model, and with the same
+//! turns served over HTTP to `suada_openai::OpenAi` through each of its two
+//! APIs (the Phase 5 gate), so the loop is checked on a real provider too.
+//!
 //! Each fixture case is data (script, tools, seed, inputs, knobs), so this
 //! test builds the Rust setup from it rather than restating it. It runs on
 //! a paused tokio clock: tools that wait for each other or sleep do so in
@@ -54,6 +58,11 @@
 // clippy's test exemption covers `#[test]` fns, not shared helpers here.
 #![expect(clippy::unwrap_used, clippy::panic)]
 
+#[path = "support/http.rs"]
+mod http;
+#[path = "support/openai_wire.rs"]
+mod openai_wire;
+
 use std::collections::HashMap;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::{Arc, Mutex};
@@ -79,6 +88,7 @@ use suada_core::{
 use suada_history::InMemorySessions;
 use suada_llm::fake::{ScriptedProvider, Turn};
 use suada_memory::InMemoryNotes;
+use suada_openai::Api;
 use suada_tools::{
     Degradation, Registry, Selector, Tool, ToolCx, ToolDescriptor, ToolError, ToolOutput,
     ToolSchema,
@@ -399,6 +409,100 @@ struct Run {
     consolidator_requests: Vec<Vec<Value>>,
 }
 
+/// How a case's scripted turns reach the agent.
+#[derive(Debug, Clone, Copy)]
+enum Via {
+    /// As deltas, from the scripted provider.
+    Script,
+    /// As server-sent events, through `suada_openai::OpenAi`.
+    OpenAi(Api),
+}
+
+impl Via {
+    const ALL: [Self; 3] = [
+        Self::Script,
+        Self::OpenAi(Api::Responses),
+        Self::OpenAi(Api::ChatCompletions),
+    ];
+
+    fn model<'t>(
+        self,
+        turns: impl IntoIterator<Item = &'t TurnSpec>,
+        state: &Arc<CaseState>,
+    ) -> Box<dyn LlmProvider> {
+        match self {
+            Self::Script => {
+                let turns = turns.into_iter().map(|t| t.to_turn(state));
+                Box::new(ScriptedProvider::new(turns))
+            }
+            Self::OpenAi(api) => {
+                let turns = turns.into_iter().map(|t| WireTurn {
+                    reply: openai_wire::reply(
+                        api,
+                        &openai_wire::Scripted {
+                            text: &t.content,
+                            calls: t
+                                .tool_calls
+                                .iter()
+                                .map(|c| (c.id.as_str(), c.name.as_str(), c.args.as_str()))
+                                .collect(),
+                            usage: t.usage,
+                            error: &t.error,
+                        },
+                    ),
+                    await_tool: t.await_tool.clone(),
+                });
+                Box::new(WireModel {
+                    api,
+                    turns: Mutex::new(turns.collect()),
+                    state: Arc::clone(state),
+                })
+            }
+        }
+    }
+}
+
+/// One scripted turn as the HTTP reply that carries it.
+struct WireTurn {
+    reply: Value,
+    await_tool: String,
+}
+
+/// The `OpenAI` adapter, answered by a server that plays the script and
+/// rejects a request the API would reject.
+///
+/// The exchange runs in real time, off the test's paused clock, and its
+/// deltas are then played on it; `await_tool` holds them after the calls,
+/// where a server would hold the stream. That the adapter yields each call
+/// before the stream ends is checked by its own tests.
+struct WireModel {
+    api: Api,
+    turns: Mutex<std::collections::VecDeque<WireTurn>>,
+    state: Arc<CaseState>,
+}
+
+impl LlmProvider for WireModel {
+    fn stream<'a>(
+        &'a self,
+        req: &'a GenerateRequest<'a>,
+    ) -> BoxStream<'a, Result<Delta, LlmError>> {
+        let turn = self.turns.lock().unwrap().pop_front();
+        let turn = turn.unwrap_or_else(|| panic!("the script ran out"));
+        let reply = async move {
+            let items = openai_wire::exchange(self.api, turn.reply, req).await;
+            let mut head = items;
+            let answer = |i: &_| matches!(i, Ok(Delta::Text(_) | Delta::ToolCall(_)));
+            let end = head.iter().position(|i| !answer(i)).unwrap_or(head.len());
+            let tail = head.split_off(end);
+            let wait = self.state.started(turn.await_tool);
+            stream::iter(head)
+                .chain(stream::once(wait).filter_map(std::future::ready))
+                .chain(stream::iter(tail))
+        };
+        Box::pin(stream::once(reply).flatten())
+    }
+}
+
 impl TurnSpec {
     /// Plays the turn as a streaming provider does: text, then each tool
     /// call as it completes, then (once `await_tool` has started, if set)
@@ -435,17 +539,9 @@ impl TurnSpec {
         let await_tool = self.await_tool.clone();
         let state = Arc::clone(state);
         Turn::func(move |_| {
-            let mut started = state.signal(&await_tool).subscribe();
+            let state = Arc::clone(&state);
             let tool = await_tool.clone();
-            let wait = async move {
-                let waited = tokio::time::timeout(SYNC_TIMEOUT, started.wait_for(|s| *s)).await;
-                match waited {
-                    Ok(Ok(_)) => None,
-                    _ => Some(Err(transport(format!(
-                        "tool {tool} did not start while the response streamed"
-                    )))),
-                }
-            };
+            let wait = async move { state.started(tool).await };
             let head = stream::iter(head.clone().into_iter().map(Ok));
             let wait = stream::once(wait).filter_map(std::future::ready);
             let tail = stream::iter(usage.map(|u| Ok(Delta::Usage(u))));
@@ -456,7 +552,7 @@ impl TurnSpec {
 
 fn transport(text: String) -> LlmError {
     LlmError::Transport {
-        provider: "llmfake",
+        provider: "llmfake".into(),
         source: text.into(),
     }
 }
@@ -477,6 +573,21 @@ impl CaseState {
             .entry(tool.to_owned())
             .or_insert_with(|| Arc::new(watch::Sender::new(false)));
         Arc::clone(tx)
+    }
+
+    /// Waits for `tool` to start (none named: not at all); the item to
+    /// stream if it does not.
+    async fn started(&self, tool: String) -> Option<Result<Delta, LlmError>> {
+        if tool.is_empty() {
+            return None;
+        }
+        let mut started = self.signal(&tool).subscribe();
+        match tokio::time::timeout(SYNC_TIMEOUT, started.wait_for(|s| *s)).await {
+            Ok(Ok(_)) => None,
+            _ => Some(Err(transport(format!(
+                "tool {tool} did not start while the response streamed"
+            )))),
+        }
     }
 
     async fn meet(&self, tool: &str, n: usize) -> Result<(), ToolError> {
@@ -579,7 +690,7 @@ impl Tool for StubTool {
 /// Keeps a copy of every message list it is sent, and the thinking
 /// budget each request carried.
 struct Recording {
-    inner: ScriptedProvider,
+    inner: Box<dyn LlmProvider>,
     sent: Mutex<Vec<Vec<Message>>>,
     thinking: Mutex<Vec<u32>>,
     /// The tool names each request offered, sorted (Go's registry lists
@@ -590,9 +701,9 @@ struct Recording {
 }
 
 impl Recording {
-    fn new(inner: ScriptedProvider) -> Self {
+    fn new(inner: impl LlmProvider + 'static) -> Self {
         Self {
-            inner,
+            inner: Box::new(inner),
             sent: Mutex::new(Vec::new()),
             thinking: Mutex::new(Vec::new()),
             tools: Mutex::new(Vec::new()),
@@ -656,7 +767,7 @@ impl SessionManager for FailingSaves {
         _: &'a [Message],
     ) -> BoxFuture<'a, Result<(), SessionError>> {
         let err = SessionError::Storage {
-            backend: "failing",
+            backend: "failing".into(),
             source: self.error.clone().into(),
         };
         Box::pin(std::future::ready(Err(err)))
@@ -729,10 +840,19 @@ fn sort_wave_events(events: &mut [Value]) {
     }
 }
 
+/// `msgs` as the fixtures write them. The state `OpenAi` keeps with a reply
+/// is left out: the scripted Go model has none (the adapter's own tests
+/// check it, and [`openai_wire`] that the API would take it back).
 fn values(msgs: &[Message]) -> Vec<Value> {
     msgs.iter()
         .map(|m| {
             let mut v = serde_json::to_value(m).unwrap();
+            if m.provider_state
+                .as_ref()
+                .is_some_and(|s| s.provider == "openai")
+            {
+                v.as_object_mut().unwrap().remove("provider_state");
+            }
             normalize(&mut v);
             v
         })
@@ -957,15 +1077,24 @@ fn loop_kill(want: &Run, case: &Case) -> Run {
     want
 }
 
+/// Replays `case` with the scripted model itself, then with its turns
+/// served over HTTP to the `OpenAI` adapter, through each of its APIs.
 async fn replay(case: &Case) {
+    for via in Via::ALL {
+        replay_via(case, via).await;
+    }
+}
+
+async fn replay_via(case: &Case, via: Via) {
     let state = Arc::new(CaseState::default());
-    let script = case.script.iter().flatten().map(|t| t.to_turn(&state));
-    let llm = Arc::new(Recording::new(ScriptedProvider::new(script)));
+    let script = case.script.iter().flatten();
+    let llm = Arc::new(Recording::new(via.model(script, &state)));
     let sessions = store(case).await;
-    let summarizer = case.context.compactor.as_ref().map(|spec| {
-        let script = spec.script.iter().map(|t| t.to_turn(&state));
-        Arc::new(Recording::new(ScriptedProvider::new(script)))
-    });
+    let summarizer = case
+        .context
+        .compactor
+        .as_ref()
+        .map(|spec| Arc::new(Recording::new(via.model(&spec.script, &state))));
     let approvals = Arc::new(Approvals::default());
     let mut extras = Extras::new(case, &state).await;
     let agent = build_agent(
@@ -986,7 +1115,7 @@ async fn replay(case: &Case) {
     let mut ids = Correlation::default();
     let mut played = 0;
     for (n, (action, want)) in actions.iter().zip(&case.runs).enumerate() {
-        let label = format!("{}[{n}]", case.name);
+        let label = format!("{}[{n}] via {via:?}", case.name);
         let next_turn = case
             .script
             .as_ref()
@@ -1816,11 +1945,10 @@ fn assert_root_cause(want: &str, got: &str, label: &str) {
 async fn agent_consolidator_matches_go() {
     let cases: Vec<ConsolidatorCase> = load_cases_as("agent.consolidator");
     assert!(cases.len() >= 5, "fixture lost cases");
-    for case in &cases {
-        let label = &case.name;
+    for (case, via) in cases.iter().flat_map(|c| Via::ALL.map(|via| (c, via))) {
+        let label = &format!("{} via {via:?}", case.name);
         let state = Arc::new(CaseState::default());
-        let script = case.script.iter().map(|t| t.to_turn(&state));
-        let llm = Arc::new(Recording::new(ScriptedProvider::new(script)));
+        let llm = Arc::new(Recording::new(via.model(&case.script, &state)));
         let store = Arc::new(InMemoryNotes::new());
         let scope = "user:42";
         let existing = case
@@ -1897,11 +2025,10 @@ async fn agent_consolidator_matches_go() {
 async fn agent_generate_json_matches_go() {
     let cases: Vec<GenerateJsonCase> = load_cases_as("agent.generate_json");
     assert!(cases.len() >= 3, "fixture lost cases");
-    for case in &cases {
-        let label = &case.name;
+    for (case, via) in cases.iter().flat_map(|c| Via::ALL.map(|via| (c, via))) {
+        let label = &format!("{} via {via:?}", case.name);
         let state = Arc::new(CaseState::default());
-        let script = case.script.iter().map(|t| t.to_turn(&state));
-        let llm = Recording::new(ScriptedProvider::new(script));
+        let llm = Recording::new(via.model(&case.script, &state));
         let schema = serde_json::value::to_raw_value(&case.output["schema"]).unwrap();
         let mut output = StructuredOutput::new(case.output["name"].as_str().unwrap(), schema)
             .with_strict(case.output["strict"].as_bool().unwrap_or_default());

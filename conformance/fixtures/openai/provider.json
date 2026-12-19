@@ -1,0 +1,1892 @@
+{
+  "name": "provider",
+  "kind": "openai.provider",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "cases": [
+      {
+        "name": "text_stop",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are terse.",
+            "cache_hint": true
+          },
+          {
+            "role": "user",
+            "content": "Say hello"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "You are terse."
+                },
+                {
+                  "role": "user",
+                  "content": "Say hello"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": " world"
+              }
+            }
+          ],
+          "result": {
+            "content": "Hello world",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "tool_round_trip",
+        "model": "gpt-5.4",
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          },
+          {
+            "name": "clock",
+            "description": "Current time",
+            "schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use tools."
+          },
+          {
+            "role": "user",
+            "content": "What is in this picture?",
+            "parts": [
+              {
+                "type": "text"
+              },
+              {
+                "type": "image",
+                "mime": "image/jpeg",
+                "data": "/9j/"
+              },
+              {
+                "type": "image",
+                "data": "iVBORw=="
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/cat.png"
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "data:image/png;base64,iVBORw=="
+              },
+              {
+                "type": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "Looking.",
+            "tool_calls": [
+              {
+                "id": "t1",
+                "name": "search",
+                "arguments": "{\"q\": \"cat\", \"n\": 2}"
+              },
+              {
+                "id": "t2",
+                "name": "clock",
+                "arguments": "{}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "a cat",
+            "tool_call_id": "t1"
+          },
+          {
+            "role": "tool",
+            "content": "timeout",
+            "tool_call_id": "t2",
+            "is_error": true
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "t4",
+                "name": "clock",
+                "arguments": "{}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "",
+            "tool_call_id": "t4"
+          },
+          {
+            "role": "assistant",
+            "content": "It is noon."
+          },
+          {
+            "role": "user",
+            "content": "Search both."
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Searching.\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"q\\\": \\\"ca\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"t\\\", \\\"n\\\": 3}\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_b\",\"type\":\"function\",\"function\":{\"name\":\"clock\",\"arguments\":\"\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"{}\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"tool_calls\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":40,\"total_tokens\":160}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "Use tools."
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is in this picture?"
+                    },
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/jpeg;base64,/9j/"
+                      }
+                    },
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,iVBORw=="
+                      }
+                    },
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "https://example.com/cat.png"
+                      }
+                    },
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,iVBORw=="
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "text": "Be brief."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": "Looking.",
+                  "tool_calls": [
+                    {
+                      "id": "t1",
+                      "type": "function",
+                      "function": {
+                        "name": "search",
+                        "arguments": "{\"q\": \"cat\", \"n\": 2}"
+                      }
+                    },
+                    {
+                      "id": "t2",
+                      "type": "function",
+                      "function": {
+                        "name": "clock",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "content": "a cat",
+                  "tool_call_id": "t1"
+                },
+                {
+                  "role": "tool",
+                  "content": "timeout",
+                  "tool_call_id": "t2"
+                },
+                {
+                  "role": "assistant",
+                  "content": " ",
+                  "tool_calls": [
+                    {
+                      "id": "t4",
+                      "type": "function",
+                      "function": {
+                        "name": "clock",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "content": " ",
+                  "tool_call_id": "t4"
+                },
+                {
+                  "role": "assistant",
+                  "content": "It is noon."
+                },
+                {
+                  "role": "user",
+                  "content": "Search both."
+                }
+              ],
+              "stream": true,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "clock",
+                    "description": "Current time",
+                    "parameters": {
+                      "properties": {},
+                      "required": [],
+                      "type": "object"
+                    }
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "search",
+                    "description": "Search the web",
+                    "parameters": {
+                      "properties": {
+                        "q": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "q"
+                      ],
+                      "type": "object"
+                    }
+                  }
+                }
+              ],
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Searching."
+              }
+            }
+          ],
+          "result": {
+            "content": "Searching.",
+            "tool_calls": [
+              {
+                "id": "call_a",
+                "name": "search",
+                "args": "{\"q\": \"cat\", \"n\": 3}"
+              },
+              {
+                "id": "call_b",
+                "name": "clock",
+                "args": "{}"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 120,
+              "completion_tokens": 40,
+              "total_tokens": 160
+            }
+          }
+        }
+      },
+      {
+        "name": "usage_with_cache",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":3205,\"completion_tokens\":7,\"total_tokens\":3212,\"prompt_tokens_details\":{\"cached_tokens\":3000,\"cache_write_tokens\":200,\"audio_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 3205,
+              "completion_tokens": 7,
+              "total_tokens": 3212
+            }
+          }
+        }
+      },
+      {
+        "name": "budget_low",
+        "model": "o4-mini",
+        "thinking_budget": 2048,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "o4-mini",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              },
+              "reasoning_effort": "low"
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "budget_medium",
+        "model": "o3",
+        "thinking_budget": 8192,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "o3",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              },
+              "reasoning_effort": "medium"
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "budget_high",
+        "model": "o3",
+        "thinking_budget": 8193,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "o3",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              },
+              "reasoning_effort": "high"
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "budget_on_a_chat_model",
+        "model": "gpt-4o",
+        "thinking_budget": 4096,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-4o",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "effort_none_with_tools",
+        "model": "gpt-6-luna",
+        "effort": "none",
+        "temperature": 0.5,
+        "top_p": 0.5,
+        "thinking_budget": 4096,
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "temperature": 0.5,
+              "top_p": 0.5,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "search",
+                    "description": "Search the web",
+                    "parameters": {
+                      "properties": {
+                        "q": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "q"
+                      ],
+                      "type": "object"
+                    }
+                  }
+                }
+              ],
+              "stream_options": {
+                "include_usage": true
+              },
+              "reasoning_effort": "none"
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "structured_schema",
+        "model": "gpt-5.4",
+        "structured_output": {
+          "name": "person",
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "strict": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"name\\\":\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\\"An\\\"}\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                  "name": "person",
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "strict": true
+                }
+              },
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "\"An\"}"
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"An\"}",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "structured_object",
+        "compat": true,
+        "model": "deepseek-chat",
+        "json_mode": "object",
+        "structured_output": {
+          "name": "person",
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "strict": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"name\\\":\\\"An\\\"}\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                },
+                {
+                  "role": "system",
+                  "content": "Reply with a single JSON object and nothing else: no prose, no code fence.\nIt must validate against this JSON Schema:\n{\"additionalProperties\":false,\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"type\":\"object\"}\nDo not emit any property the schema does not declare."
+                }
+              ],
+              "stream": true,
+              "response_format": {
+                "type": "json_object"
+              },
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":\"An\"}"
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"An\"}",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "structured_undeclared",
+        "compat": true,
+        "model": "llama3",
+        "structured_output": {
+          "name": "person",
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "strict": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": null,
+        "requests": [],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai: structured output requested but this endpoint declares JSONModeNone: pass WithJSONMode(JSONModeSchema) or WithJSONMode(JSONModeObject) to the constructor"
+        }
+      },
+      {
+        "name": "compat_headers",
+        "compat": true,
+        "model": "llama3",
+        "image_input": true,
+        "headers": {
+          "X-Title": "suada"
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json",
+              "X-Title": "suada"
+            },
+            "body": {
+              "model": "llama3",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "length_text",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"name\\\":\\\"ab\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"length\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":\"ab"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "provider_max_tokens",
+                "limit": 0,
+                "used": 2
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"ab",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "openai: generation stopped early (length): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "length_in_tool_call",
+        "model": "gpt-5.4",
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Calling.\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ok\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"q\\\":\\\"a\\\"}\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_cut\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"{\\\"q\\\":\\\"some long qu\"}}]},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"length\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "search",
+                    "description": "Search the web",
+                    "parameters": {
+                      "properties": {
+                        "q": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "q"
+                      ],
+                      "type": "object"
+                    }
+                  }
+                }
+              ],
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Calling."
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "provider_max_tokens",
+                "limit": 0,
+                "used": 2
+              }
+            }
+          ],
+          "result": {
+            "content": "Calling.",
+            "tool_calls": [
+              {
+                "id": "call_ok",
+                "name": "search",
+                "args": "{\"q\":\"a\"}"
+              },
+              {
+                "id": "call_cut",
+                "name": "search",
+                "args": "{\"q\":\"some long qu"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "openai: generation stopped early (length): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "content_filter",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"I can\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"content_filter\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "I can"
+              }
+            }
+          ],
+          "result": {
+            "content": "I can",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "openai: generation stopped early (content_filter): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "unknown_finish_reason",
+        "compat": true,
+        "model": "llama3",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Part\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"load_shed\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "llama3",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Part"
+              }
+            }
+          ],
+          "result": {
+            "content": "Part",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "openai: generation stopped early (load_shed): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "http_401",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 401,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"message\":\"Incorrect API key provided\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_api_key\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai streaming error: openai: agent: LLM provider authentication or configuration failed: error, status code: 401, status: 401 Unauthorized, message: Incorrect API key provided"
+        }
+      },
+      {
+        "name": "http_403",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 403,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"message\":\"no access\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"model_not_found\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai streaming error: openai: agent: LLM provider authentication or configuration failed: error, status code: 403, status: 403 Forbidden, message: no access"
+        }
+      },
+      {
+        "name": "http_400",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"message\":\"too long\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"context_length_exceeded\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai streaming error: error, status code: 400, status: 400 Bad Request, message: too long"
+        }
+      },
+      {
+        "name": "http_429_quota",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 429,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"message\":\"You exceeded your current quota\",\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai streaming error: error, status code: 429, status: 429 Too Many Requests, message: You exceeded your current quota"
+        }
+      },
+      {
+        "name": "http_500",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"message\":\"internal\",\"type\":\"server_error\",\"param\":null,\"code\":\"server_error\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai streaming error: error, status code: 500, status: 500 Internal Server Error, message: internal"
+        }
+      },
+      {
+        "name": "stream_error",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"error\":{\"message\":\"The server had an error\",\"type\":\"server_error\",\"param\":null,\"code\":\"server_error\"}}\n\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "headers": {
+              "Authorization": "Bearer test-key",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "model": "gpt-5.4",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with OpenAI..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "partial"
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai chunk read error: error, The server had an error"
+        }
+      },
+      {
+        "name": "media_on_assistant",
+        "model": "gpt-5.4",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "see",
+            "parts": [
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/a.png"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "ok"
+          }
+        ],
+        "responses": null,
+        "requests": [],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "openai: agent: message carries a media part this provider cannot render: assistant message carries 1 media parts, which this API accepts only on user messages"
+        }
+      }
+    ]
+  }
+}

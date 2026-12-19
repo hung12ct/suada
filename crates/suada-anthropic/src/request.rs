@@ -31,7 +31,7 @@ pub(crate) struct Body<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<WireTool<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tool_choice: Option<WireToolChoice>,
+    tool_choice: Option<WireToolChoice<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<Thinking>,
     #[serde(skip_serializing_if = "OutputConfig::is_empty")]
@@ -46,11 +46,13 @@ pub(crate) struct Body<'a> {
     extra: &'a serde_json::Map<String, serde_json::Value>,
 }
 
-/// `tool_choice`; only the non-default choice is ever sent.
+/// `tool_choice`; only a non-default choice is ever sent.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum WireToolChoice {
+enum WireToolChoice<'a> {
     None,
+    Any,
+    Tool { name: &'a str },
 }
 
 #[derive(Debug, Serialize)]
@@ -341,7 +343,25 @@ pub(crate) fn build<'a>(
     cap_breakpoints(&mut convert.system, &mut convert.messages);
 
     let max_tokens = settings.max_tokens_for(req);
-    let thinking = settings.thinking(req.thinking_budget, max_tokens);
+    // A choice means nothing without tools, where `none` is the default.
+    let tool_choice = match req.tool_choice {
+        _ if req.tools.is_empty() => None,
+        ToolChoice::None => Some(WireToolChoice::None),
+        ToolChoice::Required => Some(WireToolChoice::Any),
+        ToolChoice::Tool(name) => Some(WireToolChoice::Tool { name }),
+        _ => None,
+    };
+    let mut thinking = settings.thinking(req.thinking_budget, max_tokens);
+    // A forced call skips thinking on adaptive models, and the API rejects
+    // a thinking budget beside one.
+    if matches!(
+        tool_choice,
+        Some(WireToolChoice::Any | WireToolChoice::Tool { .. })
+    ) && matches!(thinking.config, Some(Thinking::Enabled { .. }))
+    {
+        thinking.config = None;
+        thinking.enabled = false;
+    }
     let mut body = Body {
         model: &settings.model,
         max_tokens,
@@ -356,10 +376,7 @@ pub(crate) fn build<'a>(
                 input_schema: &t.parameters,
             })
             .collect(),
-        // `none` is the API default without tools, so it goes out only
-        // alongside them.
-        tool_choice: (req.tool_choice == ToolChoice::None && !req.tools.is_empty())
-            .then_some(WireToolChoice::None),
+        tool_choice,
         thinking: thinking.config,
         output_config: OutputConfig {
             effort: thinking.effort,
@@ -414,7 +431,7 @@ fn cap_breakpoints<'a>(system: &mut [Block<'a>], messages: &mut [WireMessage<'a>
 fn structured_format(schema: &RawValue) -> Result<Option<Format>, LlmError> {
     let schema: Value =
         serde_json::from_str(schema.get()).map_err(|e| LlmError::InvalidRequest {
-            provider: PROVIDER,
+            provider: PROVIDER.into(),
             detail: format!("structured output schema is not JSON: {e}"),
         })?;
     // An empty schema is no request at all, as in the Go reference.
@@ -682,7 +699,7 @@ fn tool_use(call: &ToolCall) -> Result<Block<'_>, LlmError> {
             .filter(|raw: &&RawValue| raw.get().starts_with('{'))
             .map(ToolInput::Raw)
             .ok_or_else(|| LlmError::InvalidRequest {
-                provider: PROVIDER,
+                provider: PROVIDER.into(),
                 detail: format!(
                     "arguments of tool call {:?} ({}) are not a JSON object",
                     call.id, call.name
@@ -722,14 +739,7 @@ fn user_parts<'a>(caption: &'a str, parts: &'a [ContentPart]) -> Result<Vec<Bloc
 }
 
 fn image_data(image: &ImagePart) -> Option<ImageData<'_>> {
-    let mime = if image.mime.is_empty() {
-        match &image.source {
-            ImageSource::Data(bytes) => sniff_image(bytes),
-            _ => "image/png",
-        }
-    } else {
-        &image.mime
-    };
+    let mime = image.media_type();
     Some(match &image.source {
         ImageSource::Data(bytes) => ImageData::Base64 {
             media_type: mime,
@@ -746,32 +756,6 @@ fn image_data(image: &ImagePart) -> Option<ImageData<'_>> {
     })
 }
 
-/// The image type `bytes` start with, for a part sent without one: the API
-/// rejects an image whose declared type does not match its bytes. PNG when
-/// unrecognized, as before.
-fn sniff_image(bytes: &[u8]) -> &'static str {
-    match bytes {
-        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
-        [b'G', b'I', b'F', b'8', ..] => "image/gif",
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => "image/webp",
-        _ => "image/png",
-    }
-}
-
 /// Splits a base64 `data:` URI into its MIME type and payload. URL image
 /// sources must be fetchable, and a `data:` URI is not.
 fn parse_data_uri(url: &str) -> Option<(&str, &str)> {
@@ -783,7 +767,7 @@ fn parse_data_uri(url: &str) -> Option<(&str, &str)> {
 
 fn unrenderable(detail: String) -> LlmError {
     LlmError::UnrenderablePart {
-        provider: PROVIDER,
+        provider: PROVIDER.into(),
         detail,
     }
 }
@@ -824,6 +808,21 @@ mod tests {
         let none = body(none);
         assert_eq!(none["tool_choice"], serde_json::json!({"type": "none"}));
         assert_eq!(none["tools"][0]["name"], "lookup");
+        let forced = |choice| {
+            body(
+                GenerateRequest::new(&msgs)
+                    .with_tools(&tools)
+                    .with_tool_choice(choice),
+            )
+        };
+        assert_eq!(
+            forced(ToolChoice::Required)["tool_choice"],
+            serde_json::json!({"type": "any"})
+        );
+        assert_eq!(
+            forced(ToolChoice::Tool("lookup"))["tool_choice"],
+            serde_json::json!({"type": "tool", "name": "lookup"})
+        );
         let bare = body(GenerateRequest::new(&msgs).with_tool_choice(ToolChoice::None));
         assert!(bare.get("tool_choice").is_none());
     }
@@ -939,15 +938,6 @@ mod tests {
         );
         assert_eq!(turn[3], serde_json::json!({"type": "text", "text": "next"}));
         assert_eq!(body["messages"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn raw_images_without_a_type_are_sniffed() {
-        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
-        assert_eq!(sniff_image(b"GIF89a"), "image/gif");
-        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
-        assert_eq!(sniff_image(b"\x89PNG"), "image/png");
-        assert_eq!(sniff_image(b""), "image/png");
     }
 
     #[test]

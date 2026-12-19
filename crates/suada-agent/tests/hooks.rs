@@ -60,7 +60,7 @@ fn error_of(events: &[Event]) -> Option<&str> {
 
 fn down() -> LlmError {
     LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "connection reset".into(),
     }
 }

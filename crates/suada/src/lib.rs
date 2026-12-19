@@ -6,7 +6,7 @@
 //! root, the loop as [`agent`], session stores as [`history`], memory-note
 //! stores as [`notes`], the tool
 //! layer as [`tools`], provider-neutral LLM plumbing (router, SSE) as
-//! [`llm`], and each provider behind its cargo feature (`anthropic`). The
+//! [`llm`], and each provider behind its cargo feature (`anthropic`, `openai`). The
 //! types most programs name are in [`prelude`]. See `PLAN.md` in the
 //! repository for the roadmap, and `examples/` for runnable programs.
 //!
@@ -41,6 +41,8 @@ pub use suada_tools as tools;
 
 #[cfg(feature = "anthropic")]
 pub use suada_anthropic as anthropic;
+#[cfg(feature = "openai")]
+pub use suada_openai as openai;
 
 /// The types most programs name: `use suada::prelude::*;`.
 ///
@@ -57,4 +59,6 @@ pub mod prelude {
 
     #[cfg(feature = "anthropic")]
     pub use suada_anthropic::Anthropic;
+    #[cfg(feature = "openai")]
+    pub use suada_openai::OpenAi;
 }

@@ -248,7 +248,8 @@ async fn a_panicking_tool_fails_its_call_not_the_run() {
 /// What one request asked of the model.
 #[derive(Debug, Clone)]
 struct Sent {
-    choice: ToolChoice,
+    /// The request forbade calling them.
+    forbidden: bool,
     tools: usize,
     messages: Vec<Message>,
 }
@@ -274,7 +275,7 @@ impl LlmProvider for Watching {
         req: &'a GenerateRequest<'a>,
     ) -> BoxStream<'a, Result<Delta, LlmError>> {
         self.sent.lock().unwrap().push(Sent {
-            choice: req.tool_choice,
+            forbidden: req.tool_choice == ToolChoice::None,
             tools: req.tools.len(),
             messages: req.messages.to_vec(),
         });
@@ -315,8 +316,8 @@ async fn a_critique_keeps_the_cache_prefix_forbids_tools_and_reports_its_usage()
     let sent = llm.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 2);
     let (answer, critique) = (&sent[0], &sent[1]);
-    assert_eq!((answer.choice, answer.tools), (ToolChoice::Auto, 2));
-    assert_eq!((critique.choice, critique.tools), (ToolChoice::None, 2));
+    assert_eq!((answer.forbidden, answer.tools), (false, 2));
+    assert_eq!((critique.forbidden, critique.tools), (true, 2));
     // The same system message (chaining hint merged) opens both requests.
     assert!(answer.messages[0].content.contains("<output_of:"));
     assert_eq!(critique.messages[0], answer.messages[0]);
@@ -394,7 +395,7 @@ async fn the_answer_is_saved_before_the_critique() {
 #[tokio::test(start_paused = true)]
 async fn a_critique_that_fails_transiently_is_retried() {
     let down = || LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "connection reset".into(),
     };
     let llm = Arc::new(ScriptedProvider::new([

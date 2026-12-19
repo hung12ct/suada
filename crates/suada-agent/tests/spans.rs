@@ -227,7 +227,7 @@ async fn a_failed_attempt_and_a_failed_run_say_why() {
     let recorder = Arc::new(Recorder::default());
     let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
     let down = || LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "connection reset".into(),
     };
     let llm = Arc::new(ScriptedProvider::new([Turn::fail(down), Turn::fail(down)]));
@@ -405,7 +405,7 @@ async fn a_consolidation_says_when_it_was_skipped_or_failed() {
     let recorder = Arc::new(Recorder::default());
     let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
     let down = || LlmError::Transport {
-        provider: "test",
+        provider: "test".into(),
         source: "connection reset".into(),
     };
     let curator = Arc::new(ScriptedProvider::new([Turn::fail(down)]));

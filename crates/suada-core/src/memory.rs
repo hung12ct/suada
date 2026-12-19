@@ -2,6 +2,7 @@
 //! and reads back at the start of each run, and the [`NoteStore`] contract
 //! backends implement.
 
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
@@ -173,13 +174,13 @@ pub enum MemoryError {
     #[error("{backend}: note key is empty")]
     EmptyKey {
         /// Backend name (`memory`, `mysql`, …).
-        backend: &'static str,
+        backend: Cow<'static, str>,
     },
     /// The backend could not read or write.
     #[error("{backend}: memory storage failed")]
     Storage {
         /// Backend name.
-        backend: &'static str,
+        backend: Cow<'static, str>,
         /// Underlying error.
         source: Box<dyn StdError + Send + Sync>,
     },

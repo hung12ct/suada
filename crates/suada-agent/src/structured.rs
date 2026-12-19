@@ -221,6 +221,11 @@ pub struct Typed<T> {
 /// enforcement differs by provider, so a model may still send a field
 /// the type rejects.
 ///
+/// A model writes the fields in the order the schema lists them, which here
+/// is alphabetical whatever order `T` declares them in. To have reasoning
+/// written before the answer, enable `serde_json`'s `preserve_order` feature
+/// in your program, or pass [`generate_json`] a schema in that order.
+///
 /// # Errors
 ///
 /// [`AgentError::OutputSchema`] when `T` has no usable schema (not a struct, or

@@ -10,8 +10,8 @@ context management. It ports the features of the Go library
 high-performance Rust; its observable behavior is checked against the Go
 implementation with recorded fixtures.
 
-**Status:** early development, not yet published. The agent loop is complete; more
-providers, MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+**Status:** early development, not yet published. The agent loop and two
+providers are complete; persistent history, MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -32,8 +32,9 @@ providers, MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12c
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
   notes with background consolidation; structured output (`generate_typed::<T>()`);
   `tracing` spans for runs, model calls, tool calls, approvals and consolidations.
-- **Providers.** Anthropic Claude (feature `anthropic`); OpenAI-compatible endpoints
-  next.
+- **Providers.** Anthropic Claude (feature `anthropic`); OpenAI and Azure (feature
+  `openai`) through the Responses API, and any endpoint that speaks Chat Completions:
+  Ollama, vLLM, Groq, OpenRouter, DeepSeek. Embeddings through the same endpoints.
 
 ## Example
 
@@ -63,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tools.register(weather)?;
 
     // A scripted model, so this runs offline; use `suada::anthropic::Anthropic`
-    // (feature `anthropic`) for a real one.
+    // (feature `anthropic`) or `suada::openai::OpenAi` (feature `openai`) for a real one.
     let llm = Arc::new(ScriptedProvider::new([
         Turn::tool_calls([ToolCall::new("call_1", "weather", r#"{"city":"Hanoi"}"#)]),
         Turn::text("It is 21°C and clear in Hanoi."),
@@ -84,6 +85,7 @@ More in [`examples/`](https://github.com/hung12ct/suada/tree/main/examples), eac
 ```sh
 cargo run -p suada-examples --example tool_loop
 cargo run -p suada-examples --example hooks_memory
+cargo run -p suada-examples --example openai_compat
 ```
 
 ## Crates
@@ -96,6 +98,7 @@ cargo run -p suada-examples --example hooks_memory
 | `suada-tools` | The `Tool` trait, registries, schemas, middleware, selection |
 | `suada-llm` | Provider-neutral plumbing: routing, SSE, HTTP retry, a scripted fake |
 | `suada-anthropic` | The Anthropic provider |
+| `suada-openai` | The OpenAI provider, for compatible endpoints too, and its embedder |
 | `suada-history` | Session stores |
 | `suada-memory` | Memory-note stores |
 

@@ -3,15 +3,15 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Serialize, Serializer};
 use suada_core::GenerateRequest;
+use suada_llm::call::{Endpoint, default_client};
 use suada_llm::http::RetryPolicy;
 
-use crate::Anthropic;
 use crate::request::{Thinking, ThinkingPlan};
+use crate::{Anthropic, PROVIDER};
 
 /// Model used when none is set.
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
@@ -359,7 +359,8 @@ impl AnthropicBuilder {
     }
 
     /// Uses `client` instead of a default one (shared pools, proxies,
-    /// custom timeouts).
+    /// custom timeouts). The default follows no redirects; a client that does
+    /// may carry a key in a custom header to another host.
     pub fn http_client(mut self, client: reqwest::Client) -> Self {
         self.client = Some(client);
         self
@@ -397,15 +398,7 @@ impl AnthropicBuilder {
 
         let client = match self.client {
             Some(client) => client,
-            None => reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                // Between chunks, not the whole stream: a long answer is
-                // fine, a silent connection is not. Ten minutes, as the
-                // official SDKs use: shorter risks cutting a long silent
-                // phase (server-side tools) on a live connection.
-                .read_timeout(Duration::from_secs(600))
-                .build()
-                .map_err(Error::Client)?,
+            None => default_client().map_err(Error::Client)?,
         };
         let base = self
             .base_url
@@ -416,10 +409,13 @@ impl AnthropicBuilder {
             .iter()
             .any(|p| self.model.starts_with(p));
         Ok(Anthropic {
-            url: format!("{}/v1/messages", base.trim_end_matches('/')),
-            headers,
-            client,
-            retry: self.retry,
+            endpoint: Endpoint::new(
+                PROVIDER.into(),
+                format!("{}/v1/messages", base.trim_end_matches('/')),
+                headers,
+                client,
+                self.retry,
+            ),
             narration: format!("Analyzing with Claude ({})...", self.model),
             settings: Settings {
                 model: self.model,

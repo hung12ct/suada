@@ -250,7 +250,7 @@ impl LlmProvider for ScriptedProvider {
                 // Not transient: a retry policy must not paper over a
                 // script that is too short.
                 Box::pin(IterStream::new(vec![Err(LlmError::Protocol {
-                    provider: "llmfake",
+                    provider: "llmfake".into(),
                     source: Box::new(ScriptExhausted { turns }),
                 })]))
             }
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn reset_replays_failures_with_fresh_errors() {
         let p = ScriptedProvider::new([Turn::fail(|| LlmError::Auth {
-            provider: "fake",
+            provider: "fake".into(),
             message: "bad key".into(),
         })]);
         assert!(matches!(call(&p), Err(LlmError::Auth { .. })));

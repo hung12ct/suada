@@ -22,8 +22,6 @@ native-tls = ["reqwest/native-tls"]
 suada-core.workspace = true
 suada-llm = { workspace = true, features = ["http"] }
 base64.workspace = true
-bytes.workspace = true
-futures-util.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

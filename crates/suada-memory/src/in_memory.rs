@@ -101,7 +101,9 @@ impl InMemoryNotes {
 
     fn put_now(&self, scope: &str, mut note: Note) -> Result<(), MemoryError> {
         if note.key.is_empty() {
-            return Err(MemoryError::EmptyKey { backend: BACKEND });
+            return Err(MemoryError::EmptyKey {
+                backend: BACKEND.into(),
+            });
         }
         let now = SystemTime::now();
         let mut state = self.lock();
@@ -122,7 +124,9 @@ impl InMemoryNotes {
 
     fn replace_now(&self, scope: &str, notes: Vec<Note>) -> Result<(), MemoryError> {
         if notes.iter().any(|n| n.key.is_empty()) {
-            return Err(MemoryError::EmptyKey { backend: BACKEND });
+            return Err(MemoryError::EmptyKey {
+                backend: BACKEND.into(),
+            });
         }
         let now = SystemTime::now();
         let keep = self.cap.map_or(usize::MAX, NonZeroUsize::get);
@@ -318,7 +322,7 @@ mod tests {
         let store = InMemoryNotes::new();
         block_on(store.put("s", Note::new("k", "v"))).unwrap();
         let err = block_on(store.put("s", Note::new("", "v"))).unwrap_err();
-        assert!(matches!(err, MemoryError::EmptyKey { backend: "memory" }));
+        assert!(matches!(err, MemoryError::EmptyKey { backend } if backend == "memory"));
         let err = block_on(store.replace_all("s", vec![Note::new("a", "1"), Note::new("", "2")]));
         assert!(err.is_err());
         assert_eq!(keys(&store, "s", &NoteQuery::default()), ["k"]);

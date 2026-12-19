@@ -326,6 +326,27 @@ impl ImagePart {
             source,
         }
     }
+
+    /// The MIME type to send: [`mime`](Self::mime) when set, else the one
+    /// the bytes start with (APIs reject an image whose declared type does
+    /// not match its bytes), else `image/png`.
+    pub fn media_type(&self) -> &str {
+        match &self.source {
+            _ if !self.mime.is_empty() => &self.mime,
+            ImageSource::Data(bytes) => sniff_image(bytes),
+            ImageSource::Url(_) => "image/png",
+        }
+    }
+}
+
+/// The image type `bytes` start with; PNG when unrecognized.
+fn sniff_image(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', rest @ ..] if rest.get(4..8) == Some(b"WEBP") => "image/webp",
+        _ => "image/png",
+    }
 }
 
 /// An image part as stored: either source may be missing or empty.
@@ -521,5 +542,19 @@ mod tests {
             r#"{"type":"image","mime":"image/png","data":"iVBORw=="}"#
         );
         assert_eq!(serde_json::from_str::<ContentPart>(&json).unwrap(), part);
+    }
+
+    #[test]
+    fn an_image_without_a_type_gets_the_one_its_bytes_start_with() {
+        let sent = |mime: &str, bytes: &[u8]| {
+            let data = ImageSource::Data(Bytes::copy_from_slice(bytes));
+            ImagePart::new(mime, data).media_type().to_owned()
+        };
+        assert_eq!(sent("", &[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+        assert_eq!(sent("", b"GIF89a"), "image/gif");
+        assert_eq!(sent("", b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
+        assert_eq!(sent("", b"\x89PNG"), "image/png");
+        assert_eq!(sent("", b""), "image/png");
+        assert_eq!(sent("image/avif", b"GIF89a"), "image/avif");
     }
 }

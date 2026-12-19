@@ -15,11 +15,22 @@ categories.workspace = true
 # Scripted `ScriptedProvider` for downstream tests.
 fake = []
 # Shared `reqwest` send-with-retry and error classification for provider crates.
-http = ["dep:reqwest", "dep:tokio", "dep:httpdate", "dep:fastrand", "dep:serde", "dep:serde_json"]
+http = [
+    "dep:bytes",
+    "dep:fastrand",
+    "dep:futures-util",
+    "dep:httpdate",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tokio",
+]
 
 [dependencies]
 suada-core.workspace = true
+bytes = { workspace = true, optional = true }
 futures-core.workspace = true
+futures-util = { workspace = true, optional = true }
 fastrand = { workspace = true, optional = true }
 httpdate = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }

@@ -1343,6 +1343,7 @@ dependencies = [
  "suada-history",
  "suada-llm",
  "suada-memory",
+ "suada-openai",
  "suada-tools",
  "tokio",
 ]
@@ -1376,9 +1377,7 @@ name = "suada-anthropic"
 version = "0.0.0"
 dependencies = [
  "base64",
- "bytes",
  "futures-executor",
- "futures-util",
  "reqwest",
  "serde",
  "serde_json",
@@ -1393,6 +1392,7 @@ version = "0.0.0"
 dependencies = [
  "futures-executor",
  "futures-util",
+ "reqwest",
  "schemars",
  "serde",
  "serde_json",
@@ -1402,6 +1402,7 @@ dependencies = [
  "suada-history",
  "suada-llm",
  "suada-memory",
+ "suada-openai",
  "suada-tools",
  "thiserror",
  "tokio",
@@ -1445,10 +1446,12 @@ dependencies = [
 name = "suada-llm"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "divan",
  "fastrand",
  "futures-core",
  "futures-executor",
+ "futures-util",
  "httpdate",
  "reqwest",
  "serde",
@@ -1464,6 +1467,24 @@ version = "0.0.0"
 dependencies = [
  "futures-executor",
  "suada-core",
+]
+
+[[package]]
+name = "suada-openai"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "divan",
+ "fastrand",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "suada-core",
+ "suada-llm",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

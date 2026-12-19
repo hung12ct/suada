@@ -601,7 +601,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         &mut self,
         history: &mut Vec<Message>,
         iteration: u32,
-        choice: ToolChoice,
+        choice: ToolChoice<'_>,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<LlmResult, AgentError> {
         // Before anything about the call is announced.
@@ -713,7 +713,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     pub(super) async fn call_with_retry(
         &mut self,
         messages: &[Message],
-        choice: ToolChoice,
+        choice: ToolChoice<'_>,
         dispatch: &mut Dispatch<'a>,
         source: Option<&Arc<str>>,
     ) -> Result<LlmResult, AgentError> {
@@ -747,12 +747,12 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .filter(|_| failed.error.is_transient())
                 .map(|p| (p, p.delay(attempt, failed.error.retry_after())))
             else {
-                return Err(AgentError::Llm(failed.error));
+                return Err(AgentError::Llm(*failed.error));
             };
             self.check_budget()?;
             attempt += 1;
             let message = text::retrying(
-                &ErrorEvent::message_for(&failed.error),
+                &ErrorEvent::message_for(&*failed.error),
                 delay,
                 attempt,
                 policy.max_retries(),
@@ -811,7 +811,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     async fn stream_reply(
         &mut self,
         messages: &[Message],
-        choice: ToolChoice,
+        choice: ToolChoice<'_>,
         dispatch: &mut Dispatch<'a>,
         source: Option<&Arc<str>>,
         span: &Span,
@@ -874,7 +874,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         spans::end_llm_call(span, reply.usage, error);
         self.report_usage(reply.usage).await;
         match failure {
-            Some(error) => Err(Failed { error, streamed }),
+            Some(error) => Err(Failed {
+                error: Box::new(error),
+                streamed,
+            }),
             None => Ok(reply),
         }
     }
@@ -924,7 +927,8 @@ impl<'a, S: Sink> Turn<'a, S> {
 
 /// A model call that failed.
 struct Failed {
-    error: LlmError,
+    /// Boxed to keep the `Result` every reply travels in small.
+    error: Box<LlmError>,
     /// Part of the reply reached the consumer before it failed.
     streamed: bool,
 }

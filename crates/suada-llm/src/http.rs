@@ -1,11 +1,13 @@
 //! HTTP plumbing shared by provider crates: sending with retries, and
 //! turning error responses into classified [`LlmError`]s.
 
+use std::borrow::Cow;
 use std::time::{Duration, SystemTime};
 
 use reqwest::header::HeaderMap;
-use reqwest::{RequestBuilder, Response, StatusCode};
-use suada_core::{LlmError, is_transient_status};
+use reqwest::{RequestBuilder, Response};
+use serde_json::value::RawValue;
+use suada_core::LlmError;
 
 /// Bytes of an error body kept for the error message.
 const MAX_ERROR_BODY: usize = 8 * 1024;
@@ -90,58 +92,58 @@ impl RetryPolicy {
 /// Sends the request `build` makes, retrying per `policy`, and returns the
 /// first successful response.
 ///
-/// `build` is called once per attempt. A transport failure or a transient
-/// status ([`is_transient_status`], or `x-should-retry: true`) is retried;
-/// `x-should-retry: false` vetoes a retry. The final failure is classified
-/// by [`status_error`].
+/// `build` is called once per attempt. A failed response is classified by
+/// [`status_error`]; it and a transport failure are retried when
+/// [`LlmError::is_transient`] says so, unless `x-should-retry` decides. An
+/// account out of credit (a 429 like a rate limit) is therefore not
+/// retried.
 ///
 /// Cancel-safe: dropping the future abandons the attempt in flight.
 pub async fn send(
-    provider: &'static str,
+    provider: Cow<'static, str>,
     policy: &RetryPolicy,
     build: impl Fn() -> RequestBuilder,
 ) -> Result<Response, LlmError> {
     let mut retry = 0;
     loop {
-        let can_retry = retry < policy.max_retries;
-        let wait = match build().send().await {
+        let (err, resend, server_delay) = match build().send().await {
             Ok(resp) if resp.status().is_success() => return Ok(resp),
             Ok(resp) => {
-                let status = resp.status();
-                let headers = resp.headers();
-                let server_delay = retry_after(headers);
-                let honored = server_delay.is_none_or(|d| d <= policy.max_retry_after);
-                if !(can_retry && honored && should_retry(status, headers)) {
-                    return Err(read_status_error(provider, resp).await);
-                }
-                server_delay.unwrap_or_else(|| policy.backoff(retry))
+                let directive = should_retry(resp.headers());
+                let delay = retry_after(resp.headers());
+                let err = read_status_error(provider.clone(), resp).await;
+                let resend = directive.unwrap_or_else(|| err.is_transient());
+                (err, resend, delay)
             }
-            Err(err) if can_retry && !err.is_builder() => policy.backoff(retry),
-            Err(err) => return Err(transport(provider, err)),
+            Err(err) => {
+                let resend = !err.is_builder();
+                (transport(provider.clone(), err), resend, None)
+            }
         };
-        tokio::time::sleep(wait).await;
+        let honored = server_delay.is_none_or(|d| d <= policy.max_retry_after);
+        if !(resend && honored && retry < policy.max_retries) {
+            return Err(err);
+        }
+        tokio::time::sleep(server_delay.unwrap_or_else(|| policy.backoff(retry))).await;
         retry += 1;
     }
 }
 
 /// Wraps a transport failure.
-pub fn transport(provider: &'static str, err: reqwest::Error) -> LlmError {
+pub fn transport(provider: impl Into<Cow<'static, str>>, err: reqwest::Error) -> LlmError {
     LlmError::Transport {
-        provider,
+        provider: provider.into(),
         source: Box::new(err),
     }
 }
 
-/// Whether a failed response may be resent: the server's `x-should-retry`
-/// header when present, otherwise [`is_transient_status`].
-pub fn should_retry(status: StatusCode, headers: &HeaderMap) -> bool {
-    match headers
-        .get("x-should-retry")
-        .map(reqwest::header::HeaderValue::as_bytes)
-    {
-        Some(b"true") => true,
-        Some(b"false") => false,
-        _ => is_transient_status(status.as_u16()),
+/// The server's own word on resending a failed request: its
+/// `x-should-retry` header, when it sends one.
+pub fn should_retry(headers: &HeaderMap) -> Option<bool> {
+    match headers.get("x-should-retry")?.as_bytes() {
+        b"true" => Some(true),
+        b"false" => Some(false),
+        _ => None,
     }
 }
 
@@ -168,7 +170,7 @@ pub fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 }
 
 /// Reads a bounded prefix of an error response and classifies it.
-pub async fn read_status_error(provider: &'static str, mut resp: Response) -> LlmError {
+pub async fn read_status_error(provider: Cow<'static, str>, mut resp: Response) -> LlmError {
     let status = resp.status();
     let retry_after = retry_after(resp.headers());
     let mut body = Vec::new();
@@ -182,7 +184,7 @@ pub async fn read_status_error(provider: &'static str, mut resp: Response) -> Ll
     }
     let mut err = status_error(provider, status.as_u16(), retry_after, &body);
     if let LlmError::Status { request_id, .. } = &mut err {
-        *request_id = request_id_header(resp.headers());
+        *request_id = request_id_header(resp.headers()).map(Into::into);
     }
     err
 }
@@ -197,48 +199,58 @@ pub fn request_id_header(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Classifies an HTTP error: 401 and 403 become [`LlmError::Auth`], since
-/// no retry fixes a key or a missing model grant; everything else becomes
-/// [`LlmError::Status`].
+/// no retry fixes a key or a missing model grant, and so does any status
+/// whose code says the key is bad (some compatible servers send a 400);
+/// everything else becomes [`LlmError::Status`].
 ///
 /// The message is `{type}: {message}` from the
 /// `{"error": {"type", "message"}}` body that the Anthropic and `OpenAI`
 /// APIs send, or Gemini's `{"error": {"status", "message"}}`, or the body
-/// text when it has another shape. The type alone is also kept as `kind`.
+/// text when it has another shape. The type alone is also kept as `kind`,
+/// and a string `code` beside it as `code`.
 pub fn status_error(
-    provider: &'static str,
+    provider: impl Into<Cow<'static, str>>,
     status: u16,
     retry_after: Option<Duration>,
     body: &[u8],
 ) -> LlmError {
-    let (kind, message) = parse_error(body);
+    let provider = provider.into();
+    let ErrorBody {
+        kind,
+        code,
+        message,
+    } = parse_error(body);
     let message = match &kind {
         Some(kind) => format!("{kind}: {message}"),
         None => message,
     };
-    match status {
-        401 | 403 => LlmError::Auth { provider, message },
-        _ => LlmError::Status {
-            provider,
-            status,
-            message,
-            kind,
-            request_id: None,
-            retry_after,
-        },
+    let bad_key = matches!(
+        code.as_deref(),
+        Some("invalid_api_key" | "account_deactivated")
+    );
+    if bad_key || matches!(status, 401 | 403) {
+        return LlmError::Auth { provider, message };
+    }
+    LlmError::Status {
+        provider,
+        status,
+        message: message.into(),
+        kind,
+        code,
+        request_id: None,
+        retry_after,
     }
 }
 
-/// Extracts `{type}: {message}` from a JSON error body.
-pub fn error_message(body: &[u8]) -> String {
-    match parse_error(body) {
-        (Some(kind), message) => format!("{kind}: {message}"),
-        (None, message) => message,
-    }
+/// What an error body says.
+struct ErrorBody {
+    kind: Option<Box<str>>,
+    code: Option<Box<str>>,
+    message: String,
 }
 
-/// The error type and message of a JSON error body, or no type and the
-/// body text.
-fn parse_error(body: &[u8]) -> (Option<String>, String) {
+/// Reads a JSON error body; one of another shape is all message.
+fn parse_error(body: &[u8]) -> ErrorBody {
     #[derive(serde::Deserialize)]
     struct Envelope<'a> {
         #[serde(borrow)]
@@ -247,13 +259,16 @@ fn parse_error(body: &[u8]) -> (Option<String>, String) {
     #[derive(serde::Deserialize)]
     struct Detail<'a> {
         #[serde(default, rename = "type", borrow)]
-        kind: Option<std::borrow::Cow<'a, str>>,
-        /// Gemini's name for the type (`INVALID_ARGUMENT`); it also sends
-        /// a numeric `code`, ignored.
+        kind: Option<Cow<'a, str>>,
+        /// Gemini's name for the type (`INVALID_ARGUMENT`).
         #[serde(default, borrow)]
-        status: Option<std::borrow::Cow<'a, str>>,
+        status: Option<Cow<'a, str>>,
+        /// A string from `OpenAI`; Gemini and `OpenRouter` repeat the HTTP
+        /// status here as a number, which says nothing new.
         #[serde(default, borrow)]
-        message: Option<std::borrow::Cow<'a, str>>,
+        code: Option<&'a RawValue>,
+        #[serde(default, borrow)]
+        message: Option<Cow<'a, str>>,
     }
     match serde_json::from_slice::<Envelope<'_>>(body) {
         Ok(Envelope {
@@ -261,10 +276,19 @@ fn parse_error(body: &[u8]) -> (Option<String>, String) {
                 Detail {
                     kind,
                     status,
+                    code,
                     message: Some(message),
                 },
-        }) => (kind.or(status).map(Into::into), message.into_owned()),
-        _ => (None, String::from_utf8_lossy(body).trim().to_owned()),
+        }) => ErrorBody {
+            kind: kind.or(status).map(|s| s.into_owned().into()),
+            code: code.and_then(|raw| serde_json::from_str(raw.get()).ok()),
+            message: message.into_owned(),
+        },
+        _ => ErrorBody {
+            kind: None,
+            code: None,
+            message: String::from_utf8_lossy(body).trim().to_owned(),
+        },
     }
 }
 
@@ -307,16 +331,28 @@ mod tests {
     }
 
     #[test]
-    fn should_retry_header_overrides_status() {
-        let yes = headers(&[("x-should-retry", "true")]);
-        let no = headers(&[("x-should-retry", "false")]);
-        assert!(should_retry(StatusCode::BAD_REQUEST, &yes));
-        assert!(!should_retry(StatusCode::INTERNAL_SERVER_ERROR, &no));
-        assert!(should_retry(
-            StatusCode::TOO_MANY_REQUESTS,
-            &HeaderMap::new()
+    fn only_a_clear_should_retry_header_counts() {
+        for (value, want) in [("true", Some(true)), ("false", Some(false)), ("1", None)] {
+            assert_eq!(should_retry(&headers(&[("x-should-retry", value)])), want);
+        }
+        assert_eq!(should_retry(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn a_string_code_is_kept_and_a_numeric_one_is_not() {
+        let code = |body: &[u8]| match status_error("openai", 400, None, body) {
+            LlmError::Status { code, .. } => code,
+            other => panic!("{other:?}"),
+        };
+        let openai = br#"{"error":{"message":"m","type":"invalid_request_error","param":null,"code":"context_length_exceeded"}}"#;
+        assert_eq!(code(openai).as_deref(), Some("context_length_exceeded"));
+        assert_eq!(code(br#"{"error":{"message":"m","code":400}}"#), None);
+        assert_eq!(code(br#"{"error":{"message":"m","code":null}}"#), None);
+        let bad_key = br#"{"error":{"message":"m","code":"invalid_api_key"}}"#;
+        assert!(matches!(
+            status_error("openai", 400, None, bad_key),
+            LlmError::Auth { .. }
         ));
-        assert!(!should_retry(StatusCode::NOT_FOUND, &HeaderMap::new()));
     }
 
     #[test]
@@ -330,7 +366,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(status, 429);
-                assert_eq!(message, "rate_limit_error: slow down");
+                assert_eq!(&*message, "rate_limit_error: slow down");
                 assert_eq!(retry_after, Some(Duration::from_secs(1)));
             }
             other => panic!("{other:?}"),
@@ -346,7 +382,7 @@ mod tests {
         let body = br#"{"error":{"code":400,"message":"bad field","status":"INVALID_ARGUMENT"}}"#;
         match status_error("gemini", 400, None, body) {
             LlmError::Status { message, kind, .. } => {
-                assert_eq!(message, "INVALID_ARGUMENT: bad field");
+                assert_eq!(&*message, "INVALID_ARGUMENT: bad field");
                 assert_eq!(kind.as_deref(), Some("INVALID_ARGUMENT"));
             }
             other => panic!("{other:?}"),

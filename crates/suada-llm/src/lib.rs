@@ -6,9 +6,13 @@
 //! - [`stream`]: small stream adapters.
 //! - `fake` (feature `fake`): `ScriptedProvider`, a deterministic provider
 //!   for tests.
+//! - `call` (feature `http`): one streaming call, from request body to
+//!   deltas, for provider crates.
 //! - `http` (feature `http`): send-with-retry and HTTP error
 //!   classification for provider crates built on `reqwest`.
 
+#[cfg(feature = "http")]
+pub mod call;
 #[cfg(feature = "fake")]
 pub mod fake;
 #[cfg(feature = "http")]

@@ -1,5 +1,6 @@
 //! The contract between the agent loop and model backends.
 
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::future::poll_fn;
 use std::num::NonZeroU32;
@@ -132,14 +133,22 @@ impl<P: LlmProvider + ?Sized> LlmProvider for Box<P> {
 /// read the tool calls already in the conversation and a cached prompt
 /// prefix stays valid; it only may not call one. A provider without the
 /// option ignores it, so a caller must still handle tool calls it gets back.
+///
+/// The forcing choices fit a request made outside the loop, one whose
+/// answer is the tool call. Not every model takes them: the newest Claude
+/// models answer with an HTTP 400, and some compatible servers ignore them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum ToolChoice {
+pub enum ToolChoice<'a> {
     /// The model decides.
     #[default]
     Auto,
     /// The model must answer without calling a tool.
     None,
+    /// The model must call at least one tool.
+    Required,
+    /// The model must call the tool of this name.
+    Tool(&'a str),
 }
 
 /// Everything a provider needs for one call. Borrowed, so building a
@@ -152,7 +161,7 @@ pub struct GenerateRequest<'a> {
     /// Tools the model may call.
     pub tools: &'a [ToolSpec],
     /// Whether the model may call [`tools`](Self::tools) on this request.
-    pub tool_choice: ToolChoice,
+    pub tool_choice: ToolChoice<'a>,
     /// Constrain the answer to a JSON schema.
     pub structured_output: Option<&'a StructuredOutput>,
     /// Extended-reasoning budget in tokens. Providers map it to their own
@@ -193,7 +202,7 @@ impl<'a> GenerateRequest<'a> {
 
     /// Sets whether the model may call the tools.
     #[must_use]
-    pub const fn with_tool_choice(mut self, choice: ToolChoice) -> Self {
+    pub const fn with_tool_choice(mut self, choice: ToolChoice<'a>) -> Self {
         self.tool_choice = choice;
         self
     }
@@ -434,7 +443,7 @@ pub enum LlmError {
     #[error("{provider}: authentication or configuration failed: {message}")]
     Auth {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// Provider's explanation.
         message: String,
     },
@@ -444,7 +453,7 @@ pub enum LlmError {
     )]
     Incomplete {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// The provider's own stop reason, verbatim.
         reason: String,
         /// Provider-neutral classification to route on.
@@ -462,7 +471,7 @@ pub enum LlmError {
     #[error("{provider}: message carries a media part this provider cannot render: {detail}")]
     UnrenderablePart {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// Which part and why.
         detail: String,
     },
@@ -472,7 +481,7 @@ pub enum LlmError {
     #[error("{provider}: request cannot be built: {detail}")]
     InvalidRequest {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// What is wrong and where.
         detail: String,
     },
@@ -480,19 +489,22 @@ pub enum LlmError {
     #[error("{provider}: HTTP {status}: {message}")]
     Status {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// HTTP status code.
         status: u16,
         /// Response body or error message.
-        message: String,
+        message: Box<str>,
         /// The API's own error type, to route on without reading
         /// `message`: `overloaded_error`, `rate_limit_error`,
         /// `invalid_request_error` (Anthropic, `OpenAI`), `INVALID_ARGUMENT`
         /// (Gemini). `None` when the body did not say.
-        kind: Option<String>,
+        kind: Option<Box<str>>,
+        /// The API's code within that type, when it sends one:
+        /// `context_length_exceeded`, `model_not_found` (`OpenAI`).
+        code: Option<Box<str>>,
         /// The provider's ID for the request, from its response headers:
         /// what its support asks for.
-        request_id: Option<String>,
+        request_id: Option<Box<str>>,
         /// Server's `Retry-After`, when sent.
         retry_after: Option<Duration>,
     },
@@ -503,7 +515,7 @@ pub enum LlmError {
     #[error("{provider}: response breaks the protocol")]
     Protocol {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// What could not be read.
         source: Box<dyn StdError + Send + Sync>,
     },
@@ -511,7 +523,7 @@ pub enum LlmError {
     #[error("{provider}: request did not complete")]
     Transport {
         /// Adapter name.
-        provider: &'static str,
+        provider: Cow<'static, str>,
         /// Underlying error.
         source: Box<dyn StdError + Send + Sync>,
     },
@@ -521,6 +533,8 @@ impl LlmError {
     /// Whether sending the same request again may succeed: a transport
     /// failure, or an HTTP status that signals a passing condition (408,
     /// 409, 429, and 5xx, which includes Anthropic's 529 "overloaded").
+    /// A 429 whose type or code says the account is out of credit is not
+    /// one: it clears when someone pays, not when a caller waits.
     ///
     /// Everything else fails the same way on every attempt: credentials, a
     /// malformed request, an unrenderable part, a content-policy stop. A
@@ -528,7 +542,12 @@ impl LlmError {
     /// answer, so the fix is a larger cap, not a retry.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Status { status, .. } => is_transient_status(*status),
+            Self::Status {
+                status, kind, code, ..
+            } => {
+                let spent = |s: &Option<Box<str>>| s.as_deref().is_some_and(is_out_of_credit);
+                is_transient_status(*status) && !spent(kind) && !spent(code)
+            }
             Self::Transport { .. } => true,
             Self::Auth { .. }
             | Self::Incomplete { .. }
@@ -547,7 +566,7 @@ impl LlmError {
     }
 
     /// The adapter that failed.
-    pub const fn provider(&self) -> &'static str {
+    pub fn provider(&self) -> &str {
         match self {
             Self::Auth { provider, .. }
             | Self::Incomplete { provider, .. }
@@ -564,6 +583,18 @@ impl LlmError {
 /// Conflict, 429 Too Many Requests, and every 5xx.
 pub const fn is_transient_status(status: u16) -> bool {
     matches!(status, 408 | 409 | 429) || status >= 500
+}
+
+/// `OpenAI`'s error types and codes for a spent balance or limit, which
+/// come with a 429 like a rate limit does.
+fn is_out_of_credit(code: &str) -> bool {
+    matches!(
+        code,
+        "insufficient_quota"
+            | "credit_balance_exhausted"
+            | "project_spend_limit_exceeded"
+            | "organization_spend_limit_exceeded"
+    )
 }
 
 #[cfg(test)]
@@ -624,7 +655,7 @@ mod tests {
         let provider = Scripted::new(vec![
             Ok(Delta::Text("partial".into())),
             Err(LlmError::Incomplete {
-                provider: "fake",
+                provider: "fake".into(),
                 reason: "max_tokens".into(),
                 kind: IncompleteKind::Truncated,
                 max_tokens: Some(1024),
@@ -646,7 +677,7 @@ mod tests {
     #[test]
     fn transport_error_does_not_repeat_its_source() {
         let err = LlmError::Transport {
-            provider: "fake",
+            provider: "fake".into(),
             source: "connection reset".into(),
         };
         assert_eq!(err.to_string(), "fake: request did not complete");
@@ -659,10 +690,11 @@ mod tests {
     #[test]
     fn transient_errors_are_status_and_transport_only() {
         let status = |status| LlmError::Status {
-            provider: "fake",
+            provider: "fake".into(),
             status,
-            message: String::new(),
+            message: "".into(),
             kind: None,
+            code: None,
             request_id: None,
             retry_after: Some(Duration::from_secs(2)),
         };
@@ -673,8 +705,13 @@ mod tests {
             assert!(!status(code).is_transient(), "{code}");
         }
         assert_eq!(status(429).retry_after(), Some(Duration::from_secs(2)));
+        let mut spent = status(429);
+        if let LlmError::Status { code, .. } = &mut spent {
+            *code = Some("insufficient_quota".into());
+        }
+        assert!(!spent.is_transient(), "waiting does not refill an account");
         let auth = LlmError::Auth {
-            provider: "fake",
+            provider: "fake".into(),
             message: String::new(),
         };
         assert!(!auth.is_transient());
@@ -689,5 +726,12 @@ mod tests {
             .with_structured_output(true);
         let text = LlmCapabilities::NONE.with_structured_output(true);
         assert_eq!(full.intersect(text), text);
+    }
+
+    /// P7: every `Result` a host or the loop passes around carries this
+    /// enum, and clippy flags an `Err` of 128 bytes; callers wrap it once.
+    #[test]
+    fn error_size_is_budgeted() {
+        assert!(size_of::<LlmError>() <= 112, "{}", size_of::<LlmError>());
     }
 }
