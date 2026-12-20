@@ -17,6 +17,7 @@ categories = ["artificial-intelligence", "asynchronous"]
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23"
 bytes = { version = "1.10", features = ["serde"] }
+gcp_auth = "0.13.1"
 divan = "0.1.21"
 fastrand = "2.3"
 futures-core = "0.3"
@@ -40,6 +41,7 @@ suada-core = { path = "crates/suada-core", version = "0.0.0" }
 suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
 suada-llm = { path = "crates/suada-llm", version = "0.0.0" }
 suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
+suada-gemini = { path = "crates/suada-gemini", version = "0.0.0" }
 suada-openai = { path = "crates/suada-openai", version = "0.0.0" }
 suada-history = { path = "crates/suada-history", version = "0.0.0" }
 suada-memory = { path = "crates/suada-memory", version = "0.0.0" }

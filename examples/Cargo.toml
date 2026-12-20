@@ -19,7 +19,7 @@ futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-suada = { path = "../crates/suada", features = ["fake", "file", "mcp", "openai"] }
+suada = { path = "../crates/suada", features = ["fake", "file", "gemini", "mcp", "openai"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [[example]]
@@ -49,6 +49,10 @@ path = "subagents.rs"
 [[example]]
 name = "openai_compat"
 path = "openai_compat.rs"
+
+[[example]]
+name = "gemini"
+path = "gemini.rs"
 
 [lints]
 workspace = true

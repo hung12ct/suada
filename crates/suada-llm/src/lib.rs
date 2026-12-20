@@ -1,5 +1,7 @@
 //! Provider-neutral LLM plumbing for suada.
 //!
+//! - [`analyze`]: [`Analyzer`], a [`MediaAnalyzer`](suada_core::MediaAnalyzer)
+//!   over any provider that takes images.
 //! - [`router`]: [`Router`], a provider that picks a member
 //!   per request by rules over the conversation.
 //! - [`sse`]: an incremental, allocation-light `text/event-stream` decoder.
@@ -11,6 +13,7 @@
 //! - `http` (feature `http`): send-with-retry and HTTP error
 //!   classification for provider crates built on `reqwest`.
 
+pub mod analyze;
 #[cfg(feature = "http")]
 pub mod call;
 #[cfg(feature = "fake")]
@@ -21,4 +24,5 @@ pub mod router;
 pub mod sse;
 pub mod stream;
 
+pub use analyze::Analyzer;
 pub use router::Router;

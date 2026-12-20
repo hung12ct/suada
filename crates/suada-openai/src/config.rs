@@ -13,7 +13,7 @@ use suada_core::{GenerateRequest, LlmError};
 use suada_llm::call::{Endpoint, default_client};
 use suada_llm::http::RetryPolicy;
 
-use crate::{OpenAi, OpenAiEmbedder};
+use crate::{OpenAi, OpenAiEmbedder, OpenAiTranscriber};
 
 /// Model used when none is set: `OpenAI`'s own pick for everyday work and
 /// agents at scale. Like the other larger GPT-6 models, it takes tools only
@@ -571,6 +571,24 @@ impl OpenAiBuilder {
             self.endpoint("embeddings", os_env)?,
             model,
         ))
+    }
+
+    /// Builds a [`Transcriber`](suada_core::audio::Transcriber) for `model`
+    /// ([`DEFAULT_TRANSCRIPTION_MODEL`](crate::DEFAULT_TRANSCRIPTION_MODEL)
+    /// for `OpenAI`) from the connection settings, as
+    /// [`build_embedder`](Self::build_embedder) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`build_embedder`](Self::build_embedder).
+    pub fn build_transcriber(self, model: impl Into<String>) -> Result<OpenAiTranscriber, Error> {
+        let model = model.into();
+        if model.is_empty() {
+            return Err(Error::MissingModel);
+        }
+        let official = self.official;
+        let endpoint = self.endpoint("audio/transcriptions", os_env)?;
+        Ok(OpenAiTranscriber::new(endpoint, model, official))
     }
 
     fn endpoint(self, path: &str, env: fn(&str) -> Option<String>) -> Result<Endpoint, Error> {

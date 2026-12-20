@@ -1,12 +1,14 @@
 //! Core types shared by every suada crate: conversation [`Message`]s,
 //! streamed [`event::Event`]s, the [`LlmProvider`] contract that
-//! provider crates implement, and the [`memory::NoteStore`] contract for
+//! provider crates implement, the [`audio::Transcriber`] contract for
+//! speech to text, and the [`memory::NoteStore`] contract for
 //! long-term memory backends.
 //!
 //! The JSON encodings of [`Message`], [`Session`] and [`event::Event`] match
 //! the Go reference implementation (gopheragent), so stored history and SSE
 //! streams are interchangeable between the two.
 
+pub mod audio;
 pub mod event;
 mod llm;
 pub mod memory;
@@ -19,7 +21,8 @@ mod wire;
 
 pub use llm::{
     BoxFuture, BoxStream, Delta, Embedder, GenerateRequest, IncompleteKind, LlmCapabilities,
-    LlmError, LlmProvider, LlmResult, StructuredOutput, ToolChoice, ToolSpec, is_transient_status,
+    LlmError, LlmProvider, LlmResult, MediaAnalyzer, StructuredOutput, ToolChoice, ToolSpec,
+    is_transient_status,
 };
 pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,
@@ -40,6 +43,8 @@ mod tests {
         check::<crate::Session>();
         check::<crate::event::Event>();
         check::<crate::LlmError>();
+        check::<crate::audio::TranscribeError>();
+        check::<std::sync::Arc<dyn crate::audio::Transcriber>>();
         check::<crate::SessionError>();
         check::<crate::memory::MemoryError>();
         check::<std::sync::Arc<dyn crate::memory::NoteStore>>();

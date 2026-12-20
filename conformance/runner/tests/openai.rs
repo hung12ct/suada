@@ -548,3 +548,125 @@ async fn embeddings_come_back_in_order() {
     assert_eq!(log[0].body, want);
     assert!(!log[0].headers.iter().any(|(k, _)| k == "authorization"));
 }
+
+/// The text fields of a multipart body, by name, and its file part's head.
+fn form_fields(body: &Value) -> (Vec<(String, String)>, String) {
+    let text = body.as_str().unwrap();
+    let mut fields = Vec::new();
+    let mut file = String::new();
+    for part in text.split("--").skip(1) {
+        let Some((head, value)) = part.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let name = head
+            .split("name=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next());
+        match name {
+            Some("file") => head.clone_into(&mut file),
+            Some(name) => fields.push((name.to_owned(), value.trim_end().to_owned())),
+            None => {}
+        }
+    }
+    (fields, file)
+}
+
+#[tokio::test]
+async fn a_transcription_uploads_one_form_and_reads_timings() {
+    use suada_core::audio::{Clip, TranscribeError, TranscribeOptions, Transcriber};
+
+    let verbose = json!({"text": " hi there ", "language": "english", "duration": 1.5,
+        "segments": [{"id": 0, "start": 0.0, "end": 1.5, "text": " hi there"}]});
+    let busy = json!({"status": 503, "body": "{}"});
+    let ok = json!({"status": 200, "body": verbose.to_string()});
+    let (url, log) = stub(vec![busy, ok]).await;
+    let transcriber = OpenAi::compat("local", format!("{url}/v1"))
+        .retry(
+            suada_openai::RetryPolicy::default()
+                .with_max_retries(1)
+                .with_backoff(std::time::Duration::ZERO, std::time::Duration::ZERO),
+        )
+        .build_transcriber("whisper-large-v3")
+        .unwrap();
+    let clip = Clip::new("audio/webm;codecs=opus", vec![7_u8; 300]);
+    let options = TranscribeOptions {
+        language: Some("en".into()),
+        prompt: Some("Rust".into()),
+    };
+    let got = transcriber.transcribe(&clip, &options).await.unwrap();
+    assert_eq!(got.text, "hi there");
+    assert_eq!(got.segments.len(), 1);
+    assert_eq!(got.duration, Some(std::time::Duration::from_millis(1500)));
+
+    let log = log.lock().unwrap().clone();
+    assert_eq!(log.len(), 2, "retried once");
+    let sent = &log[1];
+    assert_eq!(sent.path, "/v1/audio/transcriptions");
+    let types: Vec<_> = sent
+        .headers
+        .iter()
+        .filter(|(k, _)| k == "content-type")
+        .collect();
+    assert_eq!(types.len(), 1, "{types:?}");
+    assert!(types[0].1.starts_with("multipart/form-data; boundary="));
+    let (fields, file) = form_fields(&sent.body);
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(field("model"), Some("whisper-large-v3"));
+    assert_eq!(field("response_format"), Some("verbose_json"));
+    assert_eq!(field("timestamp_granularities[]"), Some("segment"));
+    assert_eq!(field("language"), Some("en"));
+    assert_eq!(field("prompt"), Some("Rust"));
+    assert!(file.contains("filename=\"clip.webm\""), "{file}");
+    assert!(file.contains("audio/webm"), "{file}");
+    assert!(
+        sent.body.as_str().unwrap().contains(&"\u{7}".repeat(300)),
+        "the clip whole"
+    );
+
+    // OpenAI itself: its own field names and limits, checked before upload.
+    let (url, log) = stub(vec![json!({"status": 200, "body": r#"{"text":"ok"}"#})]).await;
+    let openai = || {
+        OpenAi::builder()
+            .api_key("k")
+            .base_url(format!("{url}/v1"))
+            .build_transcriber(suada_openai::DEFAULT_TRANSCRIPTION_MODEL)
+            .unwrap()
+    };
+    let aac = openai()
+        .transcribe(&Clip::new("audio/aac", "x"), &options)
+        .await;
+    assert!(matches!(
+        aac,
+        Err(TranscribeError::UnsupportedFormat {
+            backend: Some(_),
+            ..
+        })
+    ));
+    let huge = Clip::new("audio/wav", vec![0_u8; (25 << 20) + 1]);
+    let huge = openai().transcribe(&huge, &options).await;
+    assert!(matches!(huge, Err(TranscribeError::TooLarge { .. })));
+    // The limit counts the whole request, so a clip just under 25 MiB is
+    // refused too: the form around it would pass the limit.
+    let edge = Clip::new("audio/wav", vec![0_u8; (25 << 20) - 100]);
+    let edge = openai().transcribe(&edge, &options).await;
+    assert!(
+        matches!(edge, Err(TranscribeError::TooLarge { limit, .. }) if limit < (25 << 20) - 4096),
+        "{edge:?}"
+    );
+    let empty = openai()
+        .transcribe(&Clip::new("audio/wav", ""), &options)
+        .await;
+    assert!(matches!(empty, Err(TranscribeError::NoAudio)));
+    let got = openai().transcribe(&clip, &options).await.unwrap();
+    assert_eq!(got, suada_core::audio::Transcript::new("ok"));
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 1, "nothing refused was sent");
+    let (fields, _) = form_fields(&log[0].body);
+    let names: Vec<_> = fields.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names, ["model", "response_format", "languages[]", "prompt"]);
+}

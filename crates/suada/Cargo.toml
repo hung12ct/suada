@@ -16,6 +16,10 @@ categories.workspace = true
 anthropic = ["dep:suada-anthropic"]
 # OpenAI and compatible endpoints, as `suada::openai`.
 openai = ["dep:suada-openai"]
+# Google Gemini, on the Gemini API or Vertex AI, as `suada::gemini`.
+gemini = ["dep:suada-gemini"]
+# Vertex AI with Application Default Credentials.
+gemini-adc = ["gemini", "suada-gemini/adc"]
 # Tools of Model Context Protocol servers, as `suada::mcp`. The transports:
 # a child process (`mcp-stdio`), streamable HTTP (`mcp-http`).
 mcp = ["dep:suada-mcp"]
@@ -40,6 +44,7 @@ suada-llm.workspace = true
 suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
+suada-gemini = { workspace = true, optional = true }
 suada-mcp = { workspace = true, optional = true }
 suada-openai = { workspace = true, optional = true }
 

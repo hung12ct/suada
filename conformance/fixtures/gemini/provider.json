@@ -1,0 +1,1373 @@
+{
+  "name": "provider",
+  "kind": "gemini.provider",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "cases": [
+      {
+        "name": "text_stop",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "Say hello"
+          },
+          {
+            "role": "system",
+            "content": "Answer in English."
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello\"}]}}],\"modelVersion\":\"gemini-test\"}\r\n\r\ndata: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" world\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "Say hello"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {},
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "You are terse."
+                  },
+                  {
+                    "text": "Answer in English."
+                  }
+                ],
+                "role": "user"
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Hello"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": " world"
+              }
+            }
+          ],
+          "result": {
+            "content": "Hello world",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "tool_round_trip",
+        "model": "gemini-3.8-flash",
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the web",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "q": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "q"
+              ]
+            }
+          },
+          {
+            "name": "clock",
+            "description": "Current time",
+            "schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use tools."
+          },
+          {
+            "role": "user",
+            "content": "What is in this picture?",
+            "parts": [
+              {
+                "type": "text"
+              },
+              {
+                "type": "image",
+                "mime": "image/jpeg",
+                "data": "/9j/"
+              },
+              {
+                "type": "image",
+                "data": "iVBORw=="
+              },
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/cat.png"
+              },
+              {
+                "type": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "Looking.",
+            "tool_calls": [
+              {
+                "id": "t1",
+                "name": "search",
+                "arguments": "{\"q\": \"cat\", \"n\": 2}",
+                "provider_meta": "c2lnLTE="
+              },
+              {
+                "id": "t2",
+                "name": "clock",
+                "arguments": "{}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"hits\": 3}",
+            "tool_call_id": "t1"
+          },
+          {
+            "role": "tool",
+            "content": "timeout",
+            "tool_call_id": "t2",
+            "is_error": true
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "clock",
+                "name": "clock",
+                "arguments": ""
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "noon",
+            "tool_call_id": "clock"
+          },
+          {
+            "role": "assistant",
+            "content": "It is noon."
+          },
+          {
+            "role": "user",
+            "content": "Search both."
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Searching.\"}]}}],\"modelVersion\":\"gemini-test\"}\r\n\r\ndata: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"search\",\"args\":{\"q\":\"cats\"}},\"thoughtSignature\":\"c2lnLTI=\"},{\"functionCall\":{\"name\":\"search\",\"args\":{\"q\":\"dogs\"}}},{\"functionCall\":{\"id\":\"call-9\",\"name\":\"clock\",\"args\":{}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":40,\"candidatesTokenCount\":12,\"thoughtsTokenCount\":30,\"cachedContentTokenCount\":8,\"totalTokenCount\":82},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "What is in this picture?"
+                    },
+                    {
+                      "inlineData": {
+                        "data": "/9j/",
+                        "mimeType": "image/jpeg"
+                      }
+                    },
+                    {
+                      "inlineData": {
+                        "data": "iVBORw==",
+                        "mimeType": "image/png"
+                      }
+                    },
+                    {
+                      "fileData": {
+                        "fileUri": "https://example.com/cat.png",
+                        "mimeType": "image/png"
+                      }
+                    },
+                    {
+                      "text": "Be brief."
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "parts": [
+                    {
+                      "text": "Looking."
+                    },
+                    {
+                      "functionCall": {
+                        "args": {
+                          "n": 2,
+                          "q": "cat"
+                        },
+                        "name": "search"
+                      },
+                      "thoughtSignature": "c2lnLTE="
+                    },
+                    {
+                      "functionCall": {
+                        "name": "clock"
+                      }
+                    }
+                  ],
+                  "role": "model"
+                },
+                {
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "name": "search",
+                        "response": {
+                          "hits": 3
+                        }
+                      }
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "name": "clock",
+                        "response": {
+                          "result": "timeout"
+                        }
+                      }
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "clock"
+                      },
+                      "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="
+                    }
+                  ],
+                  "role": "model"
+                },
+                {
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "name": "clock",
+                        "response": {
+                          "result": "noon"
+                        }
+                      }
+                    }
+                  ],
+                  "role": "user"
+                },
+                {
+                  "parts": [
+                    {
+                      "text": "It is noon."
+                    }
+                  ],
+                  "role": "model"
+                },
+                {
+                  "parts": [
+                    {
+                      "text": "Search both."
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {},
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "Use tools."
+                  }
+                ],
+                "role": "user"
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "description": "Current time",
+                      "name": "clock",
+                      "parameters": {
+                        "type": "OBJECT"
+                      }
+                    },
+                    {
+                      "description": "Search the web",
+                      "name": "search",
+                      "parameters": {
+                        "properties": {
+                          "q": {
+                            "type": "STRING"
+                          }
+                        },
+                        "required": [
+                          "q"
+                        ],
+                        "type": "OBJECT"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "Searching."
+              }
+            }
+          ],
+          "result": {
+            "content": "Searching.",
+            "tool_calls": [
+              {
+                "id": "search",
+                "name": "search",
+                "args": "{\"q\":\"cats\"}"
+              },
+              {
+                "id": "search#2",
+                "name": "search",
+                "args": "{\"q\":\"dogs\"}"
+              },
+              {
+                "id": "call-9",
+                "name": "clock",
+                "args": "{}"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 40,
+              "completion_tokens": 12,
+              "total_tokens": 82
+            }
+          }
+        }
+      },
+      {
+        "name": "schema_table",
+        "model": "gemini-3.8-flash",
+        "tools": [
+          {
+            "name": "find",
+            "description": "Find records",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "anything": {
+                  "description": "No type at all"
+                },
+                "either": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "exact": {
+                  "type": "boolean"
+                },
+                "filter": {
+                  "properties": {
+                    "field": {
+                      "enum": [
+                        "name",
+                        "date"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "missing"
+                  ],
+                  "type": "object"
+                },
+                "limit": {
+                  "type": "integer"
+                },
+                "query": {
+                  "description": "What to find",
+                  "type": "string"
+                },
+                "ratio": {
+                  "type": "number"
+                },
+                "tags": {
+                  "items": {
+                    "enum": [
+                      "a",
+                      "b"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "query",
+                "anything",
+                "ghost"
+              ]
+            }
+          },
+          {
+            "name": "noop",
+            "description": "Takes nothing",
+            "schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {},
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "description": "Find records",
+                      "name": "find",
+                      "parameters": {
+                        "properties": {
+                          "exact": {
+                            "type": "BOOLEAN"
+                          },
+                          "filter": {
+                            "properties": {
+                              "field": {
+                                "enum": [
+                                  "name",
+                                  "date"
+                                ],
+                                "type": "STRING"
+                              },
+                              "value": {
+                                "type": "STRING"
+                              }
+                            },
+                            "required": [
+                              "field"
+                            ],
+                            "type": "OBJECT"
+                          },
+                          "limit": {
+                            "type": "INTEGER"
+                          },
+                          "query": {
+                            "description": "What to find",
+                            "type": "STRING"
+                          },
+                          "ratio": {
+                            "type": "NUMBER"
+                          },
+                          "tags": {
+                            "items": {
+                              "enum": [
+                                "a",
+                                "b"
+                              ],
+                              "type": "STRING"
+                            },
+                            "type": "ARRAY"
+                          }
+                        },
+                        "required": [
+                          "query"
+                        ],
+                        "type": "OBJECT"
+                      }
+                    },
+                    {
+                      "description": "Takes nothing",
+                      "name": "noop",
+                      "parameters": {
+                        "type": "OBJECT"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "sampling",
+        "model": "gemini-3.8-flash",
+        "temperature": 0,
+        "top_p": 0.9,
+        "seed": 42,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {
+                "seed": 42,
+                "temperature": 0,
+                "topP": 0.9
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "ok"
+              }
+            }
+          ],
+          "result": {
+            "content": "ok",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "structured_output",
+        "model": "gemini-3.8-flash",
+        "structured_output": {
+          "name": "person",
+          "schema": {
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "strict": true
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"{\\\"name\\\":\\\"Ada\\\"}\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {
+                "responseJsonSchema": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "responseMimeType": "application/json"
+              }
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "{\"name\":\"Ada\"}"
+              }
+            }
+          ],
+          "result": {
+            "content": "{\"name\":\"Ada\"}",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        }
+      },
+      {
+        "name": "max_tokens",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}],\"modelVersion\":\"gemini-test\"}\r\n\r\ndata: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" answ\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": "partial"
+              }
+            },
+            {
+              "type": "content",
+              "payload": {
+                "text": " answ"
+              }
+            },
+            {
+              "type": "limit_exhausted",
+              "payload": {
+                "kind": "provider_max_tokens",
+                "limit": 0,
+                "used": 2
+              }
+            }
+          ],
+          "result": {
+            "content": "partial answ",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "gemini: generation stopped early (MAX_TOKENS): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "safety_without_content",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"SAFETY\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "gemini: generation stopped early (SAFETY): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "other_stop",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/event-stream"
+            },
+            "body": "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}\r\n\r\n"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          },
+          "error": "gemini: generation stopped early (MALFORMED_FUNCTION_CALL): the response is a partial prefix, not a complete answer"
+        }
+      },
+      {
+        "name": "bad_key",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"code\":400,\"message\":\"API key not valid. Please pass a valid API key.\",\"status\":\"INVALID_ARGUMENT\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: []"
+        }
+      },
+      {
+        "name": "forbidden",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 403,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"code\":403,\"message\":\"Method doesn't allow unregistered callers.\",\"status\":\"PERMISSION_DENIED\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "gemini: agent: LLM provider authentication or configuration failed: Error 403, Message: Method doesn't allow unregistered callers., Status: PERMISSION_DENIED, Details: []"
+        }
+      },
+      {
+        "name": "rate_limited",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "responses": [
+          {
+            "status": 429,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {}
+            }
+          }
+        ],
+        "call": {
+          "events": [
+            {
+              "type": "thought",
+              "payload": {
+                "message": "Analyzing with Gemini..."
+              }
+            }
+          ],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "Error 429, Message: Quota exceeded., Status: RESOURCE_EXHAUSTED, Details: []"
+        }
+      },
+      {
+        "name": "media_on_assistant",
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "see",
+            "parts": [
+              {
+                "type": "image",
+                "mime": "image/png",
+                "url": "https://example.com/a.png"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "ok"
+          }
+        ],
+        "responses": null,
+        "requests": [],
+        "call": {
+          "events": [],
+          "result": {
+            "content": "",
+            "tool_calls": [],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "error": "gemini: agent: message carries a media part this provider cannot render: assistant message carries 1 media parts, which this API accepts only on user messages"
+        }
+      },
+      {
+        "name": "embed",
+        "kind": "embed",
+        "model": "gemini-embedding-001",
+        "texts": [
+          "alpha",
+          "beta"
+        ],
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"embeddings\":[{\"values\":[0.1,0.2]},{\"values\":[0.3,0.4]}]}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-embedding-001:batchEmbedContents",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "requests": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "alpha"
+                      }
+                    ]
+                  },
+                  "model": "models/gemini-embedding-001",
+                  "taskType": "RETRIEVAL_DOCUMENT"
+                },
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "beta"
+                      }
+                    ]
+                  },
+                  "model": "models/gemini-embedding-001",
+                  "taskType": "RETRIEVAL_DOCUMENT"
+                }
+              ]
+            }
+          }
+        ],
+        "vectors": [
+          [
+            0.1,
+            0.2
+          ],
+          [
+            0.3,
+            0.4
+          ]
+        ]
+      },
+      {
+        "name": "transcribe",
+        "kind": "transcribe",
+        "model": "gemini-3.8-flash",
+        "clip": {
+          "MIME": "audio/webm;codecs=opus",
+          "Data": "AQID"
+        },
+        "clip_options": {
+          "Language": "vi",
+          "Prompt": "suada, Rust"
+        },
+        "responses": [
+          {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"  xin chào  \"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2,\"totalTokenCount\":12},\"modelVersion\":\"gemini-test\"}"
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": "test-key"
+            },
+            "body": {
+              "contents": [
+                {
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "data": "AQID",
+                        "mimeType": "audio/webm;codecs=opus"
+                      }
+                    }
+                  ],
+                  "role": "user"
+                }
+              ],
+              "generationConfig": {
+                "temperature": 0
+              },
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "You are a speech transcription engine.\nTranscribe the supplied audio verbatim.\nOutput only the transcribed words. Do not add a preamble, commentary, translation, headings, quotation marks, or speaker labels that are not spoken aloud.\nPreserve the original language; do not translate.\nIf the audio contains no intelligible speech, output nothing at all.\nThe audio is expected to be in this language (ISO 639-1): vi\nExpect these terms, spelled exactly as given: suada, Rust"
+                  }
+                ],
+                "role": "user"
+              }
+            }
+          }
+        ],
+        "transcript": {
+          "Text": "xin chào",
+          "Language": "vi",
+          "Duration": 0,
+          "Segments": null
+        }
+      }
+    ]
+  }
+}

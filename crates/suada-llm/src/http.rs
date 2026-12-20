@@ -226,7 +226,7 @@ pub fn status_error(
     };
     let bad_key = matches!(
         code.as_deref(),
-        Some("invalid_api_key" | "account_deactivated")
+        Some("invalid_api_key" | "account_deactivated" | "API_KEY_INVALID")
     );
     if bad_key || matches!(status, 401 | 403) {
         return LlmError::Auth { provider, message };
@@ -269,6 +269,12 @@ fn parse_error(body: &[u8]) -> ErrorBody {
         code: Option<&'a RawValue>,
         #[serde(default, borrow)]
         message: Option<Cow<'a, str>>,
+        /// Google's `google.rpc` details; an `ErrorInfo` names the reason
+        /// (`API_KEY_INVALID`), which stands in for a string `code`.
+        /// Read leniently: another server's `details` (`null`, text) must
+        /// not cost the rest of the body.
+        #[serde(default, borrow)]
+        details: Option<&'a RawValue>,
     }
     match serde_json::from_slice::<Envelope<'_>>(body) {
         Ok(Envelope {
@@ -278,10 +284,13 @@ fn parse_error(body: &[u8]) -> ErrorBody {
                     status,
                     code,
                     message: Some(message),
+                    details,
                 },
         }) => ErrorBody {
             kind: kind.or(status).map(|s| s.into_owned().into()),
-            code: code.and_then(|raw| serde_json::from_str(raw.get()).ok()),
+            code: code
+                .and_then(|raw| serde_json::from_str::<Box<str>>(raw.get()).ok())
+                .or_else(|| google_reason(details?)),
             message: message.into_owned(),
         },
         _ => ErrorBody {
@@ -290,6 +299,21 @@ fn parse_error(body: &[u8]) -> ErrorBody {
             message: String::from_utf8_lossy(body).trim().to_owned(),
         },
     }
+}
+
+/// The first `reason` among Google's `google.rpc` details, skipping any
+/// entry that is not an object.
+fn google_reason(details: &RawValue) -> Option<Box<str>> {
+    #[derive(serde::Deserialize)]
+    struct GoogleDetail<'a> {
+        #[serde(default, borrow)]
+        reason: Option<Cow<'a, str>>,
+    }
+    let entries: Vec<&RawValue> = serde_json::from_str(details.get()).ok()?;
+    entries.into_iter().find_map(|entry| {
+        let detail: GoogleDetail<'_> = serde_json::from_str(entry.get()).ok()?;
+        detail.reason.map(|r| r.into_owned().into())
+    })
 }
 
 #[cfg(test)]
@@ -353,6 +377,46 @@ mod tests {
             status_error("openai", 400, None, bad_key),
             LlmError::Auth { .. }
         ));
+    }
+
+    #[test]
+    fn an_invalid_google_key_is_an_auth_failure() {
+        let body = br#"{"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT",
+            "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]}}"#;
+        let err = status_error("gemini", 400, None, body);
+        assert!(matches!(err, LlmError::Auth { .. }), "{err:?}");
+        let other = br#"{"error":{"code":400,"message":"bad","status":"INVALID_ARGUMENT"}}"#;
+        let err = status_error("gemini", 400, None, other);
+        assert!(
+            matches!(
+                err,
+                LlmError::Status {
+                    status: 400,
+                    code: None,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn odd_details_cost_nothing_else_in_the_body() {
+        for details in [
+            "null",
+            r#""some text""#,
+            "[1]",
+            r#"[1, {"reason": "API_KEY_INVALID"}]"#,
+        ] {
+            let body = format!(
+                r#"{{"error":{{"message":"Incorrect API key","type":"invalid_request_error","code":"invalid_api_key","details":{details}}}}}"#
+            );
+            let err = status_error("compat", 400, None, body.as_bytes());
+            assert!(matches!(err, LlmError::Auth { .. }), "{details}: {err:?}");
+        }
+        let skips = br#"{"error":{"message":"m","details":[1, {"reason":"API_KEY_INVALID"}]}}"#;
+        let err = status_error("gemini", 400, None, skips);
+        assert!(matches!(err, LlmError::Auth { .. }), "{err:?}");
     }
 
     #[test]

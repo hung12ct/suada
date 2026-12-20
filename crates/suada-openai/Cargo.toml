@@ -23,7 +23,7 @@ fastrand.workspace = true
 suada-core.workspace = true
 suada-llm = { workspace = true, features = ["http"] }
 base64.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

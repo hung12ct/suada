@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use serde_json::value::RawValue;
 
-use crate::message::{Message, ProviderState, ToolCall};
+use crate::message::{ImagePart, Message, ProviderState, ToolCall};
 use crate::usage::TokenUsage;
 
 /// A boxed, `Send` stream borrowing for `'a`.
@@ -40,6 +40,40 @@ impl<E: Embedder + ?Sized> Embedder for Arc<E> {
 impl<E: Embedder + ?Sized> Embedder for Box<E> {
     fn embed<'a>(&'a self, texts: &'a [&'a str]) -> BoxFuture<'a, Result<Vec<Vec<f32>>, LlmError>> {
         (**self).embed(texts)
+    }
+}
+
+/// Describes an image or other media with a multimodal model: reading
+/// text in a screenshot, a chart, a scanned page.
+///
+/// `suada_llm::Analyzer` implements it over any [`LlmProvider`] that takes
+/// images.
+pub trait MediaAnalyzer: Send + Sync {
+    /// What `prompt` asks of `media`, as text.
+    fn analyze<'a>(
+        &'a self,
+        media: &'a ImagePart,
+        prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, LlmError>>;
+}
+
+impl<T: MediaAnalyzer + ?Sized> MediaAnalyzer for Arc<T> {
+    fn analyze<'a>(
+        &'a self,
+        media: &'a ImagePart,
+        prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, LlmError>> {
+        (**self).analyze(media, prompt)
+    }
+}
+
+impl<T: MediaAnalyzer + ?Sized> MediaAnalyzer for Box<T> {
+    fn analyze<'a>(
+        &'a self,
+        media: &'a ImagePart,
+        prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, LlmError>> {
+        (**self).analyze(media, prompt)
     }
 }
 

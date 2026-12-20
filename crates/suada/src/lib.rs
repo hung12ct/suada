@@ -7,7 +7,7 @@
 //! and SQL stores behind the `file`, `mysql`, `postgres` and `sqlite`
 //! features), memory-note stores as [`notes`], the tool layer as [`tools`],
 //! provider-neutral LLM plumbing (router, SSE) as [`llm`], each provider
-//! behind its cargo feature (`anthropic`, `openai`), and tools of Model
+//! behind its cargo feature (`anthropic`, `openai`, `gemini`), and tools of Model
 //! Context Protocol servers as `mcp` (features `mcp`, `mcp-stdio` and
 //! `mcp-http`). The types most programs name are in [`prelude`]. See `PLAN.md` in the repository for the roadmap,
 //! and `examples/` for runnable programs.
@@ -43,6 +43,8 @@ pub use suada_tools as tools;
 
 #[cfg(feature = "anthropic")]
 pub use suada_anthropic as anthropic;
+#[cfg(feature = "gemini")]
+pub use suada_gemini as gemini;
 #[cfg(feature = "mcp")]
 pub use suada_mcp as mcp;
 #[cfg(feature = "openai")]
@@ -65,6 +67,8 @@ pub mod prelude {
 
     #[cfg(feature = "anthropic")]
     pub use suada_anthropic::Anthropic;
+    #[cfg(feature = "gemini")]
+    pub use suada_gemini::Gemini;
     #[cfg(feature = "openai")]
     pub use suada_openai::OpenAi;
 }

@@ -8,13 +8,14 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::stream;
 use reqwest::Response;
-use reqwest::header::HeaderMap;
-use suada_core::{BoxStream, Delta, LlmError};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use suada_core::{BoxFuture, BoxStream, Delta, LlmError};
 
 use crate::http::{self, RetryPolicy};
 use crate::sse::{SseDecoder, SseEvent};
@@ -51,6 +52,20 @@ pub trait Decode: Send {
     fn is_finished(&self) -> bool;
 }
 
+/// Credentials that expire, such as an OAuth access token: asked for the
+/// `authorization` header before every call, so a source caches the value
+/// and refreshes it as it nears expiry.
+pub trait Credentials: Send + Sync {
+    /// The `authorization` header value for the next request (`Bearer …`),
+    /// marked sensitive.
+    ///
+    /// # Errors
+    ///
+    /// [`LlmError::Auth`] when no credentials can be had, a transient
+    /// error when the token service did not answer.
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue, LlmError>>;
+}
+
 /// Where an adapter's calls go.
 #[non_exhaustive]
 pub struct Endpoint {
@@ -64,6 +79,9 @@ pub struct Endpoint {
     pub client: reqwest::Client,
     /// When a call that fails before its response starts is sent again.
     pub retry: RetryPolicy,
+    /// Asked for the `authorization` header of each call, for credentials
+    /// that expire; `None` when `headers` hold them.
+    pub credentials: Option<Arc<dyn Credentials>>,
 }
 
 impl fmt::Debug for Endpoint {
@@ -74,6 +92,7 @@ impl fmt::Debug for Endpoint {
             .field("url", &self.url)
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("retry", &self.retry)
+            .field("credentials", &self.credentials.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -93,19 +112,45 @@ impl Endpoint {
             headers,
             client,
             retry,
+            credentials: None,
         }
     }
 
-    /// Posts `body`, with retries, and returns the successful response.
+    /// Asks `credentials` for the `authorization` header of every call.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: Arc<dyn Credentials>) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    /// The headers of the next call: [`headers`](Self::headers), with a
+    /// fresh `authorization` when [`credentials`](Self::credentials) give
+    /// one.
     ///
     /// # Errors
     ///
-    /// Whatever [`http::send`] ends with.
+    /// What [`Credentials::authorization`] returns.
+    pub async fn headers_now(&self) -> Result<Cow<'_, HeaderMap>, LlmError> {
+        let Some(credentials) = &self.credentials else {
+            return Ok(Cow::Borrowed(&self.headers));
+        };
+        let mut headers = self.headers.clone();
+        headers.insert(AUTHORIZATION, credentials.authorization().await?);
+        Ok(Cow::Owned(headers))
+    }
+
+    /// Posts `body`, with retries, and returns the successful response.
+    /// Credentials are asked once, for every attempt of the call.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`http::send`] or [`Credentials::authorization`] ends with.
     pub async fn post(&self, body: Bytes) -> Result<Response, LlmError> {
+        let headers = self.headers_now().await?;
         http::send(self.provider.clone(), &self.retry, || {
             self.client
                 .post(&self.url)
-                .headers(self.headers.clone())
+                .headers(headers.as_ref().clone())
                 .body(body.clone())
         })
         .await

@@ -42,7 +42,9 @@ more providers are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/ma
   background tasks.
 - **Providers.** Anthropic Claude (feature `anthropic`); OpenAI and Azure (feature
   `openai`) through the Responses API, and any endpoint that speaks Chat Completions:
-  Ollama, vLLM, Groq, OpenRouter, DeepSeek. Embeddings through the same endpoints.
+  Ollama, vLLM, Groq, OpenRouter, DeepSeek; Google Gemini on the Gemini API or Vertex AI
+  (feature `gemini`). Embeddings and speech to text through the same endpoints, and media
+  description (`Analyzer`) over any provider that takes images.
 
 ## Example
 
@@ -94,6 +96,7 @@ More in [`examples/`](https://github.com/hung12ct/suada/tree/main/examples), eac
 cargo run -p suada-examples --example tool_loop
 cargo run -p suada-examples --example hooks_memory
 cargo run -p suada-examples --example openai_compat
+cargo run -p suada-examples --example gemini
 cargo run -p suada-examples --example mcp
 ```
 
@@ -102,13 +105,14 @@ cargo run -p suada-examples --example mcp
 | Crate | What it holds |
 |---|---|
 | `suada` | The facade: re-exports the crates below, with a `prelude` |
-| `suada-core` | Messages, events, the `LlmProvider` and `NoteStore` contracts |
+| `suada-core` | Messages, events, the `LlmProvider`, `Transcriber` and `NoteStore` contracts |
 | `suada-agent` | The agent loop |
 | `suada-tools` | The `Tool` trait, registries, schemas, middleware, selection |
 | `suada-mcp` | The Model Context Protocol client |
 | `suada-llm` | Provider-neutral plumbing: routing, SSE, HTTP retry, a scripted fake |
 | `suada-anthropic` | The Anthropic provider |
-| `suada-openai` | The OpenAI provider, for compatible endpoints too, and its embedder |
+| `suada-openai` | The OpenAI provider, for compatible endpoints too, its embedder and transcriber |
+| `suada-gemini` | The Gemini provider, on the Gemini API or Vertex AI, its embedder and transcriber |
 | `suada-history` | Session stores: in memory, files, MySQL, Postgres, SQLite |
 | `suada-memory` | Memory-note stores |
 

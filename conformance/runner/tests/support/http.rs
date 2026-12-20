@@ -15,6 +15,8 @@ pub struct Captured {
     pub method: String,
     pub path: String,
     pub headers: Vec<(String, String)>,
+    /// The body as JSON, or as a string when it is not JSON (a multipart
+    /// form).
     pub body: Value,
 }
 
@@ -68,7 +70,8 @@ async fn serve(mut conn: TcpStream, reply: Option<Value>, log: &Mutex<Vec<Captur
         method: method.to_owned(),
         path: path.to_owned(),
         headers,
-        body: serde_json::from_slice(&body).unwrap(),
+        body: serde_json::from_slice(&body)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned())),
     });
 
     let reply = reply.unwrap_or_else(|| json!({"status": 599, "body": ""}));

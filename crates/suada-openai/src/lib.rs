@@ -23,7 +23,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! [`OpenAiEmbedder`] turns text into vectors through the same endpoints.
+//! [`OpenAiEmbedder`] turns text into vectors through the same endpoints,
+//! and [`OpenAiTranscriber`] audio into text.
 
 mod chat;
 mod config;
@@ -33,6 +34,7 @@ mod error;
 mod responses;
 mod schema;
 mod state;
+mod transcribe;
 mod wire;
 
 use std::fmt;
@@ -48,6 +50,7 @@ pub use embed::{DEFAULT_EMBEDDING_MODEL, OpenAiEmbedder};
 /// Header types for [`OpenAiBuilder::header`].
 pub use reqwest::header::{HeaderName, HeaderValue};
 pub use suada_llm::http::RetryPolicy;
+pub use transcribe::{DEFAULT_TRANSCRIPTION_MODEL, OpenAiTranscriber};
 
 use crate::config::Settings;
 
