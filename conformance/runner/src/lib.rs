@@ -5,6 +5,8 @@
 //! `payload` stays an untyped [`serde_json::Value`] here; each phase's test
 //! decodes it into the typed Rust API it is checking.
 
+pub mod mcp_server;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

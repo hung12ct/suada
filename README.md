@@ -12,7 +12,7 @@ implementation with recorded fixtures.
 
 **Status:** early development, not yet published. The agent loop, two
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
-complete; MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+complete, and so is the MCP client; sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -30,6 +30,8 @@ complete; MCP and sub-agents are next. See [PLAN.md](https://github.com/hung12ct
 - **Cost.** Per-run cost events, token or dollar budgets per session, thinking budgets.
 - **Control.** Permission rules, approvals (waiting or deferred across processes),
   resume, continue, regenerate, fork, plan mode.
+- **MCP.** Tools of Model Context Protocol servers (feature `mcp`), over stdio or
+  streamable HTTP, with approval by default and bounds on what a server can send.
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
   notes with background consolidation; structured output (`generate_typed::<T>()`);
   `tracing` spans for runs, model calls, tool calls, approvals and consolidations.
@@ -87,6 +89,7 @@ More in [`examples/`](https://github.com/hung12ct/suada/tree/main/examples), eac
 cargo run -p suada-examples --example tool_loop
 cargo run -p suada-examples --example hooks_memory
 cargo run -p suada-examples --example openai_compat
+cargo run -p suada-examples --example mcp
 ```
 
 ## Crates
@@ -97,6 +100,7 @@ cargo run -p suada-examples --example openai_compat
 | `suada-core` | Messages, events, the `LlmProvider` and `NoteStore` contracts |
 | `suada-agent` | The agent loop |
 | `suada-tools` | The `Tool` trait, registries, schemas, middleware, selection |
+| `suada-mcp` | The Model Context Protocol client |
 | `suada-llm` | Provider-neutral plumbing: routing, SSE, HTTP retry, a scripted fake |
 | `suada-anthropic` | The Anthropic provider |
 | `suada-openai` | The OpenAI provider, for compatible endpoints too, and its embedder |

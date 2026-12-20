@@ -14,6 +14,7 @@ keywords = ["llm", "agent", "ai", "tool-calling", "react"]
 categories = ["artificial-intelligence", "asynchronous"]
 
 [workspace.dependencies]
+axum = { version = "0.8.9", default-features = false }
 base64 = "0.23"
 bytes = { version = "1.10", features = ["serde"] }
 divan = "0.1.21"
@@ -23,6 +24,7 @@ futures-executor = "0.3"
 futures-util = { version = "0.3.31", default-features = false }
 httpdate = "1.0.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2"] }
+rmcp = { version = "3.16", default-features = false }
 schemars = "1.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -41,6 +43,7 @@ suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
 suada-openai = { path = "crates/suada-openai", version = "0.0.0" }
 suada-history = { path = "crates/suada-history", version = "0.0.0" }
 suada-memory = { path = "crates/suada-memory", version = "0.0.0" }
+suada-mcp = { path = "crates/suada-mcp", version = "0.0.0" }
 suada-agent = { path = "crates/suada-agent", version = "0.0.0" }
 
 [workspace.lints.rust]

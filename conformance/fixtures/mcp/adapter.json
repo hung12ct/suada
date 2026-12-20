@@ -1,0 +1,329 @@
+{
+  "name": "adapter",
+  "kind": "mcp.adapter",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "calls": [
+      {
+        "name": "text",
+        "args": "{\"text\":\"hi\"}",
+        "received": {
+          "text": "hi"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        },
+        "want_text": "hi"
+      },
+      {
+        "name": "null arguments",
+        "args": "null",
+        "received": {},
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            },
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        "want_text": "a\nb"
+      },
+      {
+        "name": "arguments that are no object",
+        "args": "[1]",
+        "want_error": "mcptools: srv_echo: arguments must be a JSON object: tools: user error",
+        "want_class": "user"
+      },
+      {
+        "name": "empty",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": null
+        },
+        "want_text": "[no content]"
+      },
+      {
+        "name": "media",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            {
+              "type": "audio",
+              "mimeType": "audio/wav",
+              "data": "AAAAAAA="
+            }
+          ]
+        },
+        "want_text": "[image image/png, 1.5 KB]\n[audio audio/wav, 5 B]",
+        "want_rich": true
+      },
+      {
+        "name": "resources",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": [
+            {
+              "type": "resource",
+              "resource": {
+                "uri": "f://a",
+                "mimeType": "text/plain",
+                "text": "body"
+              }
+            },
+            {
+              "type": "resource_link",
+              "uri": "f://b",
+              "name": "b"
+            }
+          ]
+        },
+        "want_text": "[resource f://a]\nbody\n[resource_link f://b]",
+        "want_rich": true
+      },
+      {
+        "name": "structured only",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": null,
+          "structuredContent": {
+            "sum": 3
+          }
+        },
+        "want_text": "{\"sum\":3}",
+        "want_rich": true
+      },
+      {
+        "name": "long",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+            }
+          ]
+        },
+        "want_text": "éééééééééééééééééééééééééééééé\n[truncated: 60 bytes omitted]"
+      },
+      {
+        "name": "failed",
+        "args": "{}",
+        "received": {},
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "no such row"
+            }
+          ],
+          "isError": true
+        },
+        "want_error": "mcptools: srv_echo: no such row",
+        "want_class": "other"
+      },
+      {
+        "name": "invalid params",
+        "args": "{}",
+        "received": {},
+        "error_code": -32602,
+        "error_text": "text is required",
+        "want_error": "mcptools: srv_echo: text is required: tools: user error",
+        "want_class": "user"
+      },
+      {
+        "name": "method not found",
+        "args": "{}",
+        "received": {},
+        "error_code": -32601,
+        "error_text": "gone",
+        "want_error": "mcptools: srv_echo: gone: tools: permanent error",
+        "want_class": "permanent"
+      },
+      {
+        "name": "internal",
+        "args": "{}",
+        "received": {},
+        "error_code": -32603,
+        "error_text": "boom",
+        "want_error": "mcptools: srv_echo: boom",
+        "want_class": "other"
+      }
+    ],
+    "listed": [
+      {
+        "description": "Says it back.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "name": "echo",
+        "title": "Echo it"
+      },
+      {
+        "annotations": {
+          "title": "Read"
+        },
+        "inputSchema": {},
+        "name": "files.read"
+      },
+      {
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "files/read"
+      },
+      {
+        "inputSchema": {
+          "$defs": {
+            "row": {
+              "type": "array"
+            }
+          },
+          "properties": {
+            "ids": {
+              "type": "array"
+            },
+            "more": {
+              "anyOf": [
+                {
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "lists"
+      },
+      {
+        "inputSchema": {
+          "type": "array"
+        },
+        "name": "array_root"
+      },
+      {
+        "inputSchema": {
+          "oneOf": [],
+          "type": "object"
+        },
+        "name": "union_root"
+      },
+      {
+        "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "wordy"
+      },
+      {
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      {
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": ""
+      }
+    ],
+    "max_definition_bytes": 400,
+    "max_result_bytes": 60,
+    "prefix": "srv_",
+    "skipped": 6,
+    "tools": [
+      {
+        "name": "srv_echo",
+        "description": "Says it back.",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "requires_confirmation": true,
+        "label": "Echo it"
+      },
+      {
+        "name": "srv_files_read",
+        "description": "",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        },
+        "requires_confirmation": true,
+        "label": "Read"
+      },
+      {
+        "name": "srv_lists",
+        "description": "",
+        "parameters": {
+          "$defs": {
+            "row": {
+              "items": {},
+              "type": "array"
+            }
+          },
+          "properties": {
+            "ids": {
+              "items": {},
+              "type": "array"
+            },
+            "more": {
+              "anyOf": [
+                {
+                  "items": {},
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "requires_confirmation": true,
+        "label": "lists"
+      }
+    ]
+  }
+}

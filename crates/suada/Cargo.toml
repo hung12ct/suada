@@ -16,6 +16,11 @@ categories.workspace = true
 anthropic = ["dep:suada-anthropic"]
 # OpenAI and compatible endpoints, as `suada::openai`.
 openai = ["dep:suada-openai"]
+# Tools of Model Context Protocol servers, as `suada::mcp`. The transports:
+# a child process (`mcp-stdio`), streamable HTTP (`mcp-http`).
+mcp = ["dep:suada-mcp"]
+mcp-stdio = ["mcp", "suada-mcp/stdio"]
+mcp-http = ["mcp", "suada-mcp/http"]
 # Sessions as JSON files in a directory: `suada::history::FileSessions`.
 file = ["suada-history/file"]
 # Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
@@ -35,6 +40,7 @@ suada-llm.workspace = true
 suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
+suada-mcp = { workspace = true, optional = true }
 suada-openai = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -13,11 +13,13 @@ autoexamples = false
 path = "lib.rs"
 
 [dev-dependencies]
+# The example's own server; the client side comes through `suada::mcp`.
+rmcp = { workspace = true, features = ["macros", "server"] }
 futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-suada = { path = "../crates/suada", features = ["fake", "file", "openai"] }
+suada = { path = "../crates/suada", features = ["fake", "file", "mcp", "openai"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [[example]]
@@ -35,6 +37,10 @@ path = "sessions.rs"
 [[example]]
 name = "profile"
 path = "profile.rs"
+
+[[example]]
+name = "mcp"
+path = "mcp.rs"
 
 [[example]]
 name = "openai_compat"

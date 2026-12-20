@@ -1,0 +1,42 @@
+[package]
+name = "suada-mcp"
+description = "Model Context Protocol client for suada agents: a server's tools as suada tools, bounded and approval-gated."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Servers run as a child process, spoken to over stdio:
+# `rmcp::transport::TokioChildProcess`.
+stdio = ["rmcp/transport-child-process"]
+# Servers reached over streamable HTTP (rustls):
+# `rmcp::transport::StreamableHttpClientTransport`.
+http = ["dep:reqwest", "rmcp/transport-streamable-http-client-reqwest", "rmcp/reqwest"]
+
+[dependencies]
+suada-core.workspace = true
+suada-tools.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+rmcp = { workspace = true, features = ["client", "transport-async-rw"] }
+# Only to tell a server that cannot be reached from one that refuses.
+reqwest = { workspace = true, optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

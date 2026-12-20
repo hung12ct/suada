@@ -54,6 +54,11 @@ jobs:
             cargo clippy -p suada-history --features "$feature" --all-targets
             cargo doc -p suada-history --features "$feature" --no-deps
           done
+      - name: Check the MCP client's transports alone
+        run: |
+          cargo clippy -p suada-mcp --all-targets
+          cargo clippy -p suada-mcp --features stdio --all-targets
+          cargo clippy -p suada-mcp --features http --all-targets
       - run: cargo nextest run --workspace --all-features
       - run: cargo test --workspace --doc --all-features
       # Every example drives a scripted model, so each runs offline.
