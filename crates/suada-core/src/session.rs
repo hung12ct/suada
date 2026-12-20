@@ -51,6 +51,29 @@ pub trait SessionManager: Send + Sync {
         tasks: &'a BTreeMap<String, AsyncTask>,
     ) -> BoxFuture<'a, Result<(), SessionError>>;
 
+    /// Records how a background task of `key` ended: replaces the record
+    /// of [`task_id`](AsyncTask::task_id) with `task`, unless there is none
+    /// or it [is final](TaskStatus::is_final). Returns whether it did.
+    /// A task ending after its session was deleted does not bring it back.
+    ///
+    /// The provided method reads the tasks, then saves them. Override it to
+    /// do both in one step: with the provided one, a delete or another
+    /// process's save that lands in between is undone.
+    fn finish_async_task<'a>(
+        &'a self,
+        key: &'a str,
+        task: &'a AsyncTask,
+    ) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async move {
+            let mut tasks = self.async_tasks(key).await?;
+            if !task.finish_in(&mut tasks) {
+                return Ok(false);
+            }
+            self.save_async_tasks(key, &tasks).await?;
+            Ok(true)
+        })
+    }
+
     /// Removes everything stored for `key`, for good. Removing a session
     /// that does not exist succeeds.
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>>;
@@ -205,6 +228,14 @@ macro_rules! forward_session_manager {
                 tasks: &'a BTreeMap<String, AsyncTask>,
             ) -> BoxFuture<'a, Result<(), SessionError>> {
                 (**self).save_async_tasks(key, tasks)
+            }
+
+            fn finish_async_task<'a>(
+                &'a self,
+                key: &'a str,
+                task: &'a AsyncTask,
+            ) -> BoxFuture<'a, Result<bool, SessionError>> {
+                (**self).finish_async_task(key, task)
             }
 
             fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>> {
@@ -364,6 +395,19 @@ impl AsyncTask {
             result: String::new(),
         }
     }
+
+    /// Puts this record in place of the one `tasks` holds under its ID, as
+    /// [`SessionManager::finish_async_task`] asks. Returns whether it did:
+    /// not when there is none, or a final one.
+    pub fn finish_in(&self, tasks: &mut BTreeMap<String, Self>) -> bool {
+        match tasks.get_mut(&self.task_id) {
+            Some(stored) if !stored.status.is_final() => {
+                stored.clone_from(self);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Lifecycle state of an [`AsyncTask`].
@@ -381,4 +425,13 @@ pub enum TaskStatus {
     Cancelled,
     /// Lost to a process restart before finishing.
     Interrupted,
+}
+
+impl TaskStatus {
+    /// Whether the task is known to have ended. An
+    /// [interrupted](Self::Interrupted) one is only presumed lost: another
+    /// process may still be running it, and record its end.
+    pub const fn is_final(self) -> bool {
+        matches!(self, Self::Success | Self::Error | Self::Cancelled)
+    }
 }

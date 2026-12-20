@@ -12,7 +12,8 @@ implementation with recorded fixtures.
 
 **Status:** early development, not yet published. The agent loop, two
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
-complete, and so is the MCP client; sub-agents are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+complete, and so are the MCP client, sub-agents and background tasks;
+more providers are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -30,11 +31,15 @@ complete, and so is the MCP client; sub-agents are next. See [PLAN.md](https://g
 - **Cost.** Per-run cost events, token or dollar budgets per session, thinking budgets.
 - **Control.** Permission rules, approvals (waiting or deferred across processes),
   resume, continue, regenerate, fork, plan mode.
+- **Workers.** Sub-agents called as tools, their events forwarded to the caller's
+  stream; background tasks the model starts, steers, checks and cancels; a task list
+  the model keeps for the UI.
 - **MCP.** Tools of Model Context Protocol servers (feature `mcp`), over stdio or
   streamable HTTP, with approval by default and bounds on what a server can send.
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
   notes with background consolidation; structured output (`generate_typed::<T>()`);
-  `tracing` spans for runs, model calls, tool calls, approvals and consolidations.
+  `tracing` spans for runs, model calls, tool calls, approvals, consolidations and
+  background tasks.
 - **Providers.** Anthropic Claude (feature `anthropic`); OpenAI and Azure (feature
   `openai`) through the Responses API, and any endpoint that speaks Chat Completions:
   Ollama, vLLM, Groq, OpenRouter, DeepSeek. Embeddings through the same endpoints.

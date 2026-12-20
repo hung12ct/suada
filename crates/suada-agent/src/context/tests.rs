@@ -681,6 +681,7 @@ fn random_histories_send_their_derivation_and_come_back_whole() {
         let policy = Policy {
             window: NonZeroUsize::new(rng.below(9)),
             token_budget: NonZeroU64::new([0, 40, 400, 4000][rng.below(4)]),
+            one_turn: false,
         };
         let want = copied(&stored, &derive(&stored, policy));
         let ops: Vec<usize> = (0..rng.below(5)).map(|_| rng.below(4)).collect();
@@ -824,6 +825,7 @@ async fn every_request_is_the_derivation_of_the_history_it_was_built_from() {
     let policy = Policy {
         window: window(6),
         token_budget: NonZeroU64::new(20_000),
+        one_turn: false,
     };
     let agent = Agent::builder(llm, sessions)
         .tools(tools.build().unwrap())

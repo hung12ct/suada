@@ -40,10 +40,11 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The layout for `stored` under `window`.
-    pub(crate) fn new(stored: &[Message], window: Option<NonZeroUsize>) -> Self {
+    /// The layout for `stored` under `window`. `one_turn` is
+    /// [`Policy::one_turn`](super::Policy::one_turn).
+    pub(crate) fn new(stored: &[Message], window: Option<NonZeroUsize>, one_turn: bool) -> Self {
         let mut layout = Self::compacted(stored);
-        (layout.start, layout.pinned) = layout.window_start(stored, window);
+        (layout.start, layout.pinned) = layout.window_start(stored, window, one_turn);
         layout
     }
 
@@ -116,6 +117,7 @@ impl Layout {
         &self,
         stored: &[Message],
         window: Option<NonZeroUsize>,
+        one_turn: bool,
     ) -> (usize, Option<usize>) {
         let from = self.conversation + self.extra;
         let Some(window) = window.map(NonZeroUsize::get) else {
@@ -127,7 +129,7 @@ impl Layout {
         }
         let step = (window / 2).max(1);
         let cut = from + (kept - window).div_ceil(step) * step;
-        if let Some(at) = snap_to_user(stored, from, cut) {
+        if !one_turn && let Some(at) = snap_to_user(stored, from, cut) {
             return (at, None);
         }
         // No user message after `from` up to the cut: the turn opened by
@@ -135,7 +137,7 @@ impl Layout {
         if stored.get(from).is_none_or(|m| m.role != Role::User) {
             return (from, None);
         }
-        match snap_to_round(stored, from + 1, cut) {
+        match snap_in_turn(stored, from + 1, cut) {
             Some(at) => (at, Some(from)),
             None => (from, None),
         }
@@ -248,6 +250,12 @@ pub(crate) fn snap_to_round(stored: &[Message], after: usize, cut: usize) -> Opt
         stored.get(i).is_some_and(|m| m.role == Role::Assistant)
             && stored.get(i - 1).is_some_and(|m| m.role == Role::Tool)
     })
+}
+
+/// The latest place in `after+1..=cut` to cut inside one turn: the start of
+/// a tool round, or an instruction sent while the turn ran.
+pub(crate) fn snap_in_turn(stored: &[Message], after: usize, cut: usize) -> Option<usize> {
+    snap_to_round(stored, after, cut).max(snap_to_user(stored, after, cut))
 }
 
 /// How many system messages open `messages`. A compaction record ends the

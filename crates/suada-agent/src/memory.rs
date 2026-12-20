@@ -542,8 +542,9 @@ impl fmt::Debug for Consolidator {
     }
 }
 
-/// Consolidations and behavior profiles started after runs, owned by the
-/// agent: they outlive the run that started them,
+/// Work that outlives the run that started it: an agent's consolidations
+/// and behavior profiles, or the tasks of
+/// [`AsyncTasks`](crate::AsyncTasks). For an agent,
 /// [`Agent::shutdown`](crate::Agent::shutdown) waits for them, and
 /// dropping the agent cancels those still running.
 pub(crate) struct Background {
@@ -588,7 +589,7 @@ impl Background {
         self.tracker.wait().await;
     }
 
-    /// Runs `job` on `runtime`, tracked, until the agent is dropped.
+    /// Runs `job` on `runtime`, tracked, until the owner is dropped.
     pub(crate) fn spawn<F>(&self, job: F, runtime: &tokio::runtime::Handle)
     where
         F: Future<Output = ()> + Send + 'static,

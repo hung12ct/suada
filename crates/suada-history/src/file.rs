@@ -412,6 +412,20 @@ impl SessionManager for FileSessions {
         })
     }
 
+    fn finish_async_task<'a>(
+        &'a self,
+        key: &'a str,
+        task: &'a AsyncTask,
+    ) -> BoxFuture<'a, Result<bool, SessionError>> {
+        let task = task.clone();
+        Box::pin(async move {
+            self.update(key, move |_, stored, _| {
+                task.finish_in(stored).then(Update::default)
+            })
+            .await
+        })
+    }
+
     fn profile<'a>(
         &'a self,
         key: &'a str,

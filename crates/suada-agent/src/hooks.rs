@@ -358,13 +358,6 @@ pub(crate) struct Hooks {
     pub(crate) on_retry: Vec<Box<dyn RetryHook>>,
 }
 
-impl Hooks {
-    /// Calls every event hook with `event`.
-    pub(crate) fn observe(&self, session_key: &str, event: &Event) {
-        observe(&self.on_event, session_key, event);
-    }
-}
-
 /// Calls each of `hooks` with `event`.
 pub(crate) fn observe(hooks: &[Box<dyn EventHook>], session_key: &str, event: &Event) {
     for hook in hooks {

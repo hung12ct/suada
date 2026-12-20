@@ -7,7 +7,8 @@
 //! The tool calls of one model turn run concurrently, up to
 //! [`AgentBuilder::max_parallel_tool_calls`] at a time, inside the run's own
 //! future: a run spawns nothing, so dropping it cancels its calls (only a
-//! configured memory consolidator works in the background after it). Results
+//! configured memory consolidator and tasks started on purpose, see
+//! [`AsyncTasks`], work in the background after it). Results
 //! are stored in call order as each one finishes. With
 //! [`AgentBuilder::speculative_tools`], safe calls start while the model is
 //! still streaming. A call may take another call's output as an argument
@@ -63,6 +64,11 @@
 //! fit its question. [`generate_json`] and [`generate_typed`] ask a model
 //! for structured output, the latter decoded into a Rust type.
 //!
+//! An agent can hand work to others: a [`SubAgent`] is an agent called as
+//! a tool, whose events reach the caller's stream tagged with its name,
+//! and [`AsyncTasks`] runs agents in the background of a session, with
+//! tools to start, check, steer and cancel them.
+//!
 //! Work is traced with [`tracing`](https://docs.rs/tracing) spans, at the
 //! `INFO` level, which allocate nothing without a subscriber:
 //!
@@ -96,6 +102,10 @@
 //!   `error`. One started after a run outlives it, so it is a root span
 //!   with the run's `session_key` that follows from the run.
 //!
+//! - `agent.async_task`, around a background task: `session_key`, `worker`,
+//!   `task_id`, `outcome` (its final status). A root span that follows from
+//!   the tool call (or the caller's span) that started it; the worker's `agent.run` is its child.
+//!
 //! A span whose work was dropped midway has no `outcome`. No prompt,
 //! reply, argument or result is recorded, but `session_key` and `scope`
 //! are the host's own, often user IDs, and `error` carries what a tool or
@@ -109,6 +119,7 @@
 mod agent;
 mod anti_loop;
 mod approval;
+mod async_tasks;
 mod budget;
 mod compaction;
 mod context;
@@ -118,6 +129,8 @@ mod error;
 mod gate;
 mod hint;
 mod hooks;
+mod inbox;
+mod lineage;
 mod memory;
 mod permission;
 mod profile;
@@ -127,12 +140,14 @@ mod session_lock;
 mod sink;
 mod spans;
 mod structured;
+mod sub_agent;
 mod text;
 mod turn;
 
 pub use agent::{Agent, AgentBuilder};
 pub use anti_loop::LoopPolicy;
 pub use approval::{ApprovalRequest, Approver, Decision, PlanApprover, PlanProposal};
+pub use async_tasks::{AsyncTaskError, AsyncTasks, AsyncTasksBuilder};
 pub use budget::{BudgetLimit, BudgetTracker};
 pub use compaction::Compactor;
 pub use context::PromptCache;
@@ -153,6 +168,7 @@ pub use reflect::{Candidate, Reflection, ScoreError, Scorer};
 pub use retry::RetryPolicy;
 pub use sink::RunStream;
 pub use structured::{JsonReply, Typed, TypedRequest, generate_json, generate_typed};
+pub use sub_agent::SubAgent;
 
 #[cfg(test)]
 mod tests {
@@ -191,6 +207,10 @@ mod tests {
         check::<crate::HookError>();
         check::<crate::Consolidator>();
         check::<crate::JsonReply>();
+        check::<crate::SubAgent>();
+        check::<crate::AsyncTasks>();
+        check::<crate::AsyncTasksBuilder>();
+        check::<crate::AsyncTaskError>();
         check_send::<crate::RunStream>();
     }
 

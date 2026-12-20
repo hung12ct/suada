@@ -4,6 +4,7 @@
 use std::fmt::{Display, Write as _};
 use std::time::Duration;
 
+use suada_core::{AsyncTask, TaskStatus};
 use suada_tools::Degradation;
 
 use crate::error::LoopKind;
@@ -149,6 +150,101 @@ pub(crate) fn approval_timed_out(tool: &str, timeout: Duration) -> String {
         "agent: human approval for tool {tool:?} timed out after {}. The user did NOT refuse — the approval prompt expired before they could respond. Do not paraphrase this as a denial or seek a workaround. Tell the user the approval window closed and ask them to repeat the request when they are ready to confirm.",
         go_duration(timeout)
     )
+}
+
+/// What a sub-agent's run opens with.
+pub(crate) fn sub_agent_task(name: &str, task: &str) -> String {
+    format!("[{name} Sub-Agent Task]\n{task}")
+}
+
+/// The result of a sub-agent call.
+pub(crate) fn sub_agent_report(name: &str, report: &str) -> String {
+    format!("Report from {name}:\n{report}")
+}
+
+/// A sub-agent's report after a human denied one of its calls: the cause
+/// first, so the caller does not go by the worker's account of it.
+pub(crate) fn sub_agent_denied(tool: &str, report: &str) -> String {
+    format!(
+        "HITL_BLOCKED: denied — the operator denied approval for tool {tool:?}. STOP. Do NOT call this tool again with the same or similar arguments. Do NOT retry, rephrase, or work around the gate. Reply to the user with one short paragraph stating the request was not approved and ask whether they have an alternative approach, then end your turn. Worker summary (may be misleading): {report}"
+    )
+}
+
+/// A sub-agent's report after the approval prompt of one of its calls
+/// expired.
+pub(crate) fn sub_agent_timed_out(tool: &str, timeout: Duration, report: &str) -> String {
+    format!(
+        "HITL_BLOCKED: timeout — the approval prompt for tool {tool:?} expired after {}; the user did NOT refuse. STOP. Do NOT retry automatically. Do NOT rephrase or re-issue the same call. Reply to the user with one short paragraph saying the approval window closed and ask them to confirm when ready, then end your turn. Worker summary (may be misleading): {report}",
+        go_duration(timeout)
+    )
+}
+
+/// What a background worker's run opens with.
+pub(crate) fn async_task(worker: &str, task: &str) -> String {
+    format!("[{worker} Async Worker]\nTask: {task}")
+}
+
+/// An instruction sent to a running background worker.
+pub(crate) fn instruction(text: &str) -> String {
+    format!("[Update from Main Agent]: {text}")
+}
+
+/// The stored result of a background task that had answered, was told more,
+/// and failed at it: the answer was paid for.
+pub(crate) fn answer_kept(answer: &str, cause: &str) -> String {
+    format!("{answer}\n\n[The instructions sent after this answer were not carried out: {cause}]")
+}
+
+/// The stored result of a cancelled background task.
+pub(crate) const TASK_CANCELLED: &str = "Task cancelled by parent.";
+
+/// The stored result of a background task that panicked.
+pub(crate) const TASK_PANICKED: &str = "agent: the worker panicked";
+
+/// The stored result of a background task its process lost.
+pub(crate) const TASK_INTERRUPTED: &str = "Process restarted before task could finish.";
+
+/// A task status as it is stored and as the model reads it.
+pub(crate) const fn task_status(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Running => "running",
+        TaskStatus::Success => "success",
+        TaskStatus::Error => "error",
+        TaskStatus::Cancelled => "cancelled",
+        TaskStatus::Interrupted => "interrupted",
+        _ => "unknown",
+    }
+}
+
+/// The result of `check_async_task`.
+pub(crate) fn task_report(task: &AsyncTask) -> String {
+    let id = &task.task_id;
+    if task.status == TaskStatus::Running {
+        return format!("Task {id} is still running. Please check again later.");
+    }
+    let status = task_status(task.status);
+    format!(
+        "Task {id} completed with status: {status}\nResult: {}",
+        task.result
+    )
+}
+
+/// The result of `list_async_tasks`.
+pub(crate) fn task_listing(tasks: &[AsyncTask]) -> String {
+    if tasks.is_empty() {
+        return "No async tasks found in this session.".to_owned();
+    }
+    let mut list = String::new();
+    for task in tasks {
+        let status = task_status(task.status);
+        // Writing to a `String` cannot fail.
+        let _ = writeln!(
+            list,
+            "- {} (Agent: {}, Status: {status})",
+            task.task_id, task.agent_name
+        );
+    }
+    list
 }
 
 /// The tool a model calls to submit its plan in plan mode.

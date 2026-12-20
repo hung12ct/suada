@@ -2409,6 +2409,7 @@ version = "0.0.0"
 dependencies = [
  "divan",
  "futures-executor",
+ "futures-util",
  "schemars",
  "serde",
  "serde_json",

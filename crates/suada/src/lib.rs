@@ -54,7 +54,9 @@ pub use suada_openai as openai;
 /// its policies, messages, the session store, and the tool layer. Event
 /// payloads stay in [`event`].
 pub mod prelude {
-    pub use suada_agent::{Agent, AgentBuilder, AgentError, LoopPolicy, PromptCache, RetryPolicy};
+    pub use suada_agent::{
+        Agent, AgentBuilder, AgentError, LoopPolicy, PromptCache, RetryPolicy, SubAgent,
+    };
     pub use suada_core::{
         GenerateRequest, LlmError, LlmProvider, Message, Role, SessionManager, TokenUsage, ToolCall,
     };

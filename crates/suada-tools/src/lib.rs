@@ -7,6 +7,8 @@
 //! - [`middleware`]: timeouts, rate limits, schema validation, timing,
 //!   logging; applied per tool or per registry.
 //! - [`Selector`]: top-K tool selection by embedding similarity.
+//! - [`register_task_list`]: tools the model plans multi-step work with,
+//!   over a [`TaskListStore`].
 
 mod error;
 mod func;
@@ -14,6 +16,7 @@ pub mod middleware;
 mod registry;
 mod schema;
 mod selector;
+mod task_list;
 mod tool;
 
 #[cfg(feature = "fake")]
@@ -25,7 +28,8 @@ pub use middleware::Middleware;
 pub use registry::{Registry, RegistryBuilder};
 pub use schema::ToolSchema;
 pub use selector::{Selector, SelectorBuilder};
-pub use tool::{Degradation, ProgressSink, Tool, ToolCx, ToolDescriptor, ToolDisplay, ToolOutput};
+pub use task_list::{InMemoryTaskLists, TaskListStore, register_task_list};
+pub use tool::{Degradation, EventSink, Tool, ToolCx, ToolDescriptor, ToolDisplay, ToolOutput};
 
 #[cfg(test)]
 mod tests {

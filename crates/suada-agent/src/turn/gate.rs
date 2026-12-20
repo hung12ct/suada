@@ -100,12 +100,15 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Screened::Run(tool)
             }
             Some(Decision::Deny) => Screened::Stop(self.denied(call, arguments).await),
-            None if inner.gate.defer => {
+            // Nobody could resume a worker: its history ends with its run.
+            None if inner.gate.defer && !self.lineage.is_worker() => {
                 self.require_action(Some(&call.id), &call.name, arguments)
                     .await;
                 Screened::Stop(Begun::Deferred)
             }
-            None if inner.gate.approver.is_some() => Screened::Stop(Begun::Asking(Ask::Tool)),
+            None if self.lineage.settings.approver.is_some() => {
+                Screened::Stop(Begun::Asking(Ask::Tool))
+            }
             None => Screened::Stop(Begun::Refused(
                 self.refuse_unconfirmed(call, arguments).await,
             )),
@@ -140,17 +143,18 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Option<Prompt<'a>> {
         let call = call_at(history, request, index)?;
         let (id, tool) = (call.id.clone(), call.name.clone());
-        let gate = &self.inner.gate;
         let span;
         let answer: BoxFuture<'a, Option<Decision>> = match ask {
             Ask::Tool => {
-                let approver = gate.approver.as_deref()?;
+                let settings = &self.lineage.settings;
+                let approver = settings.approver.as_deref()?;
                 let message = text::CONFIRMATION_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
                 span = spans::approval(&self.span, self.iteration, &tool, &id);
-                let request = ApprovalRequest::new(id, tool, arguments);
+                let mut request = ApprovalRequest::new(id, tool, arguments);
+                request.source.clone_from(&self.lineage.source);
                 let pending = span.in_scope(|| approver.approve(request));
-                let timeout = gate.timeout;
+                let timeout = settings.approval_timeout;
                 let wait = async move {
                     match timeout {
                         // Dropping the approver's future withdraws the
@@ -162,7 +166,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Box::pin(wait.instrument(span.clone()))
             }
             Ask::Plan => {
-                let approver = gate.plan_approver.as_deref()?;
+                let approver = self.inner.gate.plan_approver.as_deref()?;
                 let message = text::PLAN_PROPOSED_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
                 span = spans::approval(&self.span, self.iteration, &tool, &id);
@@ -202,7 +206,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
             (Ask::Tool, Some(Decision::Deny)) => self.denied(call, &arguments).await,
             (Ask::Tool, None) => {
-                let timeout = self.inner.gate.timeout.unwrap_or_default();
+                let timeout = self.lineage.settings.approval_timeout.unwrap_or_default();
                 let event = HitlTimedOutEvent {
                     tool: call.name.clone(),
                     args: arguments,

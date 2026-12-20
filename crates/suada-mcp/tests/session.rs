@@ -5,13 +5,15 @@
 #![expect(clippy::unwrap_used)]
 
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use suada_core::event::{Event, EventKind};
 use suada_mcp::rmcp::{model::ProtocolVersion, service::ClientLifecycleMode};
 use suada_mcp::{Client, Error, Limits, Session, SkipReason};
-use suada_tools::{ProgressSink, Registry, Tool, ToolCx, ToolError, ToolErrorKind, ToolOutput};
+use suada_tools::{EventSink, Registry, Tool, ToolCx, ToolError, ToolErrorKind, ToolOutput};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 use tokio::sync::mpsc;
 
@@ -235,16 +237,27 @@ async fn hints_set_read_only_but_never_lift_the_approval_gate() {
 #[tokio::test]
 async fn progress_reaches_the_call_it_belongs_to() {
     struct Collect(mpsc::UnboundedSender<String>);
-    impl ProgressSink for Collect {
-        fn report(&self, call_id: &str, message: &str) {
-            let _ = self.0.send(format!("{call_id}: {message}"));
+    impl EventSink for Collect {
+        fn offer(&self, ev: Event) {
+            if let EventKind::ToolProgress(p) = ev.kind {
+                let _ = self.0.send(format!("{}: {}", p.tool_call_id, p.message));
+            }
+        }
+
+        fn push(&self, ev: Event) -> Option<u64> {
+            self.offer(ev);
+            None
+        }
+
+        fn poll_taken(&self, _: u64, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Ready(())
         }
     }
     let (transport, mut server) = serve(one_tool(|_| Vec::new()));
     let session = Client::new().connect(transport).await.unwrap();
     let tool = first_tool(&session).await;
     let (sink, mut lines) = mpsc::unbounded_channel();
-    let cx = ToolCx::new("c1").with_progress(Arc::new(Collect(sink)));
+    let cx = ToolCx::new("c1").with_events(Arc::new(Collect(sink)));
     let args = RawValue::from_string("{}".to_owned()).unwrap();
 
     let running = tool.call(&args, &cx);

@@ -626,6 +626,40 @@ impl<DB: SqlBackend> SessionManager for SqlSessions<DB> {
         })
     }
 
+    fn finish_async_task<'a>(
+        &'a self,
+        key: &'a str,
+        task: &'a AsyncTask,
+    ) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async move {
+            if !holds::<DB>(key) {
+                return Ok(false);
+            }
+            let mut tx = self.begin(DB::BEGIN).await?;
+            let stored =
+                fetch::<DB, _>(&mut tx, &self.sql.lock_tasks, &[Param::Text(key)], |row| {
+                    DB::text(row, 0)
+                })
+                .await?
+                .pop()
+                .flatten();
+            let Some(stored) = stored else {
+                return Ok(false);
+            };
+            let mut tasks = backend::<DB>().parse(key, &stored)?;
+            if !task.finish_in(&mut tasks) {
+                return Ok(false);
+            }
+            let text =
+                serde_json::to_string(&tasks).map_err(|_| backend::<DB>().encode_error(key))?;
+            let params = [Param::Text(key), Param::Text(&text)];
+            self.execute(&mut tx, &self.sql.update_tasks, &params)
+                .await?;
+            commit(tx).await?;
+            Ok(true)
+        })
+    }
+
     fn profile<'a>(
         &'a self,
         key: &'a str,

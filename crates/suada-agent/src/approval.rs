@@ -37,6 +37,11 @@ pub struct ApprovalRequest {
     /// [`<output_of:>`](crate::AgentBuilder::tool_chaining_hint)
     /// references resolved.
     pub arguments: String,
+    /// The worker chain asking, outermost first (`subagent:a>subagent:b`),
+    /// when a [`SubAgent`](crate::SubAgent) or a background worker
+    /// (`async:<name>`) asks, through its own approver or its caller's;
+    /// `None` for a call of the agent the user talks to.
+    pub source: Option<Arc<str>>,
 }
 
 impl ApprovalRequest {
@@ -51,7 +56,15 @@ impl ApprovalRequest {
             id: id.into(),
             tool: tool.into(),
             arguments: arguments.into(),
+            source: None,
         }
+    }
+
+    /// Sets the [`source`](Self::source).
+    #[must_use]
+    pub fn with_source(mut self, source: impl Into<Arc<str>>) -> Self {
+        self.source = Some(source.into());
+        self
     }
 }
 

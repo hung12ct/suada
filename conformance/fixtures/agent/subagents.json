@@ -1,0 +1,1720 @@
+{
+  "name": "subagents",
+  "kind": "agent.subagents",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "events_are_forwarded_and_the_answer_is_reported",
+      "script": [
+        {
+          "content": "Delegating.",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12
+          }
+        },
+        {
+          "content": "x is 42."
+        }
+      ],
+      "worker": {
+        "name": "researcher",
+        "script": [
+          {
+            "tool_calls": [
+              {
+                "id": "w1",
+                "name": "lookup",
+                "args": "{\"q\":\"x\"}"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 5,
+              "completion_tokens": 1,
+              "total_tokens": 6
+            }
+          },
+          {
+            "content": "Found 42."
+          }
+        ],
+        "tools": [
+          {
+            "name": "lookup",
+            "result": "42"
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[researcher Sub-Agent Task]\nfind x"
+            }
+          ],
+          [
+            {
+              "role": "user",
+              "content": "[researcher Sub-Agent Task]\nfind x"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "w1",
+                  "name": "lookup",
+                  "arguments": "{\"q\":\"x\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "42",
+              "tool_call_id": "w1",
+              "correlation_id": "corr-2"
+            }
+          ]
+        ]
+      },
+      "input": "what is x?",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Delegating."
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "usage",
+          "payload": {
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2,
+              "total_tokens": 12
+            }
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "w1",
+            "name": "lookup",
+            "args": "{\"q\":\"x\"}"
+          }
+        },
+        {
+          "type": "usage",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "usage": {
+              "prompt_tokens": 5,
+              "completion_tokens": 1,
+              "total_tokens": 6
+            }
+          }
+        },
+        {
+          "type": "tool_call",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "corr-2",
+            "name": "lookup",
+            "args": "{\"q\":\"x\"}"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "Found 42."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "x is 42."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          },
+          {
+            "role": "assistant",
+            "content": "Delegating.",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from researcher:\nFound 42.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "what is x?"
+        },
+        {
+          "role": "assistant",
+          "content": "Delegating.",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from researcher:\nFound 42.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "x is 42."
+        }
+      ]
+    },
+    {
+      "name": "the_callers_hidden_thoughts_include_the_workers",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "content": "Nothing."
+        }
+      ],
+      "worker": {
+        "name": "researcher",
+        "script": [
+          {
+            "content": "No idea."
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[researcher Sub-Agent Task]\nfind x"
+            }
+          ]
+        ]
+      },
+      "hide_thoughts": true,
+      "input": "what is x?",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "No idea."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Nothing."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from researcher:\nNo idea.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "what is x?"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from researcher:\nNo idea.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Nothing."
+        }
+      ]
+    },
+    {
+      "name": "a_worker_failure_is_the_tools_error",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "content": "The worker failed."
+        }
+      ],
+      "worker": {
+        "name": "researcher",
+        "script": [
+          {
+            "error": "model is down"
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[researcher Sub-Agent Task]\nfind x"
+            }
+          ]
+        ]
+      },
+      "input": "what is x?",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "error",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "message": "agent: LLM generation failed: model is down"
+          }
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "The worker failed."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what is x?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "[TOOL_ERROR] The tool `call_sub_agent` failed:\ntools: sub-agent researcher failed: agent: LLM generation failed: model is down\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+            "tool_call_id": "c1",
+            "is_error": true,
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "what is x?"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"find x\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "[TOOL_ERROR] The tool `call_sub_agent` failed:\ntools: sub-agent researcher failed: agent: LLM generation failed: model is down\n\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.",
+          "tool_call_id": "c1",
+          "is_error": true,
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "The worker failed."
+        }
+      ]
+    },
+    {
+      "name": "a_nested_worker_names_every_hop",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"plan it\",\"agent_name\":\"lead\"}"
+            }
+          ]
+        },
+        {
+          "content": "Done."
+        }
+      ],
+      "worker": {
+        "name": "lead",
+        "script": [
+          {
+            "tool_calls": [
+              {
+                "id": "w1",
+                "name": "call_sub_agent",
+                "args": "{\"task_description\":\"do it\",\"agent_name\":\"junior\"}"
+              }
+            ]
+          },
+          {
+            "content": "The junior did it."
+          }
+        ],
+        "worker": {
+          "name": "junior",
+          "script": [
+            {
+              "content": "I did it."
+            }
+          ],
+          "requests": [
+            [
+              {
+                "role": "user",
+                "content": "[junior Sub-Agent Task]\ndo it"
+              }
+            ]
+          ]
+        },
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[lead Sub-Agent Task]\nplan it"
+            }
+          ],
+          [
+            {
+              "role": "user",
+              "content": "[lead Sub-Agent Task]\nplan it"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "w1",
+                  "name": "call_sub_agent",
+                  "arguments": "{\"task_description\":\"do it\",\"agent_name\":\"junior\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "Report from junior:\nI did it.",
+              "tool_call_id": "w1",
+              "correlation_id": "corr-2"
+            }
+          ]
+        ]
+      },
+      "input": "get it done",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"plan it\",\"agent_name\":\"lead\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"plan it\",\"agent_name\":\"lead\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:lead",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "source": "subagent:lead",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "w1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"do it\",\"agent_name\":\"junior\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "source": "subagent:lead",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "corr-2",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"do it\",\"agent_name\":\"junior\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:lead\u003esubagent:junior",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:lead\u003esubagent:junior",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "I did it."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:lead\u003esubagent:junior",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "source": "subagent:lead",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "The junior did it."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:lead",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Done."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "get it done"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "get it done"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"plan it\",\"agent_name\":\"lead\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from lead:\nThe junior did it.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "get it done"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"plan it\",\"agent_name\":\"lead\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from lead:\nThe junior did it.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Done."
+        }
+      ]
+    },
+    {
+      "name": "an_approved_worker_call_runs",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "content": "Deleted."
+        }
+      ],
+      "worker": {
+        "name": "cleaner",
+        "script": [
+          {
+            "tool_calls": [
+              {
+                "id": "w1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            ]
+          },
+          {
+            "content": "Deleted a."
+          }
+        ],
+        "tools": [
+          {
+            "name": "delete",
+            "result": "deleted",
+            "requires_confirmation": true
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            }
+          ],
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "w1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "deleted",
+              "tool_call_id": "w1",
+              "correlation_id": "corr-2"
+            }
+          ]
+        ]
+      },
+      "approvals": [
+        "approve"
+      ],
+      "input": "clean up",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "w1",
+            "name": "delete",
+            "args": "{\"path\":\"a\"}"
+          }
+        },
+        {
+          "type": "thought",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "message": "CRITICAL: Tool requires human confirmation."
+          }
+        },
+        {
+          "type": "thought",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "message": "Human APPROVED tool execution."
+          }
+        },
+        {
+          "type": "tool_call",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "corr-2",
+            "name": "delete",
+            "args": "{\"path\":\"a\"}"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "Deleted a."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Deleted."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "asked": [
+        {
+          "tool": "delete",
+          "args": "{\"path\":\"a\"}"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from cleaner:\nDeleted a.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "clean up"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from cleaner:\nDeleted a.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Deleted."
+        }
+      ]
+    },
+    {
+      "name": "a_denied_worker_call_is_named_in_the_report",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "content": "You declined."
+        }
+      ],
+      "worker": {
+        "name": "cleaner",
+        "script": [
+          {
+            "tool_calls": [
+              {
+                "id": "w1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            ]
+          },
+          {
+            "content": "I could not delete a."
+          }
+        ],
+        "tools": [
+          {
+            "name": "delete",
+            "result": "deleted",
+            "requires_confirmation": true
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            }
+          ],
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "w1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human denied execution of tool \"delete\". This is a permission gate, not a tool failure. If the user's task genuinely needs this tool, ask them explicitly to grant permission rather than silently using a workaround.",
+              "tool_call_id": "w1",
+              "is_error": true
+            }
+          ]
+        ]
+      },
+      "approvals": [
+        "deny"
+      ],
+      "input": "clean up",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "w1",
+            "name": "delete",
+            "args": "{\"path\":\"a\"}"
+          }
+        },
+        {
+          "type": "thought",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "message": "CRITICAL: Tool requires human confirmation."
+          }
+        },
+        {
+          "type": "hitl_denied",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "tool": "delete",
+            "args": "{\"path\":\"a\"}"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "I could not delete a."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "You declined."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "asked": [
+        {
+          "tool": "delete",
+          "args": "{\"path\":\"a\"}"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from cleaner:\nHITL_BLOCKED: denied — the operator denied approval for tool \"delete\". STOP. Do NOT call this tool again with the same or similar arguments. Do NOT retry, rephrase, or work around the gate. Reply to the user with one short paragraph stating the request was not approved and ask whether they have an alternative approach, then end your turn. Worker summary (may be misleading): I could not delete a.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "clean up"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from cleaner:\nHITL_BLOCKED: denied — the operator denied approval for tool \"delete\". STOP. Do NOT call this tool again with the same or similar arguments. Do NOT retry, rephrase, or work around the gate. Reply to the user with one short paragraph stating the request was not approved and ask whether they have an alternative approach, then end your turn. Worker summary (may be misleading): I could not delete a.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "You declined."
+        }
+      ]
+    },
+    {
+      "name": "an_expired_prompt_is_named_in_the_report",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "content": "Nobody answered."
+        }
+      ],
+      "worker": {
+        "name": "cleaner",
+        "script": [
+          {
+            "tool_calls": [
+              {
+                "id": "w1",
+                "name": "delete",
+                "args": "{\"path\":\"a\"}"
+              }
+            ]
+          },
+          {
+            "content": "I could not delete a."
+          }
+        ],
+        "tools": [
+          {
+            "name": "delete",
+            "result": "deleted",
+            "requires_confirmation": true
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            }
+          ],
+          [
+            {
+              "role": "user",
+              "content": "[cleaner Sub-Agent Task]\ndelete a"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "w1",
+                  "name": "delete",
+                  "arguments": "{\"path\":\"a\"}"
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "agent: human approval for tool \"delete\" timed out after 50ms. The user did NOT refuse — the approval prompt expired before they could respond. Do not paraphrase this as a denial or seek a workaround. Tell the user the approval window closed and ask them to repeat the request when they are ready to confirm.",
+              "tool_call_id": "w1",
+              "is_error": true
+            }
+          ]
+        ]
+      },
+      "approvals": [
+        "wait"
+      ],
+      "approval_timeout_ms": 50,
+      "input": "clean up",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "id": "w1",
+            "name": "delete",
+            "args": "{\"path\":\"a\"}"
+          }
+        },
+        {
+          "type": "thought",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "message": "CRITICAL: Tool requires human confirmation."
+          }
+        },
+        {
+          "type": "hitl_timed_out",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "tool": "delete",
+            "args": "{\"path\":\"a\"}",
+            "timeout": 50000000
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "I could not delete a."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:cleaner",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Nobody answered."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "asked": [
+        {
+          "tool": "delete",
+          "args": "{\"path\":\"a\"}"
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "clean up"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from cleaner:\nHITL_BLOCKED: timeout — the approval prompt for tool \"delete\" expired after 50ms; the user did NOT refuse. STOP. Do NOT retry automatically. Do NOT rephrase or re-issue the same call. Reply to the user with one short paragraph saying the approval window closed and ask them to confirm when ready, then end your turn. Worker summary (may be misleading): I could not delete a.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "clean up"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"delete a\",\"agent_name\":\"cleaner\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from cleaner:\nHITL_BLOCKED: timeout — the approval prompt for tool \"delete\" expired after 50ms; the user did NOT refuse. STOP. Do NOT retry automatically. Do NOT rephrase or re-issue the same call. Reply to the user with one short paragraph saying the approval window closed and ask them to confirm when ready, then end your turn. Worker summary (may be misleading): I could not delete a.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Nobody answered."
+        }
+      ]
+    },
+    {
+      "name": "the_callers_dynamic_context_reaches_the_worker",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "args": "{\"task_description\":\"tell the time\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "content": "Noon."
+        }
+      ],
+      "worker": {
+        "name": "researcher",
+        "script": [
+          {
+            "content": "It is noon."
+          }
+        ],
+        "requests": [
+          [
+            {
+              "role": "user",
+              "content": "[researcher Sub-Agent Task]\ntell the time"
+            },
+            {
+              "role": "user",
+              "content": "<!-- dynamic-context -->\nIt is noon. (session WORKER)"
+            }
+          ]
+        ]
+      },
+      "dynamic_context": "It is noon.",
+      "input": "what time is it?",
+      "events": [
+        {
+          "type": "session_created",
+          "payload": {
+            "session_key": "s-1"
+          }
+        },
+        {
+          "type": "tool_call_ready",
+          "payload": {
+            "id": "c1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"tell the time\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "tool_call",
+          "payload": {
+            "id": "corr-1",
+            "name": "call_sub_agent",
+            "args": "{\"task_description\":\"tell the time\",\"agent_name\":\"researcher\"}"
+          }
+        },
+        {
+          "type": "session_created",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "session_key": "WORKER"
+          }
+        },
+        {
+          "type": "content",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {
+            "text": "It is noon."
+          }
+        },
+        {
+          "type": "done",
+          "source": "subagent:researcher",
+          "parent_id": "s-1",
+          "payload": {}
+        },
+        {
+          "type": "content",
+          "payload": {
+            "text": "Noon."
+          }
+        },
+        {
+          "type": "done",
+          "payload": {}
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what time is it?"
+          },
+          {
+            "role": "user",
+            "content": "<!-- dynamic-context -->\nIt is noon. (session s-1)"
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "content": "You are terse."
+          },
+          {
+            "role": "user",
+            "content": "what time is it?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "call_sub_agent",
+                "arguments": "{\"task_description\":\"tell the time\",\"agent_name\":\"researcher\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Report from researcher:\nIt is noon.",
+            "tool_call_id": "c1",
+            "correlation_id": "corr-1"
+          },
+          {
+            "role": "user",
+            "content": "<!-- dynamic-context -->\nIt is noon. (session s-1)"
+          }
+        ]
+      ],
+      "history": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        },
+        {
+          "role": "user",
+          "content": "what time is it?"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "call_sub_agent",
+              "arguments": "{\"task_description\":\"tell the time\",\"agent_name\":\"researcher\"}"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "Report from researcher:\nIt is noon.",
+          "tool_call_id": "c1",
+          "correlation_id": "corr-1"
+        },
+        {
+          "role": "assistant",
+          "content": "Noon."
+        }
+      ]
+    }
+  ]
+}

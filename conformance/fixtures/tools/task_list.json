@@ -1,0 +1,192 @@
+{
+  "name": "task_list",
+  "kind": "tools.task_list",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "session": "s-1",
+      "tool": "list_tasks",
+      "args": "{}",
+      "result": "{\"count\":0,\"tasks\":[]}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": []
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-1",
+      "tool": "create_task",
+      "args": "{\"title\":\" Write tests \",\"notes\":\"all of them\"}",
+      "result": "{\"id\":\"t1\",\"title\":\"Write tests\",\"status\":\"pending\",\"notes\":\"all of them\"}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Write tests",
+                "status": "pending",
+                "notes": "all of them"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-1",
+      "tool": "create_task",
+      "args": "{\"title\":\"Ship it\"}",
+      "result": "{\"id\":\"t2\",\"title\":\"Ship it\",\"status\":\"pending\"}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Write tests",
+                "status": "pending",
+                "notes": "all of them"
+              },
+              {
+                "id": "t2",
+                "title": "Ship it",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-1",
+      "tool": "create_task",
+      "args": "{\"title\":\"  \"}",
+      "error": "tools: task title is required"
+    },
+    {
+      "session": "s-1",
+      "tool": "update_task",
+      "args": "{\"id\":\"t1\",\"status\":\"in_progress\"}",
+      "result": "{\"id\":\"t1\",\"title\":\"Write tests\",\"status\":\"in_progress\",\"notes\":\"all of them\"}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Write tests",
+                "status": "in_progress",
+                "notes": "all of them"
+              },
+              {
+                "id": "t2",
+                "title": "Ship it",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-1",
+      "tool": "update_task",
+      "args": "{\"id\":\"t1\",\"status\":\"completed\",\"notes\":\"done early\"}",
+      "result": "{\"id\":\"t1\",\"title\":\"Write tests\",\"status\":\"completed\",\"notes\":\"done early\"}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Write tests",
+                "status": "completed",
+                "notes": "done early"
+              },
+              {
+                "id": "t2",
+                "title": "Ship it",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-1",
+      "tool": "update_task",
+      "args": "{\"id\":\"t9\",\"status\":\"completed\"}",
+      "error": "tools: task \"t9\" not found"
+    },
+    {
+      "session": "s-1",
+      "tool": "list_tasks",
+      "args": "{}",
+      "result": "{\"count\":2,\"tasks\":[{\"id\":\"t1\",\"title\":\"Write tests\",\"status\":\"completed\",\"notes\":\"done early\"},{\"id\":\"t2\",\"title\":\"Ship it\",\"status\":\"pending\"}]}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Write tests",
+                "status": "completed",
+                "notes": "done early"
+              },
+              {
+                "id": "t2",
+                "title": "Ship it",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-2",
+      "tool": "list_tasks",
+      "args": "{}",
+      "result": "{\"count\":0,\"tasks\":[]}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": []
+          }
+        }
+      ]
+    },
+    {
+      "session": "s-2",
+      "tool": "create_task",
+      "args": "{\"title\":\"Other session\"}",
+      "result": "{\"id\":\"t1\",\"title\":\"Other session\",\"status\":\"pending\"}",
+      "events": [
+        {
+          "type": "task_list",
+          "payload": {
+            "tasks": [
+              {
+                "id": "t1",
+                "title": "Other session",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

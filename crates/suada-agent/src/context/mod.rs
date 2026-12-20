@@ -21,7 +21,7 @@ use suada_core::event::{ContextPolicy, ContextRef, ContextTraceEvent};
 use suada_core::{ContentPart, Message, ToolSpec};
 
 pub(crate) use layout::Layout;
-pub(crate) use layout::{snap_to_round, snap_to_user};
+pub(crate) use layout::{snap_in_turn, snap_to_user};
 pub(crate) use request::{Report, Request};
 
 /// Where each request asks the provider for prompt-cache breakpoints
@@ -59,6 +59,9 @@ pub(crate) struct Policy {
     pub(crate) window: Option<NonZeroUsize>,
     /// The estimated token ceiling of a request.
     pub(crate) token_budget: Option<NonZeroU64>,
+    /// The whole history is one turn: a worker's, whose later user messages
+    /// are instructions for the task the first one sets.
+    pub(crate) one_turn: bool,
 }
 
 /// A message whose content the request replaces.
@@ -87,7 +90,7 @@ pub(crate) struct Derivation {
 
 /// Derives the request for `stored` under `policy`.
 pub(crate) fn derive(stored: &[Message], policy: Policy) -> Derivation {
-    let layout = Layout::new(stored, policy.window);
+    let layout = Layout::new(stored, policy.window, policy.one_turn);
     let mut derivation = Derivation {
         layout,
         rewrites: Vec::new(),

@@ -13,7 +13,7 @@ use suada_core::{
     Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, Role, TokenUsage,
 };
 
-use crate::context::{Layout, snap_to_round, snap_to_user};
+use crate::context::{Layout, snap_in_turn, snap_to_user};
 use crate::cost::ModelPricing;
 use crate::text;
 
@@ -235,7 +235,10 @@ pub(crate) struct Plan {
 /// record, so the requests that follow still open with the task. Go cuts
 /// only at user messages, so a long turn is never summarized. `None` when
 /// the conversation still fits or there is nowhere to cut.
-pub(crate) fn plan(stored: &[Message], window: NonZeroUsize) -> Option<Plan> {
+///
+/// A history that is all `one_turn` is cut like the long turn, and keeps its
+/// first user message.
+pub(crate) fn plan(stored: &[Message], window: NonZeroUsize, one_turn: bool) -> Option<Plan> {
     let layout = Layout::compacted(stored);
     let from = layout.conversation;
     let window = window.get();
@@ -244,7 +247,7 @@ pub(crate) fn plan(stored: &[Message], window: NonZeroUsize) -> Option<Plan> {
     }
     let keep = (window / 2).max(1);
     let cut = stored.len().saturating_sub(keep);
-    if let Some(at) = snap_to_user(stored, from, cut) {
+    if !one_turn && let Some(at) = snap_to_user(stored, from, cut) {
         return Some(Plan {
             at,
             previous: layout.record,
@@ -254,10 +257,15 @@ pub(crate) fn plan(stored: &[Message], window: NonZeroUsize) -> Option<Plan> {
     }
     // No user message after `from` up to the cut: the turn opened by the
     // last one at or after `from` runs past it.
-    let task = (from..stored.len())
-        .rev()
-        .find(|&i| stored.get(i).is_some_and(|m| m.role == Role::User))?;
-    let at = snap_to_round(stored, task, cut)?;
+    let is_user = |&i: &usize| stored.get(i).is_some_and(|m| m.role == Role::User);
+    let mut range = from..stored.len();
+    let task = if one_turn {
+        range.find(is_user)
+    } else {
+        range.rfind(is_user)
+    }?;
+    // Past the message after the task: cutting there would drop nothing.
+    let at = snap_in_turn(stored, task + 1, cut)?;
     Some(Plan {
         at,
         previous: layout.record,
@@ -346,7 +354,7 @@ mod tests {
     #[test]
     fn a_conversation_that_fits_is_not_compacted() {
         let window = NonZeroUsize::new(4).unwrap();
-        assert_eq!(plan(&chat(4), window), None);
+        assert_eq!(plan(&chat(4), window, false), None);
     }
 
     #[test]
@@ -364,7 +372,7 @@ mod tests {
         // messages; keeping 2 cuts at 10 - 2 = 8, c3's call, which follows
         // a result and so starts a round.
         assert_eq!(
-            plan(&stored, window),
+            plan(&stored, window, false),
             Some(Plan {
                 at: 8,
                 previous: None,
@@ -382,7 +390,7 @@ mod tests {
         // [s, u0, a1, u2, a3, u4, a5, u6]: keeping 2 cuts at a5, which
         // snaps back to u4.
         assert_eq!(
-            plan(&stored, window),
+            plan(&stored, window, false),
             Some(Plan {
                 at: 5,
                 previous: None,
@@ -439,7 +447,7 @@ mod tests {
         stored.extend(chat(5));
         // [s, u0, R, extra, u0', a1, u2, a3, u4]: keep 1 → cut at u4 (8).
         assert_eq!(
-            plan(&stored, window),
+            plan(&stored, window, false),
             Some(Plan {
                 at: 8,
                 previous: Some(2),

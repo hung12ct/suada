@@ -30,6 +30,9 @@ pub(crate) struct Statements<DB> {
     pub(crate) truncate: Sql,
     pub(crate) load_tasks: Sql,
     pub(crate) save_tasks: Sql,
+    /// `load_tasks`, locking the session row.
+    pub(crate) lock_tasks: Sql,
+    pub(crate) update_tasks: Sql,
     pub(crate) load_profile: Sql,
     /// Profile `$2`, covering `$3`, for a saved session only.
     pub(crate) save_profile: Sql,
@@ -90,6 +93,12 @@ impl<DB: Dialect> Statements<DB> {
             save_tasks: sql(format!(
                 "INSERT INTO {t} (session_key, async_tasks) VALUES ($1, $2{json}) \
                  ON CONFLICT (session_key) DO UPDATE SET async_tasks = excluded.async_tasks"
+            )),
+            lock_tasks: sql(format!(
+                "SELECT CAST(async_tasks AS TEXT) FROM {t} WHERE session_key = $1{lock}"
+            )),
+            update_tasks: sql(format!(
+                "UPDATE {t} SET async_tasks = $2{json} WHERE session_key = $1"
             )),
             load_profile: sql(format!(
                 "SELECT behavior, behavior_covered FROM {t} WHERE session_key = $1"

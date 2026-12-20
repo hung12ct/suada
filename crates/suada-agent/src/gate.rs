@@ -6,23 +6,20 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
 
 use serde_json::value::RawValue;
 use suada_core::ToolSpec;
 use suada_tools::Registry;
 
-use crate::approval::{Approver, PlanApprover};
+use crate::approval::PlanApprover;
 use crate::permission::{Permission, PermissionPolicy};
 use crate::text;
 
-/// How an agent decides on tool calls that need approval.
+/// How an agent decides on tool calls that need approval. The approver is
+/// among the settings workers inherit ([`crate::lineage`]).
 #[derive(Default)]
 pub(crate) struct GateConfig {
     pub(crate) permissions: Option<Box<dyn PermissionPolicy>>,
-    pub(crate) approver: Option<Box<dyn Approver>>,
-    /// How long a prompt waits for the approver.
-    pub(crate) timeout: Option<Duration>,
     /// Calls that need approval end the run instead of waiting.
     pub(crate) defer: bool,
     pub(crate) plan_approver: Option<Box<dyn PlanApprover>>,
@@ -42,8 +39,6 @@ impl fmt::Debug for GateConfig {
         // Hand-written: the policy and approvers are trait objects.
         f.debug_struct("GateConfig")
             .field("permissions", &self.permissions.is_some())
-            .field("approver", &self.approver.is_some())
-            .field("timeout", &self.timeout)
             .field("defer", &self.defer)
             .field("plan_approver", &self.plan_approver.is_some())
             .finish()

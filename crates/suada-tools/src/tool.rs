@@ -2,9 +2,12 @@
 
 use std::any::Any;
 use std::fmt;
+use std::future::poll_fn;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use serde_json::value::RawValue;
+use suada_core::event::{Event, ToolProgressEvent};
 use suada_core::{BoxFuture, ContentPart, ToolSpec};
 
 use crate::error::ToolError;
@@ -201,6 +204,10 @@ pub struct ToolOutput {
     pub parts: Vec<ContentPart>,
     /// Set when the call half-succeeded; see [`Degradation`].
     pub degraded: Option<Degradation>,
+    /// The work asked about is still under way, and the same call is
+    /// expected again: the loop does not count it as the model repeating
+    /// itself. The run's other limits still apply.
+    pub pending: bool,
 }
 
 impl ToolOutput {
@@ -230,6 +237,13 @@ impl ToolOutput {
     #[must_use]
     pub fn with_degradation(mut self, degradation: Degradation) -> Self {
         self.degraded = Some(degradation);
+        self
+    }
+
+    /// Marks the answer as not there yet; see [`pending`](Self::pending).
+    #[must_use]
+    pub const fn with_pending(mut self, yes: bool) -> Self {
+        self.pending = yes;
         self
     }
 
@@ -283,30 +297,102 @@ pub struct ToolCx {
     /// provider reuses call IDs. Live events and the persisted tool message
     /// carry the same ID.
     pub call_id: Arc<str>,
-    progress: Option<Arc<dyn ProgressSink>>,
+    /// The name the tool was called by.
+    pub tool: Arc<str>,
+    /// The session the user is on; empty outside a loop. In a sub-agent it
+    /// is the session at the top of the chain, not the worker's own, so a
+    /// tool that looks its user up by session works there too.
+    pub session_key: Arc<str>,
+    events: Option<Arc<dyn EventSink>>,
+    host: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl ToolCx {
-    /// Context for the dispatch `call_id`, with no progress sink.
+    /// Context for the dispatch `call_id`, with nothing else set.
     pub fn new(call_id: impl Into<Arc<str>>) -> Self {
         Self {
             call_id: call_id.into(),
-            progress: None,
+            ..Self::default()
         }
     }
 
-    /// Routes [`report_progress`](Self::report_progress) to `sink`.
+    /// Names the tool being called, for its progress events.
     #[must_use]
-    pub fn with_progress(mut self, sink: Arc<dyn ProgressSink>) -> Self {
-        self.progress = Some(sink);
+    pub fn with_tool(mut self, tool: impl Into<Arc<str>>) -> Self {
+        self.tool = tool.into();
         self
+    }
+
+    /// Sets the [`session_key`](Self::session_key).
+    #[must_use]
+    pub fn with_session(mut self, key: impl Into<Arc<str>>) -> Self {
+        self.session_key = key.into();
+        self
+    }
+
+    /// Routes [`report_progress`](Self::report_progress) and
+    /// [`emit`](Self::emit) to `sink`.
+    #[must_use]
+    pub fn with_events(mut self, sink: Arc<dyn EventSink>) -> Self {
+        self.events = Some(sink);
+        self
+    }
+
+    /// Attaches what the calling loop shares with tools that run agents
+    /// themselves. Opaque here: each loop knows its own type.
+    #[must_use]
+    pub fn with_host(mut self, host: Arc<dyn Any + Send + Sync>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// What the calling loop attached, if it is a `T`.
+    pub fn host<T: Any>(&self) -> Option<&T> {
+        self.host.as_deref()?.downcast_ref()
+    }
+
+    /// Where the call's events go, if anyone listens.
+    pub fn events(&self) -> Option<&Arc<dyn EventSink>> {
+        self.events.as_ref()
     }
 
     /// Emits a status line for a long-running call. Lossy, and a no-op
     /// outside a loop.
     pub fn report_progress(&self, message: &str) {
-        if let Some(sink) = &self.progress {
-            sink.report(&self.call_id, message);
+        if let Some(sink) = &self.events {
+            let progress = ToolProgressEvent {
+                name: (*self.tool).to_owned(),
+                tool_call_id: (*self.call_id).to_owned(),
+                message: message.to_owned(),
+            };
+            sink.offer(Event::new(progress));
+        }
+    }
+
+    /// Puts `ev` on the run's stream: a UI update, or an event of work the
+    /// tool runs itself. Waits until the consumer has taken it, so a slow
+    /// one slows the tool down and no event is lost. A no-op outside a
+    /// loop, or once the run has ended. Dropped before its first poll, it emits
+    /// nothing; dropped later, the event is already on the stream (a tool
+    /// that keeps dropping it gives up the waiting, and events pile up).
+    ///
+    /// The events of a [read-only](ToolDescriptor::read_only) call the loop
+    /// started early are held, without waiting, until the call is announced.
+    pub async fn emit(&self, ev: impl Into<Event>) {
+        if let Some(ticket) = self.push(ev.into()) {
+            self.taken(ticket).await;
+        }
+    }
+
+    /// The first half of [`emit`](Self::emit): puts `ev` on the stream.
+    pub(crate) fn push(&self, ev: Event) -> Option<u64> {
+        self.events.as_ref()?.push(ev)
+    }
+
+    /// The second half: waits until the event under `ticket` is taken.
+    pub(crate) async fn taken(&self, ticket: u64) {
+        if let Some(sink) = &self.events {
+            poll_fn(|cx| sink.poll_taken(ticket, cx)).await;
         }
     }
 }
@@ -315,21 +401,35 @@ impl fmt::Debug for ToolCx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolCx")
             .field("call_id", &self.call_id)
-            .field("progress", &self.progress.is_some())
+            .field("tool", &self.tool)
+            .field("session_key", &self.session_key)
+            .field("events", &self.events.is_some())
+            .field("host", &self.host.is_some())
             .finish()
     }
 }
 
-/// Receives progress lines from running tools. Implementations must not
-/// block: drop the message rather than wait.
-pub trait ProgressSink: Send + Sync {
-    /// One status line from the dispatch `call_id`.
-    fn report(&self, call_id: &str, message: &str);
+/// Receives the events of running tools. No method may block.
+pub trait EventSink: Send + Sync {
+    /// Takes an event that may be dropped when the consumer lags: a
+    /// progress line.
+    fn offer(&self, ev: Event);
+
+    /// Takes an event that must arrive. Returns the ticket to wait with
+    /// ([`poll_taken`](Self::poll_taken)) before pushing another, or `None`
+    /// when there is nothing to wait for.
+    fn push(&self, ev: Event) -> Option<u64>;
+
+    /// Ready once the consumer has taken the event pushed under `ticket`,
+    /// or is gone.
+    fn poll_taken(&self, ticket: u64, cx: &mut Context<'_>) -> Poll<()>;
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use suada_core::event::TaskListEvent;
 
     use super::*;
 
@@ -344,18 +444,52 @@ mod tests {
         assert!(out.structured::<String>().is_none());
     }
 
-    #[test]
-    fn progress_reaches_the_sink_with_the_call_id() {
-        struct Collect(Mutex<Vec<String>>);
-        impl ProgressSink for Collect {
-            fn report(&self, call_id: &str, message: &str) {
-                self.0.lock().unwrap().push(format!("{call_id}:{message}"));
-            }
+    /// Keeps every event, and counts as delivered at once.
+    #[derive(Default)]
+    struct Collect(Mutex<Vec<Event>>);
+
+    impl EventSink for Collect {
+        fn offer(&self, ev: Event) {
+            self.push(ev);
         }
-        let sink = Arc::new(Collect(Mutex::new(Vec::new())));
-        let cx = ToolCx::new("c1").with_progress(sink.clone());
+
+        fn push(&self, ev: Event) -> Option<u64> {
+            self.0.lock().unwrap().push(ev);
+            None
+        }
+
+        fn poll_taken(&self, _: u64, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Ready(())
+        }
+    }
+
+    #[test]
+    fn progress_names_the_tool_and_the_call() {
+        let sink = Arc::new(Collect::default());
+        let cx = ToolCx::new("c1").with_tool("t").with_events(sink.clone());
         cx.report_progress("50%");
         ToolCx::new("c2").report_progress("dropped");
-        assert_eq!(*sink.0.lock().unwrap(), ["c1:50%"]);
+        let want = ToolProgressEvent {
+            name: "t".into(),
+            tool_call_id: "c1".into(),
+            message: "50%".into(),
+        };
+        assert_eq!(*sink.0.lock().unwrap(), [Event::new(want)]);
+    }
+
+    #[tokio::test]
+    async fn emit_reaches_the_sink_and_is_a_no_op_without_one() {
+        let sink = Arc::new(Collect::default());
+        let cx = ToolCx::new("c1").with_events(sink.clone());
+        cx.emit(TaskListEvent::default()).await;
+        ToolCx::default().emit(TaskListEvent::default()).await;
+        assert_eq!(sink.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_host_value_is_read_by_type() {
+        let cx = ToolCx::default().with_host(Arc::new(7_u32));
+        assert_eq!(cx.host::<u32>(), Some(&7));
+        assert!(cx.host::<String>().is_none());
     }
 }

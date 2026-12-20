@@ -65,6 +65,9 @@ pub(super) struct Statements {
     pub(super) truncate_rows: Sql,
     pub(super) load_tasks: Sql,
     pub(super) save_tasks: Sql,
+    /// `load_tasks`, locking the session row.
+    pub(super) lock_tasks: Sql,
+    pub(super) update_tasks: Sql,
     pub(super) load_profile: Sql,
     pub(super) save_profile: Sql,
     /// Locks the session row of `key`, if there is one.
@@ -167,6 +170,12 @@ impl Statements {
             save_tasks: sql(format!(
                 "INSERT INTO {t} (session_key, messages, async_tasks) VALUES (?, 'null', ?) \
                  AS new ON DUPLICATE KEY UPDATE async_tasks = new.async_tasks, updated_at = updated_at"
+            )),
+            lock_tasks: sql(format!(
+                "SELECT CAST(async_tasks AS CHAR) FROM {t} WHERE session_key = ? FOR UPDATE"
+            )),
+            update_tasks: sql(format!(
+                "UPDATE {t} SET async_tasks = ?, updated_at = updated_at WHERE session_key = ?"
             )),
             load_profile: sql(format!(
                 "SELECT behavior, {COVERED} FROM {t} WHERE session_key = ?"

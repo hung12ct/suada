@@ -52,7 +52,7 @@ use crate::error::AgentError;
 use crate::hint::ToolErrorContext;
 use crate::hooks::ToolCallInfo;
 use crate::permission::Permission;
-use crate::sink::Sink;
+use crate::sink::{Hold, Sink};
 use crate::spans;
 use crate::text;
 
@@ -85,6 +85,8 @@ enum Slot {
         tool: String,
         correlation_id: String,
         outcome: Option<Outcome>,
+        /// What it emits until then, if anyone listens.
+        hold: Option<Hold>,
     },
     /// Announced and running.
     Started { correlation_id: String },
@@ -191,12 +193,14 @@ impl<'a> Dispatch<'a> {
             Slot::Speculated {
                 tool,
                 correlation_id,
+                hold,
                 ..
             } => {
                 *slot = Slot::Speculated {
                     tool,
                     correlation_id,
                     outcome: Some(outcome),
+                    hold,
                 };
                 None
             }
@@ -260,8 +264,12 @@ impl<'a, S: Sink> Turn<'a, S> {
             return;
         }
         let correlation_id = new_correlation_id();
-        // No progress sink: nobody has been told about this call yet.
-        let cx = ToolCx::new(correlation_id.as_str());
+        let mut cx = self.tool_cx(call, &correlation_id);
+        // Nobody has been told about this call yet.
+        let hold = self.sink.events().map(Hold::new);
+        if let Some(hold) = &hold {
+            cx = cx.with_events(hold.events());
+        }
         let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, true);
         dispatch.start(index, tool, parse_arguments(&call.arguments), cx, span);
         if let Some(slot) = dispatch.slot_mut(index) {
@@ -269,6 +277,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 tool: call.name.clone(),
                 correlation_id,
                 outcome: None,
+                hold,
             };
         }
     }
@@ -572,7 +581,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Result<(), AgentError> {
         let (result, answer) = match begun {
             Begun::Refused(result) => (result, Answer::Refused),
-            Begun::Finished(result) => (result, Answer::Ran),
+            Begun::Finished(result, answer) => (result, answer),
             Begun::Running | Begun::Asking(_) | Begun::Deferred | Begun::Approved => {
                 return Ok(());
             }
@@ -668,10 +677,10 @@ impl<'a, S: Sink> Turn<'a, S> {
             return;
         };
         let arguments = dispatch.arguments(index, call);
-        let result = self
+        let (result, answer) = self
             .conclude(call, arguments, correlation_id, outcome)
             .await;
-        answers.record(history, index, result, Answer::Ran);
+        answers.record(history, index, result, answer);
     }
 
     /// After results are recorded: checks them (unless the run is already
@@ -781,6 +790,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Slot::Speculated {
             correlation_id,
             outcome,
+            hold,
             ..
         } = mem::take(slot)
         {
@@ -789,11 +799,14 @@ impl<'a, S: Sink> Turn<'a, S> {
                 .await;
             let message = text::reusing_speculative(&call.name);
             self.sink.emit(ThoughtEvent { message }.into()).await;
+            if let Some(hold) = hold {
+                hold.open();
+            }
             if let Some(outcome) = outcome {
-                let result = self
+                let (result, answer) = self
                     .conclude(call, &call.arguments, correlation_id, outcome)
                     .await;
-                return Begun::Finished(result);
+                return Begun::Finished(result, answer);
             }
             dispatch.set_slot(index, Slot::Started { correlation_id });
             return Begun::Running;
@@ -818,14 +831,22 @@ impl<'a, S: Sink> Turn<'a, S> {
         let arguments = dispatch.arguments(index, call);
         self.announce(call, arguments, &correlation_id, false).await;
         let args = parse_arguments(arguments);
-        let mut cx = ToolCx::new(correlation_id.as_str());
-        if let Some(progress) = self.sink.progress(&call.name) {
-            cx = cx.with_progress(progress);
+        let mut cx = self.tool_cx(call, &correlation_id);
+        if let Some(events) = self.sink.events() {
+            cx = cx.with_events(events);
         }
         let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, false);
         dispatch.start(index, tool, args, cx, span);
         dispatch.set_slot(index, Slot::Started { correlation_id });
         Begun::Running
+    }
+
+    /// The context of one dispatch of `call`, without an event sink yet.
+    fn tool_cx(&self, call: &ToolCall, correlation_id: &str) -> ToolCx {
+        ToolCx::new(correlation_id)
+            .with_tool(call.name.as_str())
+            .with_session(Arc::clone(&self.lineage.owner))
+            .with_host(Arc::clone(self.lineage) as Arc<dyn Any + Send + Sync>)
     }
 
     /// Announces `call`, running with `arguments` (its references
@@ -849,14 +870,18 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// Turns a finished call into its result message. Every failure
     /// becomes an error result the model reads; none ends the run. A
     /// half-success says so in the result and is kept for the run's
-    /// `DegradedEvent`.
+    /// `DegradedEvent`. Also tells whether the loop detector counts it.
     async fn conclude(
         &mut self,
         call: &ToolCall,
         arguments: &str,
         correlation_id: String,
         outcome: Outcome,
-    ) -> Message {
+    ) -> (Message, Answer) {
+        let answer = match &outcome {
+            Ok(out) if out.pending => Answer::Unfinished,
+            _ => Answer::Ran,
+        };
         // The half that landed did land: a hook can replace the tool's
         // degradation, not hide it (Go reports the tool's own).
         let landed = outcome.as_ref().ok().and_then(|out| out.degraded.clone());
@@ -902,7 +927,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         };
         result.correlation_id = Some(correlation_id);
-        result
+        (result, answer)
     }
 }
 
@@ -952,7 +977,7 @@ pub(super) enum Begun {
     /// Answered without running: unknown tool, refused by the gate.
     Refused(Message),
     /// A speculation that already finished.
-    Finished(Message),
+    Finished(Message, Answer),
     /// Waits for a human; asked once no other prompt is open.
     Asking(Ask),
     /// Left without a result until a resume decides it.
@@ -1003,13 +1028,16 @@ pub(super) struct Answers {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Answer {
+pub(super) enum Answer {
     #[default]
     Pending,
     /// Answered without running the tool.
     Refused,
     /// Answered by the tool.
     Ran,
+    /// Answered by the tool with "not yet"
+    /// ([`pending`](ToolOutput::pending)): asking again is no loop.
+    Unfinished,
     /// Left without a result in this run: it waits on a deferred approval,
     /// or repeats a call that does.
     Deferred,
@@ -1017,7 +1045,7 @@ enum Answer {
 
 impl Answer {
     const fn has_result(self) -> bool {
-        matches!(self, Self::Refused | Self::Ran)
+        matches!(self, Self::Refused | Self::Ran | Self::Unfinished)
     }
 }
 

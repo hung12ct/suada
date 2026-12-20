@@ -1,0 +1,182 @@
+{
+  "name": "async_tasks",
+  "kind": "agent.async_tasks",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "a_finished_task_reports_its_result",
+      "script": [
+        {
+          "content": "The report."
+        }
+      ],
+      "steps": [
+        {
+          "session": "s-1",
+          "tool": "list_async_tasks",
+          "args": "{}",
+          "result": "No async tasks found in this session."
+        },
+        {
+          "session": "s-1",
+          "tool": "start_async_task",
+          "args": "{\"task_description\":\"write the report\",\"agent_name\":\"writer\"}",
+          "result": "Background task started. task_id: TASK-1"
+        },
+        {
+          "session": "s-1",
+          "tool": "settle"
+        },
+        {
+          "session": "s-1",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "result": "Task TASK-1 completed with status: success\nResult: The report."
+        },
+        {
+          "session": "s-1",
+          "tool": "list_async_tasks",
+          "args": "{}",
+          "result": "- TASK-1 (Agent: writer, Status: success)\n"
+        },
+        {
+          "session": "s-1",
+          "tool": "cancel_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "error": "agent: task \"TASK-1\" not found or already completed"
+        },
+        {
+          "session": "s-2",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "error": "tools: task_id TASK-1 not found"
+        }
+      ],
+      "opening": [
+        {
+          "role": "user",
+          "content": "[writer Async Worker]\nTask: write the report"
+        }
+      ]
+    },
+    {
+      "name": "a_running_task_is_steered_and_cancelled",
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "w1",
+              "name": "hold",
+              "args": "{}"
+            }
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "session": "s-1",
+          "tool": "start_async_task",
+          "args": "{\"task_description\":\"write the report\",\"agent_name\":\"writer\"}",
+          "result": "Background task started. task_id: TASK-1"
+        },
+        {
+          "session": "s-1",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "result": "Task TASK-1 is still running. Please check again later."
+        },
+        {
+          "session": "s-1",
+          "tool": "list_async_tasks",
+          "args": "{}",
+          "result": "- TASK-1 (Agent: writer, Status: running)\n"
+        },
+        {
+          "session": "s-1",
+          "tool": "update_async_task",
+          "args": "{\"task_id\":\"TASK-1\",\"instruction\":\"be brief\"}",
+          "result": "Instruction sent to task TASK-1."
+        },
+        {
+          "session": "s-1",
+          "tool": "cancel_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "result": "Task TASK-1 has been cancelled."
+        },
+        {
+          "session": "s-1",
+          "tool": "settle"
+        },
+        {
+          "session": "s-1",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "result": "Task TASK-1 completed with status: cancelled\nResult: Task cancelled by parent."
+        }
+      ]
+    },
+    {
+      "name": "a_failed_task_reports_its_error",
+      "script": [
+        {
+          "error": "model is down"
+        }
+      ],
+      "steps": [
+        {
+          "session": "s-1",
+          "tool": "start_async_task",
+          "args": "{\"task_description\":\"write the report\",\"agent_name\":\"writer\"}",
+          "result": "Background task started. task_id: TASK-1"
+        },
+        {
+          "session": "s-1",
+          "tool": "settle"
+        },
+        {
+          "session": "s-1",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"TASK-1\"}",
+          "result": "Task TASK-1 completed with status: error\nResult: agent: LLM generation failed: model is down"
+        }
+      ],
+      "opening": [
+        {
+          "role": "user",
+          "content": "[writer Async Worker]\nTask: write the report"
+        }
+      ]
+    },
+    {
+      "name": "a_task_lost_with_its_process_is_interrupted",
+      "seed": {
+        "old-1": {
+          "task_id": "old-1",
+          "agent_name": "writer",
+          "status": "running"
+        }
+      },
+      "script": null,
+      "steps": [
+        {
+          "session": "s-1",
+          "tool": "check_async_task",
+          "args": "{\"task_id\":\"old-1\"}",
+          "result": "Task old-1 completed with status: interrupted\nResult: Process restarted before task could finish."
+        },
+        {
+          "session": "s-1",
+          "tool": "list_async_tasks",
+          "args": "{}",
+          "result": "- old-1 (Agent: writer, Status: interrupted)\n"
+        },
+        {
+          "session": "s-1",
+          "tool": "update_async_task",
+          "args": "{\"task_id\":\"old-1\",\"instruction\":\"go on\"}",
+          "error": "agent: task \"old-1\" is not active or not running locally"
+        }
+      ]
+    }
+  ]
+}

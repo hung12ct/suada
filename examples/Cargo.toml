@@ -43,6 +43,10 @@ name = "mcp"
 path = "mcp.rs"
 
 [[example]]
+name = "subagents"
+path = "subagents.rs"
+
+[[example]]
 name = "openai_compat"
 path = "openai_compat.rs"
 

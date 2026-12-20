@@ -8,7 +8,7 @@ use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use fastrand::Rng;
-use suada_core::{AsyncTask, BehaviorProfile, Message, SessionError, ToolCall};
+use suada_core::{AsyncTask, BehaviorProfile, Message, SessionError, TaskStatus, ToolCall};
 use suada_history::{InMemorySessions, SessionCatalog, SessionMeta, SessionOrder, SessionQuery};
 
 /// Keys that a wrong comparison confuses: case, accents, the wildcards and
@@ -72,7 +72,7 @@ async fn apply(
     store: &dyn SessionCatalog,
     model: &dyn SessionCatalog,
 ) -> String {
-    match rng.u8(..14) {
+    match rng.u8(..15) {
         0..=2 => {
             // A turn more, mostly.
             let mut history = model.history(key).await.unwrap();
@@ -107,10 +107,22 @@ async fn apply(
             format!("profile {key}: {profile:?}")
         }
         6 => {
-            let tasks = BTreeMap::from([(text(rng), AsyncTask::running(text(rng), text(rng)))]);
+            let id = text(rng);
+            let tasks = BTreeMap::from([(id.clone(), AsyncTask::running(id, text(rng)))]);
             store.save_async_tasks(key, &tasks).await.unwrap();
             model.save_async_tasks(key, &tasks).await.unwrap();
             format!("tasks of {key}")
+        }
+        13 => {
+            // One that is there, mostly: running, or finished before.
+            let stored = model.async_tasks(key).await.unwrap().into_values().next();
+            let mut task = stored.unwrap_or_else(|| AsyncTask::running("gone", "w"));
+            task.status = TaskStatus::Success;
+            task.result = text(rng);
+            let ours = store.finish_async_task(key, &task).await.unwrap();
+            let theirs = model.finish_async_task(key, &task).await.unwrap();
+            assert_eq!(ours, theirs, "finish {task:?} of {key}");
+            format!("finish a task of {key}: {ours}")
         }
         7 => {
             let title = rng.bool().then(|| text(rng));

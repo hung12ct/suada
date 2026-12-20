@@ -26,6 +26,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 futures-executor.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
 divan.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 

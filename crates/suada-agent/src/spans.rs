@@ -193,6 +193,26 @@ pub(crate) fn background_profile(run: &Span, session_key: &str) -> Span {
     span
 }
 
+/// The span of a background task, started from the current one: a root
+/// that follows from it.
+pub(crate) fn async_task(session_key: &str, worker: &str, task_id: &str) -> Span {
+    let span = tracing::info_span!(
+        parent: None,
+        "agent.async_task",
+        session_key,
+        worker,
+        task_id,
+        outcome = Empty,
+    );
+    span.follows_from(Span::current());
+    span
+}
+
+/// Records how the background task of the current span ended.
+pub(crate) fn end_async_task(outcome: &'static str) {
+    Span::current().record("outcome", outcome);
+}
+
 /// Records how many notes a consolidation's scope held before it.
 pub(crate) fn notes_before(span: &Span, before: usize) {
     span.record("before", before);

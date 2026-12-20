@@ -35,6 +35,9 @@ func scenarios() []scenario {
 		{Dir: "agent", Name: "hitl", Kind: "agent.hitl", Run: agentHITL},
 		{Dir: "agent", Name: "hooks", Kind: "agent.hooks", Run: agentHooks},
 		{Dir: "agent", Name: "consolidator", Kind: "agent.consolidator", Run: agentConsolidator},
+		{Dir: "agent", Name: "subagents", Kind: "agent.subagents", Run: agentSubagents},
+		{Dir: "agent", Name: "async_tasks", Kind: "agent.async_tasks", Run: agentAsyncTasks},
+		{Dir: "tools", Name: "task_list", Kind: "tools.task_list", Run: toolsTaskList},
 		{Dir: "agent", Name: "generate_json", Kind: "agent.generate_json", Run: agentGenerateJSON},
 		{Dir: "mcp", Name: "adapter", Kind: "mcp.adapter", Run: mcpAdapter},
 	}

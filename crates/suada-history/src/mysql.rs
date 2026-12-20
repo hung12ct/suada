@@ -684,6 +684,39 @@ impl SessionManager for MySqlSessions {
         })
     }
 
+    fn finish_async_task<'a>(
+        &'a self,
+        key: &'a str,
+        task: &'a AsyncTask,
+    ) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async move {
+            let mut tx = self.begin().await?;
+            let stored: Option<Option<String>> = sqlx::query_scalar(sql(&self.sql.lock_tasks))
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+            let Some(stored) = stored.flatten() else {
+                return Ok(false);
+            };
+            let mut tasks = BACKEND
+                .parse::<Option<BTreeMap<_, _>>>(key, &stored)?
+                .unwrap_or_default();
+            if !task.finish_in(&mut tasks) {
+                return Ok(false);
+            }
+            let text = serde_json::to_string(&tasks).map_err(|_| BACKEND.encode_error(key))?;
+            sqlx::query(sql(&self.sql.update_tasks))
+                .bind(&text)
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            tx.commit().await.map_err(storage)?;
+            Ok(true)
+        })
+    }
+
     fn profile<'a>(
         &'a self,
         key: &'a str,

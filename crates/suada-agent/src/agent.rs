@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use suada_core::event::{ErrorEvent, Event};
+use suada_core::event::ErrorEvent;
 use suada_core::memory::NoteStore;
 use suada_core::{LlmProvider, Message, Role, SessionManager};
 use suada_tools::{Registry, Selector};
@@ -26,13 +26,15 @@ use crate::hint::ToolErrorFormatter;
 use crate::hooks::{
     EventHook, Hooks, HooksBuilder, LlmCallHook, RetryHook, RunHook, ToolResultHook,
 };
+use crate::inbox::Inbox;
+use crate::lineage::{Inherited, Lineage};
 use crate::memory::{Background, Consolidator, Memory, MemoryConfig, MemoryScope};
 use crate::permission::PermissionPolicy;
 use crate::profile::ProfileSummarizer;
 use crate::reflect::Reflection;
 use crate::retry::RetryPolicy;
 use crate::session_lock::SessionLocks;
-use crate::sink::{AnswerSink, Observed, Queue, RunStream, Sink as _, StreamSink};
+use crate::sink::{AnswerSink, Observed, Queue, RunStream, Sink, StreamSink};
 use crate::turn::{Start, Turn};
 
 /// Iterations a run may take when the builder does not set a cap.
@@ -91,7 +93,8 @@ pub(crate) struct Inner {
     pub(crate) loop_policy: LoopPolicy,
     pub(crate) session_locks: SessionLocks,
     pub(crate) context: ContextConfig,
-    pub(crate) spending: SpendConfig,
+    /// What the agents its tools run take from this one.
+    pub(crate) settings: Arc<Inherited>,
     /// The thinking budget every model call asks for.
     pub(crate) thinking_budget: Option<NonZeroU32>,
     pub(crate) gate: GateConfig,
@@ -168,9 +171,8 @@ impl Agent {
             history_window: None,
             token_budget: None,
             prompt_cache: PromptCache::Conversation,
-            dynamic: None,
             compactor: None,
-            spending: SpendConfig::default(),
+            settings: Inherited::default(),
             thinking_budget: None,
             gate: GateConfig::default(),
             hooks: HooksBuilder::default(),
@@ -267,11 +269,12 @@ impl Agent {
 
     fn stream(&self, key: String, start: Start) -> RunStream {
         let inner = Arc::clone(&self.inner);
-        let queue = Arc::new(Queue::default());
-        let stream = StreamSink::new(Arc::clone(&queue), inner.emit_thoughts);
+        let queue = Arc::new(Queue::new(inner.emit_thoughts));
+        let stream = StreamSink::new(Arc::clone(&queue));
         let run = async move {
-            let mut sink = Observed::new(stream, &inner.hooks.on_event, &key);
-            let result = Turn::new(&inner, &key, &mut sink).run(start).await;
+            let lineage = Arc::new(Lineage::root(key, &inner.settings));
+            let mut sink = Observed::new(stream, &inner.hooks.on_event, &lineage.key);
+            let result = Turn::new(&inner, &lineage, &mut sink).run(start).await;
             if let Err(err) = result {
                 sink.emit(ErrorEvent::new(err).into()).await;
             }
@@ -397,26 +400,47 @@ impl Agent {
     ///
     /// The [`AgentError`] that ended the run.
     pub async fn answer(&self, session_key: &str, input: Message) -> Result<String, AgentError> {
-        let hooks = &self.inner.hooks;
-        let mut sink = Observed::new(AnswerSink::default(), &hooks.on_event, session_key);
-        let result = Turn::new(&self.inner, session_key, &mut sink)
+        let lineage = Lineage::root(session_key, &self.inner.settings);
+        let (sink, result) = self
+            .run_into(AnswerSink::default(), lineage, None, input)
+            .await;
+        result.map(|()| sink.text)
+    }
+
+    /// The agent's own settings, for a [`Lineage`].
+    pub(crate) fn settings(&self) -> &Arc<Inherited> {
+        &self.inner.settings
+    }
+
+    /// Whether the agent's thoughts are streamed.
+    pub(crate) fn emits_thoughts(&self) -> bool {
+        self.inner.emit_thoughts
+    }
+
+    /// Runs `input` where `lineage` says, every event going into `sink`,
+    /// and hands the sink back. The error that ended the run is returned,
+    /// and its event delivered without it.
+    pub(crate) async fn run_into<S: Sink>(
+        &self,
+        sink: S,
+        lineage: Lineage,
+        inbox: Option<Inbox>,
+        input: Message,
+    ) -> (S, Result<(), AgentError>) {
+        let lineage = Arc::new(lineage);
+        let mut sink = Observed::new(sink, &self.inner.hooks.on_event, &lineage.key);
+        let result = Turn::new(&self.inner, &lineage, &mut sink)
+            .with_inbox(inbox)
             .run(Start::Input(input))
             .await;
-        match result {
-            Ok(()) => Ok(sink.sink.text),
-            Err(err) => {
-                // A stream would end with this event; hooks see it here.
-                if !hooks.on_event.is_empty() {
-                    let message = ErrorEvent::message_for(&err);
-                    let event = ErrorEvent {
-                        message,
-                        error: None,
-                    };
-                    hooks.observe(session_key, &Event::new(event));
-                }
-                Err(err)
-            }
+        if let Err(err) = &result {
+            let event = ErrorEvent {
+                message: ErrorEvent::message_for(err),
+                error: None,
+            };
+            sink.emit(event.into()).await;
         }
+        (sink.sink, result)
     }
 }
 
@@ -436,7 +460,7 @@ impl fmt::Debug for Agent {
             .field("reflection", &self.inner.reflection)
             .field("loop_policy", &self.inner.loop_policy)
             .field("context", &self.inner.context)
-            .field("spending", &self.inner.spending)
+            .field("settings", &self.inner.settings)
             .field("thinking_budget", &self.inner.thinking_budget)
             .field("gate", &self.inner.gate)
             .field("plan_modes", &self.inner.plan_modes)
@@ -464,9 +488,8 @@ pub struct AgentBuilder {
     history_window: Option<NonZeroUsize>,
     token_budget: Option<NonZeroU64>,
     prompt_cache: PromptCache,
-    dynamic: Option<Box<dyn DynamicContext>>,
     compactor: Option<Compactor>,
-    spending: SpendConfig,
+    settings: Inherited,
     thinking_budget: Option<NonZeroU32>,
     gate: GateConfig,
     hooks: HooksBuilder,
@@ -475,34 +498,14 @@ pub struct AgentBuilder {
     emit_thoughts: bool,
 }
 
-/// How a run prices its calls and whose budget it spends.
-#[derive(Debug, Default)]
-pub(crate) struct SpendConfig {
-    /// The agent model's name and rates.
-    pub(crate) pricing: Option<(String, ModelPricing)>,
-    pub(crate) budget: Option<Arc<BudgetTracker>>,
-}
-
 /// What shapes the messages each request sends.
+#[derive(Debug)]
 pub(crate) struct ContextConfig {
     pub(crate) policy: Policy,
     /// Requests ask for a prompt-cache breakpoint after their system
     /// prompt.
     pub(crate) prompt_cache: PromptCache,
-    pub(crate) dynamic: Option<Box<dyn DynamicContext>>,
     pub(crate) compactor: Option<Compactor>,
-}
-
-impl fmt::Debug for ContextConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Hand-written: the dynamic context is a trait object.
-        f.debug_struct("ContextConfig")
-            .field("policy", &self.policy)
-            .field("prompt_cache", &self.prompt_cache)
-            .field("dynamic_context", &self.dynamic.is_some())
-            .field("compactor", &self.compactor)
-            .finish()
-    }
 }
 
 /// How a run executes tool calls.
@@ -704,7 +707,7 @@ impl AgentBuilder {
     /// Adds text computed at call time to each request; see
     /// [`DynamicContext`].
     pub fn dynamic_context(mut self, context: impl DynamicContext + 'static) -> Self {
-        self.dynamic = Some(Box::new(context));
+        self.settings.dynamic = Some(Arc::new(context));
         self
     }
 
@@ -740,7 +743,7 @@ impl AgentBuilder {
     ///     .build();
     /// ```
     pub fn pricing(mut self, model: impl Into<String>, pricing: ModelPricing) -> Self {
-        self.spending.pricing = Some((model.into(), pricing));
+        self.settings.pricing = Some((model.into(), pricing));
         self
     }
 
@@ -751,7 +754,7 @@ impl AgentBuilder {
     /// calls; [`max_token_budget`](Self::max_token_budget) bounds the size
     /// of one request.
     pub fn budget(mut self, tracker: Arc<BudgetTracker>) -> Self {
-        self.spending.budget = Some(tracker);
+        self.settings.budgets = vec![tracker];
         self
     }
 
@@ -794,7 +797,7 @@ impl AgentBuilder {
     /// [`HitlDeniedEvent`](suada_core::event::HitlDeniedEvent), and the
     /// model reads that the user refused.
     pub fn approver(mut self, approver: impl Approver + 'static) -> Self {
-        self.gate.approver = Some(Box::new(approver));
+        self.settings.approver = Some(Arc::new(approver));
         self
     }
 
@@ -805,7 +808,7 @@ impl AgentBuilder {
     /// refused). No limit by default. The
     /// [`plan_approver`](Self::plan_approver) is not timed, as in Go.
     pub const fn approval_timeout(mut self, timeout: Duration) -> Self {
-        self.gate.timeout = Some(timeout);
+        self.settings.approval_timeout = Some(timeout);
         self
     }
 
@@ -988,8 +991,8 @@ impl AgentBuilder {
             }
             self.tools = selector.registry().clone();
         }
-        if self.spending.pricing.is_none()
-            && let Some(BudgetLimit::Usd(_)) = self.spending.budget.as_ref().and_then(|b| b.limit())
+        if self.settings.pricing.is_none()
+            && let Some(BudgetLimit::Usd(_)) = self.settings.budgets.iter().find_map(|b| b.limit())
         {
             tracing::warn!(
                 "agent: a dollar budget without pricing counts only provider-billed calls; set AgentBuilder::pricing"
@@ -1025,12 +1028,12 @@ impl AgentBuilder {
                             .history_window
                             .or_else(|| self.compactor.as_ref().map(|_| DEFAULT_COMPACTION_WINDOW)),
                         token_budget,
+                        one_turn: false,
                     },
                     prompt_cache: self.prompt_cache,
-                    dynamic: self.dynamic,
                     compactor: self.compactor,
                 },
-                spending: self.spending,
+                settings: Arc::new(self.settings),
                 thinking_budget: self.thinking_budget,
                 may_gate,
                 gate: self.gate,
@@ -1059,9 +1062,8 @@ impl fmt::Debug for AgentBuilder {
             .field("history_window", &self.history_window)
             .field("token_budget", &self.token_budget)
             .field("prompt_cache", &self.prompt_cache)
-            .field("dynamic_context", &self.dynamic.is_some())
             .field("compactor", &self.compactor)
-            .field("spending", &self.spending)
+            .field("settings", &self.settings)
             .field("thinking_budget", &self.thinking_budget)
             .field("gate", &self.gate)
             .field("hooks", &self.hooks)

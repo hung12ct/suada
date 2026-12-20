@@ -37,10 +37,12 @@ use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::approval::Decision;
 use crate::compaction;
-use crate::context::{PromptCache, Report, Request, estimate_tokens};
+use crate::context::{Policy, PromptCache, Report, Request, estimate_tokens};
 use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
 use crate::hooks::{LlmCall, RetryAttempt, RunKind, RunStart};
+use crate::inbox::Inbox;
+use crate::lineage::Lineage;
 use crate::memory::Job;
 use crate::profile;
 use crate::sink::Sink;
@@ -76,8 +78,12 @@ impl Start {
 /// The state one run threads through its steps.
 pub(crate) struct Turn<'a, S> {
     inner: &'a Inner,
+    lineage: &'a Arc<Lineage>,
+    /// The session the run works on: `lineage.key`.
     key: &'a str,
     sink: &'a mut S,
+    /// Instructions for a background worker, read before each model call.
+    inbox: Option<Inbox>,
     /// The iteration under way, from 0.
     iteration: u32,
     /// The iteration of the last model call started, for the run's span.
@@ -120,7 +126,8 @@ impl<S> Turn<'_, S> {
     /// started and a consolidator is set: just before the run's last
     /// event, since a consumer may drop the stream as soon as it has it.
     fn consolidate_later(&mut self) {
-        if !std::mem::take(&mut self.started) {
+        // A worker's history is not stored, so there is nothing to read.
+        if !std::mem::take(&mut self.started) || self.lineage.is_worker() {
             return;
         }
         let wiring = &self.inner.memory;
@@ -175,11 +182,13 @@ enum Scope {
 }
 
 impl<'a, S: Sink> Turn<'a, S> {
-    pub(crate) fn new(inner: &'a Inner, key: &'a str, sink: &'a mut S) -> Self {
+    pub(crate) fn new(inner: &'a Inner, lineage: &'a Arc<Lineage>, sink: &'a mut S) -> Self {
         Self {
             inner,
-            key,
+            lineage,
+            key: &lineage.key,
             sink,
+            inbox: None,
             iteration: 0,
             last_call: None,
             degraded: Vec::new(),
@@ -196,6 +205,12 @@ impl<'a, S: Sink> Turn<'a, S> {
             started: false,
             span: Span::none(),
         }
+    }
+
+    /// Reads further instructions from `inbox` while it runs.
+    pub(crate) fn with_inbox(mut self, inbox: Option<Inbox>) -> Self {
+        self.inbox = inbox;
+        self
     }
 
     /// Runs from `start` to a final answer. Before its last event (the
@@ -281,6 +296,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         let Some(summarizer) = &self.inner.memory.profiles else {
             return;
         };
+        // A profile belongs to a stored session, which a worker has not.
+        if self.lineage.is_worker() {
+            return;
+        }
         match self.inner.sessions.profile(self.key).await {
             Ok(profile) => {
                 let profile = profile.filter(|p| !p.text.is_empty());
@@ -308,7 +327,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         if !wiring.is_set() {
             return;
         }
-        self.scope = wiring.scope_of(self.key);
+        self.scope = wiring.scope_of(&self.lineage.owner);
         let (Some(memory), Some(scope)) = (&wiring.notes, &self.scope) else {
             return;
         };
@@ -348,22 +367,18 @@ impl<'a, S: Sink> Turn<'a, S> {
 
     /// Whether the session's budget allows another model call.
     fn budget_left(&self) -> bool {
-        self.inner
-            .spending
-            .budget
-            .as_ref()
-            .is_none_or(|b| b.exhausted(self.key).is_none())
+        self.check_budget().is_ok()
     }
 
-    /// Fails if the session's budget is spent: before each model call.
+    /// Fails if the session's budget, or one above it, is spent: before
+    /// each model call.
     pub(super) fn check_budget(&self) -> Result<(), AgentError> {
-        let Some(budget) = &self.inner.spending.budget else {
-            return Ok(());
-        };
-        match budget.exhausted(self.key) {
+        let owner = &*self.lineage.owner;
+        let budgets = &self.lineage.settings.budgets;
+        match budgets.iter().find_map(|b| b.exhausted(owner)) {
             None => Ok(()),
             Some((limit, spent)) => Err(AgentError::BudgetExhausted {
-                session: self.key.to_owned(),
+                session: owner.to_owned(),
                 limit,
                 spent,
             }),
@@ -375,14 +390,14 @@ impl<'a, S: Sink> Turn<'a, S> {
     fn charge(&mut self, usage: TokenUsage, pricing: Option<&ModelPricing>) {
         let call = Spend::of_call(usage, pricing);
         self.spent += call;
-        if let Some(budget) = &self.inner.spending.budget {
-            budget.charge(self.key, call);
+        for budget in &self.lineage.settings.budgets {
+            budget.charge(&self.lineage.owner, call);
         }
     }
 
     /// The agent model's rates, if set.
     fn pricing(&self) -> Option<&'a ModelPricing> {
-        self.inner.spending.pricing.as_ref().map(|(_, p)| p)
+        self.lineage.settings.pricing.as_ref().map(|(_, p)| p)
     }
 
     /// Emits what the run cost, once, if it used anything and either a
@@ -390,7 +405,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// usage events already say it all.
     async fn report_cost(&mut self) {
         let spent = std::mem::take(&mut self.spent);
-        let model = self.inner.spending.pricing.as_ref().map(|(m, _)| m);
+        let model = self.lineage.settings.pricing.as_ref().map(|(m, _)| m);
         if spent.is_empty() || (model.is_none() && spent.usd == 0.0) {
             return;
         }
@@ -494,7 +509,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         let (Some(compactor), Some(window)) = (&config.compactor, config.policy.window) else {
             return None;
         };
-        let plan = compaction::plan(history, window)?;
+        let plan = compaction::plan(history, window, self.lineage.is_worker())?;
         // Out of budget, the summary is not paid for: the next model call
         // ends the run anyway.
         if (scope == Scope::CurrentTurn && plan.task.is_none()) || !self.budget_left() {
@@ -552,6 +567,15 @@ impl<'a, S: Sink> Turn<'a, S> {
         let mut spent: Option<u32> = None;
         for iteration in 0..limit {
             self.iteration = iteration;
+            // Before the last call the inbox closes: what comes later would
+            // go unread, so its sender is told.
+            let last = spent.is_some() || iteration + 1 >= limit;
+            let instructions = match &mut self.inbox {
+                Some(inbox) if last => inbox.drain_and_close(),
+                Some(inbox) => inbox.drain(),
+                None => Vec::new(),
+            };
+            self.instruct(history, &instructions);
             // A long tool loop outgrows the window within one run; the
             // first call's check ran with the input. Older turns wait for
             // the next run, as in Go: the window already leaves them out.
@@ -574,7 +598,21 @@ impl<'a, S: Sink> Turn<'a, S> {
                     .await;
             }
             if reply.tool_calls.is_empty() {
-                return self.finish(history, reply).await;
+                let late = self.inbox.as_mut().map(Inbox::drain_or_close);
+                let late = late.unwrap_or_default();
+                if late.is_empty() {
+                    return self.finish(history, reply).await;
+                }
+                // Told more while it answered: the answer stands in the
+                // conversation, and the worker goes on.
+                // (One without text says nothing, and a provider may refuse
+                // it back.)
+                if !reply.content.trim().is_empty() {
+                    history.push(reply.into_message());
+                }
+                self.instruct(history, &late);
+                self.sink.reply_superseded();
+                continue;
             }
             let ran = self.run_tools(history, reply, &mut dispatch).await?;
             tool_calls = tool_calls.saturating_add(u32::try_from(ran).unwrap_or(u32::MAX));
@@ -595,6 +633,20 @@ impl<'a, S: Sink> Turn<'a, S> {
         let cap = LimitExhaustedEvent::new(LimitKind::MaxIters, used, used);
         self.sink.emit(cap.into()).await;
         Err(AgentError::MaxIterations { limit })
+    }
+
+    /// Adds `instructions`, sent to a background worker, to its history.
+    /// The loop count starts over, as at any user message.
+    fn instruct(&mut self, history: &mut Vec<Message>, instructions: &[String]) {
+        if instructions.is_empty() {
+            return;
+        }
+        self.detector = LoopDetector::new(self.inner.loop_policy);
+        history.extend(
+            instructions
+                .iter()
+                .map(|text| Message::user(text::instruction(text))),
+        );
     }
 
     /// The per-run cap if the run's tool calls have reached it. Checked
@@ -692,7 +744,10 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// both are model-written, and one quoting a marker must not switch a
     /// hint off.
     fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report, bool) {
-        let policy = self.inner.context.policy;
+        let policy = Policy {
+            one_turn: self.lineage.is_worker(),
+            ..self.inner.context.policy
+        };
         let (mut request, report) = Request::derive(history, policy, self.iteration);
         self.plan_mode = self.inner.plan_modes.is_on(self.key);
         let chaining = self.inner.chaining_hint && !request.system_mentions(text::CHAINING_MARKER);
@@ -743,7 +798,8 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// policy asks for: the last steps of every request.
     fn close_request(&self, request: &mut Request<'_>) {
         let config = &self.inner.context;
-        if let Some(text) = config.dynamic.as_ref().and_then(|d| d.render(self.key))
+        let dynamic = self.lineage.settings.dynamic.as_ref();
+        if let Some(text) = dynamic.and_then(|d| d.render(&self.lineage.owner))
             && !text.is_empty()
         {
             request.append(Message::user(text::dynamic_context(text)));
@@ -776,8 +832,8 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.before_llm(messages, attempt, source).await?;
         loop {
             let model = self
-                .inner
-                .spending
+                .lineage
+                .settings
                 .pricing
                 .as_ref()
                 .map(|(m, _)| m.as_str());
@@ -970,7 +1026,11 @@ impl<'a, S: Sink> Turn<'a, S> {
         Ok(())
     }
 
+    /// Saves `history`; a worker's is kept in the run alone.
     pub(super) async fn save(&mut self, history: &[Message]) -> Result<(), AgentError> {
+        if self.lineage.is_worker() {
+            return Ok(());
+        }
         self.inner
             .sessions
             .save_history(self.key, history)

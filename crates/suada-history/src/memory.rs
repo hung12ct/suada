@@ -322,6 +322,20 @@ impl SessionManager for InMemorySessions {
         })
     }
 
+    fn finish_async_task<'a>(
+        &'a self,
+        key: &'a str,
+        task: &'a AsyncTask,
+    ) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            Ok(state.sessions.get_mut(key).is_some_and(|entry| {
+                entry.used = Instant::now();
+                task.finish_in(&mut entry.tasks)
+            }))
+        })
+    }
+
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), SessionError>> {
         Box::pin(async move {
             let removed = self.lock().sessions.remove(key);
