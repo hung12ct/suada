@@ -1,0 +1,34 @@
+[package]
+name = "suada-skills"
+description = "Agent Skills for suada agents: instructions the model loads only when a task needs them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+suada-core.workspace = true
+suada-tools.workspace = true
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+schemars.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+futures-executor.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

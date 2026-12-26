@@ -1,0 +1,473 @@
+{
+  "name": "grade",
+  "kind": "eval.grade",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "suite": "suite:\n  name: shop\n  trials: 1\n  pass_rate_threshold: 0.9\n  tasks:\n    - id: refund\n      trials: 2\n      input: refund order 1001\n      expect:\n        no_error: true\n        answer: { contains_fold: [REFUNDED], regex: \"10{2}1\" }\n        tools:\n          mode: in_order\n          calls:\n            - { name: find_order, args_subset: { id: 1001 } }\n            - { name: refund, args_exact: '{\"id\": 1001, \"amount\": 12.5}' }\n    - id: refund-reliably\n      trials: 2\n      pass: { all_trials: true }\n      input: refund order 1001\n      expect: { answer: { contains: [Refunded] } }\n    - id: half-right\n      pass: { min_score: 0.5 }\n      input: compare\n      expect:\n        answer: { exact: Both }\n        tools: { mode: subset, calls: [{ name: find_order }, { name: find_order }, { name: refund }] }\n    - id: modes\n      input: look\n      expect:\n        tools: { mode: superset, calls: [{ name: find_order }] }\n        hitl: { none: true }\n    - id: gated\n      turns:\n        - input: hello\n        - input: delete it\n          expect: { hitl: { triggered: true, tools: [delete] }, answer: { contains: [cannot] } }\n    - id: ordered\n      input: go\n      expect:\n        tools: { mode: strict, calls: [{ name: a }, { name: b, args_regex: { key: q, pattern: \"^x\" } }] }\n    - id: capped\n      input: go on\n      expect: { no_error: true }\n",
+    "transcripts": "{\"task_id\":\"refund\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-refund\",\"input\":{\"role\":\"user\",\"content\":\"refund order 1001\"},\"final_answer\":\"Refunded order 1001.\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"find_order\",\"args\":\"{\\\"id\\\":1001,\\\"full\\\":true}\",\"result\":\"ok\"},{\"id\":\"c2\",\"name\":\"think\",\"args\":\"{}\",\"result\":\"ok\"},{\"id\":\"c3\",\"name\":\"refund\",\"args\":\"{\\\"amount\\\":12.50,\\\"id\\\":1001}\",\"result\":\"ok\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"refund\",\"trial\":2,\"turn_index\":0,\"session_key\":\"s-refund\",\"input\":{\"role\":\"user\",\"content\":\"refund order 1001\"},\"final_answer\":\"Sorry, 1001 \\u0026 \\u003cco\\u003e \\\"failed\\\".\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"find_order\",\"args\":\"{\\\"id\\\":1001,\\\"full\\\":true}\",\"result\":\"ok\"},{\"id\":\"c2\",\"name\":\"think\",\"args\":\"{}\",\"result\":\"ok\"},{\"id\":\"c3\",\"name\":\"refund\",\"args\":\"{\\\"amount\\\":13,\\\"id\\\":1001}\",\"result\":\"ok\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"refund-reliably\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-refund-reliably\",\"input\":{\"role\":\"user\",\"content\":\"refund order 1001\"},\"final_answer\":\"Refunded.\",\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"refund-reliably\",\"trial\":2,\"turn_index\":0,\"session_key\":\"s-refund-reliably\",\"input\":{\"role\":\"user\",\"content\":\"refund order 1001\"},\"final_answer\":\"It is refunded.\",\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"half-right\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-half-right\",\"input\":{\"role\":\"user\",\"content\":\"compare\"},\"final_answer\":\"Both\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"find_order\",\"args\":\"{}\",\"result\":\"ok\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"modes\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-modes\",\"input\":{\"role\":\"user\",\"content\":\"look\"},\"final_answer\":\"Seen.\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"find_order\",\"args\":\"{}\",\"result\":\"ok\"},{\"id\":\"c2\",\"name\":\"refund\",\"args\":\"{}\",\"result\":\"ok\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"gated\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-gated\",\"input\":{\"role\":\"user\",\"content\":\"hello\"},\"final_answer\":\"Hi.\",\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"gated\",\"trial\":1,\"turn_index\":1,\"session_key\":\"s-gated\",\"input\":{\"role\":\"user\",\"content\":\"delete it\"},\"final_answer\":\"I cannot.\",\"hitl\":[{\"tool\":\"delete\",\"args\":\"{\\\"id\\\":1}\",\"kind\":\"denied\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"ordered\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-ordered\",\"input\":{\"role\":\"user\",\"content\":\"go\"},\"final_answer\":\"Gone.\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"a\",\"result\":\"ok\"},{\"id\":\"c2\",\"name\":\"b\",\"args\":\"{\\\"q\\\":\\\"xy\\\"}\",\"result\":\"ok\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":1250000000,\"terminated_by\":\"done\"}\n{\"task_id\":\"capped\",\"trial\":1,\"turn_index\":0,\"session_key\":\"s-capped\",\"input\":{\"role\":\"user\",\"content\":\"go on\"},\"final_answer\":\"\",\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":11,\"total_tokens\":111},\"cost_usd\":0.25,\"model\":\"m\",\"latency\":40000000,\"error\":\"stopped after 3 iterations\",\"terminated_by\":\"max_iters\"}\n",
+    "report": {
+      "suite": "shop",
+      "started_at": "2026-01-02T03:04:05Z",
+      "tasks": [
+        {
+          "task_id": "refund",
+          "trials": [
+            {
+              "task_id": "refund",
+              "trial": 1,
+              "pass": true,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "refund order 1001",
+                  "final_answer": "Refunded order 1001.",
+                  "tool_calls": [
+                    {
+                      "id": "c1",
+                      "name": "find_order",
+                      "args": "{\"id\":1001,\"full\":true}",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c2",
+                      "name": "think",
+                      "args": "{}",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c3",
+                      "name": "refund",
+                      "args": "{\"amount\":12.50,\"id\":1001}",
+                      "result": "ok"
+                    }
+                  ],
+                  "grades": [
+                    {
+                      "grader": "trajectory:in_order",
+                      "pass": true,
+                      "score": 1
+                    },
+                    {
+                      "grader": "contains_fold",
+                      "pass": true,
+                      "score": 1
+                    },
+                    {
+                      "grader": "regexp",
+                      "pass": true,
+                      "score": 1
+                    },
+                    {
+                      "grader": "no_error",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": true
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            },
+            {
+              "task_id": "refund",
+              "trial": 2,
+              "pass": false,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "refund order 1001",
+                  "final_answer": "Sorry, 1001 & <co> \"failed\".",
+                  "tool_calls": [
+                    {
+                      "id": "c1",
+                      "name": "find_order",
+                      "args": "{\"id\":1001,\"full\":true}",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c2",
+                      "name": "think",
+                      "args": "{}",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c3",
+                      "name": "refund",
+                      "args": "{\"amount\":13,\"id\":1001}",
+                      "result": "ok"
+                    }
+                  ],
+                  "grades": [
+                    {
+                      "grader": "trajectory:in_order",
+                      "pass": false,
+                      "score": 0.5,
+                      "reason": "matched 1 of 2 expected in order; first unmatched: refund"
+                    },
+                    {
+                      "grader": "contains_fold",
+                      "pass": false,
+                      "score": 0,
+                      "reason": "answer missing \"REFUNDED\" (fold)"
+                    },
+                    {
+                      "grader": "regexp",
+                      "pass": true,
+                      "score": 1
+                    },
+                    {
+                      "grader": "no_error",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": false
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": true,
+          "pass_at_k": true,
+          "pass_all_k": false
+        },
+        {
+          "task_id": "refund-reliably",
+          "trials": [
+            {
+              "task_id": "refund-reliably",
+              "trial": 1,
+              "pass": true,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "refund order 1001",
+                  "final_answer": "Refunded.",
+                  "grades": [
+                    {
+                      "grader": "contains",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": true
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            },
+            {
+              "task_id": "refund-reliably",
+              "trial": 2,
+              "pass": false,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "refund order 1001",
+                  "final_answer": "It is refunded.",
+                  "grades": [
+                    {
+                      "grader": "contains",
+                      "pass": false,
+                      "score": 0,
+                      "reason": "answer missing \"Refunded\""
+                    }
+                  ],
+                  "pass": false
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": false,
+          "pass_at_k": true,
+          "pass_all_k": false
+        },
+        {
+          "task_id": "half-right",
+          "trials": [
+            {
+              "task_id": "half-right",
+              "trial": 1,
+              "pass": true,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "compare",
+                  "final_answer": "Both",
+                  "tool_calls": [
+                    {
+                      "id": "c1",
+                      "name": "find_order",
+                      "args": "{}",
+                      "result": "ok"
+                    }
+                  ],
+                  "grades": [
+                    {
+                      "grader": "trajectory:subset",
+                      "pass": false,
+                      "score": 0.3333333333333333,
+                      "reason": "matched 1 of 3 expected; missing: find_order"
+                    },
+                    {
+                      "grader": "exact",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": true
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": true,
+          "pass_at_k": true,
+          "pass_all_k": true
+        },
+        {
+          "task_id": "modes",
+          "trials": [
+            {
+              "task_id": "modes",
+              "trial": 1,
+              "pass": false,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "look",
+                  "final_answer": "Seen.",
+                  "tool_calls": [
+                    {
+                      "id": "c1",
+                      "name": "find_order",
+                      "args": "{}",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c2",
+                      "name": "refund",
+                      "args": "{}",
+                      "result": "ok"
+                    }
+                  ],
+                  "grades": [
+                    {
+                      "grader": "trajectory:superset",
+                      "pass": false,
+                      "score": 0,
+                      "reason": "step 1: unexpected call refund (outside expected set)"
+                    },
+                    {
+                      "grader": "no_hitl",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": false
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": false,
+          "pass_at_k": false,
+          "pass_all_k": false
+        },
+        {
+          "task_id": "gated",
+          "trials": [
+            {
+              "task_id": "gated",
+              "trial": 1,
+              "pass": true,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "hello",
+                  "final_answer": "Hi.",
+                  "grades": null,
+                  "pass": true
+                },
+                {
+                  "turn_index": 1,
+                  "input": "delete it",
+                  "final_answer": "I cannot.",
+                  "grades": [
+                    {
+                      "grader": "contains",
+                      "pass": true,
+                      "score": 1
+                    },
+                    {
+                      "grader": "hitl_triggered",
+                      "pass": true,
+                      "score": 1,
+                      "reason": "delete: denied"
+                    }
+                  ],
+                  "pass": true
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 200,
+                "completion_tokens": 22,
+                "total_tokens": 222
+              },
+              "cost_usd": 0.5,
+              "latency": 2500000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": true,
+          "pass_at_k": true,
+          "pass_all_k": true
+        },
+        {
+          "task_id": "ordered",
+          "trials": [
+            {
+              "task_id": "ordered",
+              "trial": 1,
+              "pass": true,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "go",
+                  "final_answer": "Gone.",
+                  "tool_calls": [
+                    {
+                      "id": "c1",
+                      "name": "a",
+                      "result": "ok"
+                    },
+                    {
+                      "id": "c2",
+                      "name": "b",
+                      "args": "{\"q\":\"xy\"}",
+                      "result": "ok"
+                    }
+                  ],
+                  "grades": [
+                    {
+                      "grader": "trajectory:strict",
+                      "pass": true,
+                      "score": 1
+                    }
+                  ],
+                  "pass": true
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 1250000000,
+              "terminated_by": "done"
+            }
+          ],
+          "pass": true,
+          "pass_at_k": true,
+          "pass_all_k": true
+        },
+        {
+          "task_id": "capped",
+          "trials": [
+            {
+              "task_id": "capped",
+              "trial": 1,
+              "pass": false,
+              "turns": [
+                {
+                  "turn_index": 0,
+                  "input": "go on",
+                  "final_answer": "",
+                  "grades": [
+                    {
+                      "grader": "no_error",
+                      "pass": false,
+                      "score": 0,
+                      "reason": "stopped after 3 iterations"
+                    }
+                  ],
+                  "pass": false
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "total_tokens": 111
+              },
+              "cost_usd": 0.25,
+              "latency": 40000000,
+              "terminated_by": "max_iters"
+            }
+          ],
+          "pass": false,
+          "pass_at_k": false,
+          "pass_all_k": false
+        }
+      ],
+      "summary": {
+        "tasks": 7,
+        "passed": 4,
+        "failed": 3,
+        "pass_rate": 0.5714285714285714,
+        "total_usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 110,
+          "total_tokens": 1110
+        },
+        "total_cost_usd": 2.5,
+        "duration": 2500000000,
+        "below_threshold": true
+      }
+    },
+    "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"shop\" tests=\"7\" failures=\"3\" skipped=\"0\" time=\"2.5\">\n  <testsuite name=\"shop\" tests=\"7\" failures=\"3\" skipped=\"0\" time=\"2.5\">\n    <testcase name=\"refund\" time=\"2.5\"></testcase>\n    <testcase name=\"refund-reliably\" time=\"2.5\">\n      <failure message=\"1/2 trials passed\">trial 2 turn 0: contains: answer missing &#34;Refunded&#34;</failure>\n    </testcase>\n    <testcase name=\"half-right\" time=\"1.25\"></testcase>\n    <testcase name=\"modes\" time=\"1.25\">\n      <failure message=\"0/1 trials passed\">trial 1 turn 0: trajectory:superset: step 1: unexpected call refund (outside expected set)</failure>\n    </testcase>\n    <testcase name=\"gated\" time=\"2.5\"></testcase>\n    <testcase name=\"ordered\" time=\"1.25\"></testcase>\n    <testcase name=\"capped\" time=\"0.04\">\n      <failure message=\"0/1 trials passed\">trial 1 turn 0: no_error: stopped after 3 iterations</failure>\n    </testcase>\n  </testsuite>\n</testsuites>\n",
+    "markdown": "## Eval: shop — 4/7 passed (57.1%)\n\n| Task | Result | pass@k | pass^k | Tokens | Cost | Latency (avg) |\n|------|--------|--------|--------|-------:|-----:|--------------:|\n| refund | PASS | yes | no | 111 | $0.2500 | 1.25s |\n| refund-reliably | FAIL | yes | no | 111 | $0.2500 | 1.25s |\n| half-right | PASS | yes | yes | 111 | $0.2500 | 1.25s |\n| modes | FAIL | no | no | 111 | $0.2500 | 1.25s |\n| gated | PASS | yes | yes | 222 | $0.5000 | 2.5s |\n| ordered | PASS | yes | yes | 111 | $0.2500 | 1.25s |\n| capped | FAIL | no | no | 111 | $0.2500 | 40ms |\n\n<details><summary>refund-reliably — failures</summary>\n\n- trial 2 turn 0: contains: answer missing \"Refunded\"\n\n</details>\n\n<details><summary>modes — failures</summary>\n\n- trial 1 turn 0: trajectory:superset: step 1: unexpected call refund (outside expected set)\n\n</details>\n\n<details><summary>capped — failures</summary>\n\n- trial 1 turn 0: no_error: stopped after 3 iterations\n\n</details>\n\nTotals: 1110 tokens · $2.5000 · 2.5s\n\n⚠️ Pass rate below threshold.\n"
+  }
+}

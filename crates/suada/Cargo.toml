@@ -35,6 +35,11 @@ telemetry-grpc = ["telemetry", "suada-telemetry/grpc"]
 auditlog = ["dep:suada-auditlog"]
 auditlog-http = ["auditlog", "suada-auditlog/http"]
 auditlog-grpc = ["auditlog", "suada-auditlog/grpc"]
+# Agent Skills, as `suada::skills`.
+skills = ["dep:suada-skills"]
+# Evaluation of agents, as `suada::eval`; `eval-yaml` reads suites from YAML.
+eval = ["dep:suada-eval"]
+eval-yaml = ["eval", "suada-eval/yaml"]
 # Sessions as JSON files in a directory: `suada::history::FileSessions`.
 file = ["suada-history/file"]
 # Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
@@ -55,9 +60,11 @@ suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
 suada-auditlog = { workspace = true, optional = true }
+suada-eval = { workspace = true, optional = true }
 suada-gemini = { workspace = true, optional = true }
 suada-mcp = { workspace = true, optional = true }
 suada-openai = { workspace = true, optional = true }
+suada-skills = { workspace = true, optional = true }
 suada-telemetry = { workspace = true, optional = true }
 
 [dev-dependencies]

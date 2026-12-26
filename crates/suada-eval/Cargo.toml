@@ -1,0 +1,41 @@
+[package]
+name = "suada-eval"
+description = "Evaluation of suada agents: suites of tasks, graders, an LLM judge, and reports for CI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Suites written in YAML: `Suite::from_yaml`.
+yaml = ["dep:serde-saphyr"]
+
+[dependencies]
+suada-agent.workspace = true
+suada-core.workspace = true
+fastrand.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+regex.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+serde-saphyr = { workspace = true, optional = true }
+
+[dev-dependencies]
+suada-history.workspace = true
+suada-llm = { workspace = true, features = ["fake"] }
+suada-tools = { workspace = true, features = ["fake"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

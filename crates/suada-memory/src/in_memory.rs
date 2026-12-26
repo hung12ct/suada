@@ -211,11 +211,11 @@ impl NoteStore for InMemoryNotes {
         scope: &'a str,
         query: &'a NoteQuery,
     ) -> BoxFuture<'a, Result<Vec<Note>, MemoryError>> {
-        Box::pin(std::future::ready(Ok(self.list_now(scope, query))))
+        Box::pin(async move { Ok(self.list_now(scope, query)) })
     }
 
     fn put<'a>(&'a self, scope: &'a str, note: Note) -> BoxFuture<'a, Result<(), MemoryError>> {
-        Box::pin(std::future::ready(self.put_now(scope, note)))
+        Box::pin(async move { self.put_now(scope, note) })
     }
 
     fn delete<'a>(
@@ -223,8 +223,10 @@ impl NoteStore for InMemoryNotes {
         scope: &'a str,
         key: &'a str,
     ) -> BoxFuture<'a, Result<(), MemoryError>> {
-        self.delete_now(scope, key);
-        Box::pin(std::future::ready(Ok(())))
+        Box::pin(async move {
+            self.delete_now(scope, key);
+            Ok(())
+        })
     }
 
     fn replace_all<'a>(
@@ -232,7 +234,7 @@ impl NoteStore for InMemoryNotes {
         scope: &'a str,
         notes: Vec<Note>,
     ) -> BoxFuture<'a, Result<(), MemoryError>> {
-        Box::pin(std::future::ready(self.replace_now(scope, notes)))
+        Box::pin(async move { self.replace_now(scope, notes) })
     }
 }
 
@@ -326,6 +328,16 @@ mod tests {
         let err = block_on(store.replace_all("s", vec![Note::new("a", "1"), Note::new("", "2")]));
         assert!(err.is_err());
         assert_eq!(keys(&store, "s", &NoteQuery::default()), ["k"]);
+    }
+
+    #[test]
+    fn a_future_dropped_before_its_first_poll_changes_nothing() {
+        let store = InMemoryNotes::new();
+        block_on(store.put("s", Note::new("a", "1"))).unwrap();
+        drop(store.put("s", Note::new("b", "2")));
+        drop(store.delete("s", "a"));
+        drop(store.replace_all("s", Vec::new()));
+        assert_eq!(keys(&store, "s", &NoteQuery::default()), ["a"]);
     }
 
     #[test]

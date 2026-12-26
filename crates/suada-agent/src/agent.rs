@@ -374,6 +374,11 @@ impl Agent {
         Ok(fork)
     }
 
+    /// The store the agent keeps its sessions in.
+    pub fn sessions(&self) -> &Arc<dyn SessionManager> {
+        &self.inner.sessions
+    }
+
     /// Puts the session `session_key` in plan mode, or takes it out. In
     /// plan mode the model is told to answer with a plan and offered an
     /// `exit_plan_mode` tool to submit it; every other tool call is

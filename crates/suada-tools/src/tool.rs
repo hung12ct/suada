@@ -78,7 +78,8 @@ pub struct ToolDescriptor {
     /// A human must approve each call before it runs, unless the agent's
     /// permission policy allows the call outright.
     pub requires_confirmation: bool,
-    /// Results depend only on the arguments, so the loop may cache them.
+    /// Results depend only on the arguments (not on the session or the
+    /// user), so a [`ToolCache`](crate::ToolCache) may keep them.
     pub cacheable: bool,
     /// A call changes nothing outside the tool (a lookup, a search, a
     /// read), so it is safe to start before the model has finished its

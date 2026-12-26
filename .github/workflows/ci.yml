@@ -66,6 +66,8 @@ jobs:
             cargo clippy -p "$crate" --features http --all-targets
             cargo clippy -p "$crate" --features grpc --all-targets
           done
+      - name: Check evaluation without YAML
+        run: cargo clippy -p suada-eval --all-targets
       - run: cargo nextest run --workspace --all-features
       - run: cargo test --workspace --doc --all-features
       # Every example drives a scripted model, so each runs offline.

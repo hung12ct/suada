@@ -12,8 +12,8 @@ implementation with recorded fixtures.
 
 **Status:** early development, not yet published. The agent loop, three
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
-complete, and so are the MCP client, sub-agents, background tasks, telemetry and
-the audit trail; skills, caching and evaluation are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+complete, and so are the MCP client, sub-agents, background tasks, telemetry, the
+audit trail, skills, the tool cache and evaluation; built-in tools are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -22,8 +22,8 @@ the audit trail; skills, caching and evaluation are next. See [PLAN.md](https://
   step is saved through a `SessionManager`.
 - **Tools.** Typed tools from closures (`FnTool`, schemas derived with `schemars`),
   parallel waves under a concurrency cap, speculative starts while the model streams,
-  references between calls (`<output_of:ID.field>`), middleware, and embedding-based
-  tool selection for large catalogs.
+  references between calls (`<output_of:ID.field>`), middleware, a cache of results
+  (`ToolCache`), and embedding-based tool selection for large catalogs.
 - **Resilience.** Retries of transient model errors, degraded results, a loop
   detector, soft landing at the iteration cap, self-critique rounds.
 - **Context.** History windows, trimming, compaction into a running summary, dynamic
@@ -34,6 +34,9 @@ the audit trail; skills, caching and evaluation are next. See [PLAN.md](https://
 - **Workers.** Sub-agents called as tools, their events forwarded to the caller's
   stream; background tasks the model starts, steers, checks and cancels; a task list
   the model keeps for the UI.
+- **Skills.** Instructions in the Agent Skills format (feature `skills`): the prompt lists
+  them, the model reads one when a task needs it, and those from a source you do not
+  trust only after a person approves.
 - **MCP.** Tools of Model Context Protocol servers (feature `mcp`), over stdio or
   streamable HTTP, with approval by default and bounds on what a server can send.
 - **Observability.** `tracing` spans with the OpenTelemetry GenAI attributes for runs,
@@ -43,6 +46,9 @@ the audit trail; skills, caching and evaluation are next. See [PLAN.md](https://
 - **Audit.** Every tool call, approval, policy ruling and rejected request as a numbered,
   signed record (feature `auditlog`), to a file or an OTLP collector, with a check that
   finds changed and missing records, and a fail-closed mode: no record, no action.
+- **Evaluation.** Suites of tasks (feature `eval`), in code or YAML, run several times
+  against your agent and graded by answer, tool calls, approvals or a judge model; saved
+  runs can be graded again; reports in JSON, JUnit XML and Markdown.
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
   notes with background consolidation; structured output (`generate_typed::<T>()`).
 - **Providers.** Anthropic Claude (feature `anthropic`); OpenAI and Azure (feature
@@ -105,6 +111,8 @@ cargo run -p suada-examples --example gemini
 cargo run -p suada-examples --example mcp
 cargo run -p suada-examples --example telemetry
 cargo run -p suada-examples --example auditlog
+cargo run -p suada-examples --example skills
+cargo run -p suada-examples --example eval
 ```
 
 ## Crates
@@ -122,6 +130,8 @@ cargo run -p suada-examples --example auditlog
 | `suada-gemini` | The Gemini provider, on the Gemini API or Vertex AI, its embedder and transcriber |
 | `suada-history` | Session stores: in memory, files, MySQL, Postgres, SQLite |
 | `suada-memory` | Memory-note stores |
+| `suada-skills` | Agent Skills: loading, the prompt catalog, the reading tools |
+| `suada-eval` | Test suites for agents: graders, judge, reports |
 | `suada-telemetry` | OpenTelemetry export and metrics |
 | `suada-auditlog` | The audit trail, its sinks and its verification |
 

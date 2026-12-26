@@ -11,7 +11,9 @@
 //! Context Protocol servers as `mcp` (features `mcp`, `mcp-stdio` and
 //! `mcp-http`). OpenTelemetry export is `telemetry` (features `telemetry`,
 //! `telemetry-http`, `telemetry-grpc`), and a signed audit trail `auditlog`
-//! (features `auditlog`, `auditlog-http`, `auditlog-grpc`).
+//! (features `auditlog`, `auditlog-http`, `auditlog-grpc`). Instructions a
+//! model loads on demand are `skills` (feature `skills`), and test suites
+//! for agents `eval` (features `eval`, `eval-yaml`).
 //!
 //! The types most programs name are in [`prelude`]. See `PLAN.md` in the
 //! repository for the roadmap, and `examples/` for runnable programs.
@@ -49,12 +51,16 @@ pub use suada_tools as tools;
 pub use suada_anthropic as anthropic;
 #[cfg(feature = "auditlog")]
 pub use suada_auditlog as auditlog;
+#[cfg(feature = "eval")]
+pub use suada_eval as eval;
 #[cfg(feature = "gemini")]
 pub use suada_gemini as gemini;
 #[cfg(feature = "mcp")]
 pub use suada_mcp as mcp;
 #[cfg(feature = "openai")]
 pub use suada_openai as openai;
+#[cfg(feature = "skills")]
+pub use suada_skills as skills;
 #[cfg(feature = "telemetry")]
 pub use suada_telemetry as telemetry;
 

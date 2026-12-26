@@ -43,6 +43,9 @@ func scenarios() []scenario {
 		{Dir: "mcp", Name: "adapter", Kind: "mcp.adapter", Run: mcpAdapter},
 		{Dir: "telemetry", Name: "spans", Kind: "telemetry.spans", Run: telemetrySpans},
 		{Dir: "auditlog", Name: "events", Kind: "auditlog.events", Run: auditEvents},
+		{Dir: "skills", Name: "load", Kind: "skills.load", Run: skillsLoad},
+		{Dir: "eval", Name: "grade", Kind: "eval.grade", Run: evalGrade},
+		{Dir: "eval", Name: "capture", Kind: "eval.capture", Run: evalCapture},
 	}
 }
 

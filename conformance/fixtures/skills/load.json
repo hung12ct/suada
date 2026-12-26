@@ -1,0 +1,113 @@
+{
+  "name": "load",
+  "kind": "skills.load",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "files": {
+      "bad_name/SKILL.md": "---\nname: bad_name\ndescription: d\n---\n",
+      "colon/SKILL.md": "---\nname: colon\ndescription: Use when: the user asks\n---\nBody.",
+      "folded/SKILL.md": "---\nname: folded\ndescription: >\n  One line\n  and another.\n---\nBody.",
+      "no-close/SKILL.md": "---\nname: no-close\ndescription: d\n",
+      "no-description/SKILL.md": "---\nname: no-description\n---\n",
+      "no-fence/SKILL.md": "# Nothing",
+      "node_modules/hidden/SKILL.md": "---\nname: hidden\ndescription: d\n---\n",
+      "pdf/SKILL.md": "---\nname: pdf\ndescription: Fill in <PDF> forms & \"more\".\nlicense: MIT\ncompatibility: Needs pdftk\nmetadata:\n  author: an\n  version: \"1.0\"\nallowed-tools: read write\n---\n\n# PDF\n\nRead refs/forms.md.\n",
+      "pdf/refs/forms.md": "Mind the case.",
+      "pdf/scripts/fill.py": "print()",
+      "team/sql/SKILL.md": "---\r\nname: sql\r\ndescription: Write SQL.\r\n---\r\nUse CTEs.\r\n",
+      "unknown-field/SKILL.md": "---\nname: unknown-field\ndescription: d\nauthor: me\n---\n",
+      "wrong-name/SKILL.md": "---\nname: other\ndescription: d\n---\n",
+      "zeta/pdf/SKILL.md": "---\nname: pdf\ndescription: Second.\n---\n"
+    },
+    "skills": [
+      {
+        "name": "colon",
+        "description": "Use when: the user asks",
+        "body": "Body.",
+        "location": "colon",
+        "files": null,
+        "license": "",
+        "compatibility": "",
+        "metadata": null,
+        "allowed_tools": [],
+        "lenient": true
+      },
+      {
+        "name": "folded",
+        "description": "One line and another.",
+        "body": "Body.",
+        "location": "folded",
+        "files": null,
+        "license": "",
+        "compatibility": "",
+        "metadata": null,
+        "allowed_tools": [],
+        "lenient": false
+      },
+      {
+        "name": "pdf",
+        "description": "Fill in <PDF> forms & \"more\".",
+        "body": "# PDF\n\nRead refs/forms.md.\n",
+        "location": "pdf",
+        "files": [
+          "refs/forms.md",
+          "scripts/fill.py"
+        ],
+        "license": "MIT",
+        "compatibility": "Needs pdftk",
+        "metadata": {
+          "author": "an",
+          "version": "1.0"
+        },
+        "allowed_tools": [
+          "read",
+          "write"
+        ],
+        "lenient": false
+      },
+      {
+        "name": "sql",
+        "description": "Write SQL.",
+        "body": "Use CTEs.\r\n",
+        "location": "team/sql",
+        "files": null,
+        "license": "",
+        "compatibility": "",
+        "metadata": null,
+        "allowed_tools": [],
+        "lenient": false
+      }
+    ],
+    "skipped": [
+      {
+        "location": "bad_name",
+        "reason": "invalid frontmatter"
+      },
+      {
+        "location": "no-close",
+        "reason": "invalid frontmatter"
+      },
+      {
+        "location": "no-description",
+        "reason": "invalid frontmatter"
+      },
+      {
+        "location": "no-fence",
+        "reason": "invalid frontmatter"
+      },
+      {
+        "location": "unknown-field",
+        "reason": "invalid frontmatter"
+      },
+      {
+        "location": "wrong-name",
+        "reason": "name does not match directory"
+      },
+      {
+        "location": "zeta/pdf",
+        "reason": "duplicate name"
+      }
+    ],
+    "catalog": "<available_skills>\n<skill>\n<name>colon</name>\n<description>Use when: the user asks</description>\n<location>colon</location>\n</skill>\n<skill>\n<name>folded</name>\n<description>One line and another.</description>\n<location>folded</location>\n</skill>\n<skill>\n<name>pdf</name>\n<description>Fill in &lt;PDF&gt; forms &amp; &#34;more&#34;.</description>\n<location>pdf</location>\n</skill>\n<skill>\n<name>sql</name>\n<description>Write SQL.</description>\n<location>team/sql</location>\n</skill>\n</available_skills>\n"
+  }
+}
