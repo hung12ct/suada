@@ -20,8 +20,8 @@ use crate::sink::Sink;
 
 /// Records a write holds at most, and the bytes after which it takes no
 /// more: collectors refuse messages over 4 MiB by default.
-const MAX_BATCH: usize = 400;
-const MAX_BATCH_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_BATCH: usize = 400;
+pub(crate) const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 /// An audit trail: events go in, and are numbered, signed and written to a
 /// [`Sink`] in the order they came. Cheap to clone; clones share the trail.

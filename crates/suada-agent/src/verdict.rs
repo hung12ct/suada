@@ -154,6 +154,18 @@ impl VerdictHooks {
             hook.on_verdict(verdict);
         }
     }
+
+    /// [`report`](Self::report) from a drop: a hook that panicked while the
+    /// run unwinds would abort the process. Each on its own, so that the
+    /// others still hear of it.
+    fn report_in_drop(&self, verdict: &Verdict<'_>) {
+        for hook in &self.0 {
+            let call = AssertUnwindSafe(|| hook.on_verdict(verdict));
+            if catch_unwind(call).is_err() {
+                tracing::error!("agent: a verdict hook panicked");
+            }
+        }
+    }
 }
 
 impl fmt::Debug for VerdictHooks {
@@ -213,19 +225,22 @@ impl Asking<'_> {
 
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
-        let report = || {
-            self.reporter.report(VerdictKind::Approval {
+        let Reporter {
+            hooks,
+            session_key,
+            agent,
+        } = self.reporter;
+        hooks.report_in_drop(&Verdict {
+            session_key,
+            agent,
+            kind: VerdictKind::Approval {
                 call: JudgedCall {
                     id: &self.id,
                     tool: &self.tool,
                     arguments: &self.arguments,
                 },
                 outcome: self.outcome,
-            });
-        };
-        // A hook that panics while the run unwinds would abort the process.
-        if catch_unwind(AssertUnwindSafe(report)).is_err() {
-            tracing::error!("agent: a verdict hook panicked");
-        }
+            },
+        });
     }
 }

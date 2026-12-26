@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use suada_agent::{
@@ -190,8 +191,13 @@ async fn fail_closed_runs_nothing_it_could_not_record() {
         agent.answer("s", Message::user("go")).await.unwrap();
         let _ = log.close().await;
     };
-    run(&Kept::failing(&[Next::Fail])).await;
+    let kept = Kept::failing(&[Next::Fail]);
+    run(&kept).await;
     assert_eq!(ran.load(Ordering::SeqCst), 0);
+    // A sink may store what it seemed to fail: the end is told all the same.
+    let refused = of_kind(&kept, "ToolInvocation");
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["outcome"], "cancelled");
 
     let kept = Kept::new();
     run(&kept).await;
@@ -464,4 +470,42 @@ async fn a_lookup_that_panics_in_a_drop_does_not_abort() {
         .build();
     let run = tokio::spawn(async move { agent.answer("s", Message::user("go")).await });
     assert!(run.await.unwrap_err().is_panic());
+}
+
+/// Never answers.
+struct Hangs(ToolDescriptor);
+
+impl Tool for Hangs {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.0
+    }
+
+    fn call<'a>(
+        &'a self,
+        _: &'a RawValue,
+        _: &'a ToolCx,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_lookup_that_panics_while_a_call_unwinds_does_not_abort() {
+    let kept = Kept::new();
+    let lost = |_: &str| -> Actor {
+        assert!(!std::thread::panicking(), "no such session");
+        Actor::tenant("t")
+    };
+    let audit = Audit::builder(log(&kept), lost).build();
+    let tool = FakeTool::new("read");
+    let tool = audit.wrap(Arc::new(Hangs(tool.descriptor().clone())));
+    let run = tokio::spawn(async move {
+        let args = RawValue::from_string("{}".into()).unwrap();
+        let cx = ToolCx::new("c");
+        let mut call = tool.call(&args, &cx);
+        assert!((&mut call).now_or_never().is_none());
+        unreachable!("the run fails with the call open")
+    });
+    let run: Result<(), _> = run.await;
+    assert!(run.unwrap_err().is_panic());
 }

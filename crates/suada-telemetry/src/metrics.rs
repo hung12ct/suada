@@ -72,8 +72,7 @@ const CALLS: [f64; 8] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
 /// ```
 #[derive(Debug, Clone)]
 pub struct MetricsLayer {
-    /// Tells apart what several layers of one registry keep on a span; set
-    /// when it is installed.
+    /// Tells apart what several layers of one registry keep on a span.
     id: u64,
     inference_duration: Histogram<f64>,
     input_tokens: Histogram<u64>,
@@ -115,7 +114,7 @@ impl MetricsLayer {
                 .build()
         };
         Self {
-            id: 0,
+            id: next_id(),
             inference_duration: seconds(
                 "gen_ai.client.inference.duration",
                 "Duration of model calls.",
@@ -229,6 +228,11 @@ impl MetricsLayer {
         }
         self.run_duration.record(seconds, &attributes);
     }
+}
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What each layer has seen of a span, in its extensions.
@@ -387,8 +391,8 @@ where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     fn on_layer(&mut self, _: &mut S) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        self.id = NEXT.fetch_add(1, Ordering::Relaxed);
+        // Anew: a clone may be installed too.
+        self.id = next_id();
     }
 
     fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
@@ -472,5 +476,20 @@ where
             Kind::Call => run.inference_calls += 1,
             _ => run.tool_calls += 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::SdkMeterProvider;
+
+    use super::MetricsLayer;
+
+    #[test]
+    fn layers_are_told_apart_before_they_are_installed() {
+        // One swapped in by `reload` never hears `on_layer`.
+        let meter = SdkMeterProvider::builder().build().meter("test");
+        assert_ne!(MetricsLayer::new(&meter).id, MetricsLayer::new(&meter).id);
     }
 }

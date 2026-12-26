@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -15,8 +16,11 @@ use futures_util::{FutureExt as _, StreamExt as _};
 use suada_core::BoxFuture;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use crate::error::{Chain, SinkError};
+use crate::log::{MAX_BATCH, MAX_BATCH_BYTES};
 use crate::record::Record;
 
 /// Stores records.
@@ -159,10 +163,15 @@ impl Sink for JsonLines {
     }
 }
 
-/// Batches a sink of [`Fanout::any`] may be behind before it misses some.
-const LANE_BATCHES: usize = 64;
-/// How long [`Fanout`] waits, when the log is closed, for sinks that are
-/// behind.
+/// Records a sink of [`Fanout::any`] may be behind before it misses some.
+const LANE_RECORDS: usize = 10_000;
+/// The same in bytes, should the records be large ones.
+const LANE_BYTES: usize = 64 * 1024 * 1024;
+/// How long a write waits for the first sink of [`Fanout::any`] to store it:
+/// time for a sink to retry, not for one to work off a full queue.
+const FIRST_ANSWER: Duration = Duration::from_secs(60);
+/// How long [`Fanout::any`] waits, when the log is closed, for a sink that
+/// is behind.
 const LANE_DRAIN: Duration = Duration::from_secs(30);
 
 /// Writes the same records to several sinks at once, so that one outage
@@ -179,14 +188,18 @@ enum Route {
 
 impl Fanout {
     /// A write succeeds as soon as one of `sinks` took it, so one that is
-    /// slow or down holds nothing up: each has a queue of its own, of 64
-    /// batches, and misses what does not fit, which is logged. Closing the
-    /// log waits up to 30 seconds for those behind.
+    /// slow or down holds nothing up: each has a queue of its own, of
+    /// 10 000 records or 64 MiB, and misses what does not fit, which is logged. One
+    /// that is behind is given what waits for it in larger batches. When none
+    /// has taken it within a minute the write fails, though one that is
+    /// behind may store it yet. Closing the log waits up to 30 seconds for
+    /// those behind, then stops them.
     pub fn any(sinks: impl IntoIterator<Item = Box<dyn Sink>>) -> Self {
         let lane = |(number, sink): (usize, Box<dyn Sink>)| Lane {
             number,
             sink: sink.into(),
-            queue: OnceLock::new(),
+            work: OnceLock::new(),
+            behind: Arc::default(),
         };
         Self {
             route: Route::Any(sinks.into_iter().enumerate().map(lane).collect()),
@@ -222,6 +235,8 @@ enum FanoutError {
     NoSinks,
     #[error("the sink is too far behind")]
     Behind,
+    #[error("no sink stored the records in time")]
+    Slow,
     #[error("no tokio runtime to write on")]
     NoRuntime,
 }
@@ -230,9 +245,43 @@ enum FanoutError {
 struct Lane {
     number: usize,
     sink: Arc<dyn Sink>,
-    /// Made with its task at the first write. The task ends once it is
-    /// dropped and empty.
-    queue: OnceLock<mpsc::Sender<Batch>>,
+    /// Made at the first write.
+    work: OnceLock<Work>,
+    behind: Arc<Behind>,
+}
+
+/// What is queued for a lane or being written.
+#[derive(Default)]
+struct Behind {
+    records: AtomicUsize,
+    bytes: AtomicUsize,
+}
+
+impl Behind {
+    /// Counts a batch in, if it fits. One is let in whatever its size when
+    /// nothing waits.
+    fn add(&self, records: usize, bytes: usize) -> bool {
+        let before = self.records.fetch_add(records, Ordering::Relaxed);
+        let bytes_before = self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        let fits =
+            before == 0 || (before + records <= LANE_RECORDS && bytes_before + bytes <= LANE_BYTES);
+        if !fits {
+            self.sub(records, bytes);
+        }
+        fits
+    }
+
+    fn sub(&self, records: usize, bytes: usize) {
+        self.records.fetch_sub(records, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+/// A lane's queue, and its task: that ends once the queue is dropped and
+/// empty, or when `finish` gives up on it.
+struct Work {
+    queue: mpsc::Sender<Batch>,
+    task: AbortHandle,
 }
 
 struct Batch {
@@ -247,51 +296,106 @@ impl Lane {
         records: &Arc<[Record]>,
     ) -> Result<oneshot::Receiver<Result<(), SinkError>>, SinkError> {
         let runtime = Handle::try_current().map_err(|_| SinkError::new(FanoutError::NoRuntime))?;
-        let queue = self.queue.get_or_init(|| {
-            let (queue, batches) = mpsc::channel(LANE_BATCHES);
-            // Ends with its queue; `finish` waits for it.
-            runtime.spawn(drain(self.number, Arc::clone(&self.sink), batches));
-            queue
+        let work = self.work.get_or_init(|| {
+            let (queue, batches) = mpsc::channel(LANE_RECORDS);
+            let (sink, behind) = (Arc::clone(&self.sink), Arc::clone(&self.behind));
+            let task = runtime.spawn(drain(self.number, sink, batches, behind));
+            Work {
+                queue,
+                task: task.abort_handle(),
+            }
         });
         let (done, wait) = oneshot::channel();
-        let records = Arc::clone(records);
-        match queue.try_send(Batch { records, done }) {
-            Ok(()) => Ok(wait),
-            Err(refused) => {
-                let error = SinkError::new(FanoutError::Behind);
-                let records = refused.into_inner().records.len();
-                log_failure(self.number, records, &error);
-                Err(error)
+        let (count, bytes) = (records.len(), size(records));
+        let refused = if self.behind.add(count, bytes) {
+            let records = Arc::clone(records);
+            let sent = work.queue.try_send(Batch { records, done });
+            if sent.is_err() {
+                self.behind.sub(count, bytes);
             }
+            sent.is_err()
+        } else {
+            true
+        };
+        if refused {
+            let error = SinkError::new(FanoutError::Behind);
+            log_failure(self.number, count, &error);
+            return Err(error);
         }
+        Ok(wait)
     }
 
-    /// Waits until all that was queued is written, or given up on.
+    /// Waits until all that was queued is written, up to [`LANE_DRAIN`],
+    /// then stops the lane.
     async fn finish(&self) {
-        let Some(queue) = self.queue.get() else {
-            return;
+        let caught_up = async {
+            if let Some(work) = self.work.get() {
+                // Behind everything else in the queue.
+                let (done, wait) = oneshot::channel();
+                let records = Arc::from([]);
+                if work.queue.send(Batch { records, done }).await.is_ok() {
+                    let _ = wait.await;
+                }
+            }
+            finish(self.number, &*self.sink).await;
         };
-        // Behind everything else in the queue.
-        let (done, wait) = oneshot::channel();
-        let records = Arc::from([]);
-        if queue.send(Batch { records, done }).await.is_ok() {
-            let _ = wait.await;
+        if tokio::time::timeout(LANE_DRAIN, caught_up).await.is_err() {
+            if let Some(work) = self.work.get() {
+                work.task.abort();
+            }
+            let records = self.behind.records.load(Ordering::Relaxed);
+            let sink = self.number;
+            tracing::error!(
+                sink,
+                records,
+                "auditlog: closed before a sink had caught up"
+            );
         }
-        self.sink.finish().await;
     }
 }
 
 /// A lane's task.
-async fn drain(number: usize, sink: Arc<dyn Sink>, mut batches: mpsc::Receiver<Batch>) {
-    while let Some(Batch { records, done }) = batches.recv().await {
+async fn drain(
+    number: usize,
+    sink: Arc<dyn Sink>,
+    mut batches: mpsc::Receiver<Batch>,
+    behind: Arc<Behind>,
+) {
+    while let Some(Batch { mut records, done }) = batches.recv().await {
+        // What came in during the last write goes out as one: writing batch
+        // by batch, a sink slower than the first would never catch up.
+        let mut waiting = vec![done];
+        let mut bytes = size(&records);
+        let mut joined = Vec::new();
+        while records.len().max(joined.len()) < MAX_BATCH
+            && bytes < MAX_BATCH_BYTES
+            && let Ok(more) = batches.try_recv()
+        {
+            if joined.is_empty() {
+                joined.extend_from_slice(&records);
+            }
+            bytes += size(&more.records);
+            joined.extend_from_slice(&more.records);
+            waiting.push(more.done);
+        }
+        if !joined.is_empty() {
+            records = joined.into();
+        }
         let result = if records.is_empty() {
             Ok(())
         } else {
             write_to(number, &*sink, &records).await
         };
-        // Nobody waits any more once another sink has the records.
-        let _ = done.send(result);
+        behind.sub(records.len(), bytes);
+        for done in waiting {
+            // Nobody waits any more once another sink has the records.
+            let _ = done.send(result.clone());
+        }
     }
+}
+
+fn size(records: &[Record]) -> usize {
+    records.iter().map(|record| record.body.len()).sum()
 }
 
 /// `sink`'s write, a panic counted as a failure: it must not take the other
@@ -305,12 +409,21 @@ async fn write_to(number: usize, sink: &dyn Sink, records: &[Record]) -> Result<
         .inspect_err(|err| log_failure(number, records.len(), err))
 }
 
+/// `sink`'s finish; as with a write, a panic is its own problem.
+async fn finish(number: usize, sink: &dyn Sink) {
+    let finish = AssertUnwindSafe(async { sink.finish().await });
+    if finish.catch_unwind().await.is_err() {
+        log_failure(number, 0, &SinkError::new("the sink panicked"));
+    }
+}
+
 fn log_failure(sink: usize, records: usize, error: &SinkError) {
     let error = Chain(error);
     tracing::error!(sink, %error, records, "auditlog: a sink failed");
 }
 
-/// The first of `lanes` to store `records` decides; the others go on.
+/// The first of `lanes` to store `records` decides; the others go on. When
+/// none does in time, the first failure tells more than the lateness.
 async fn write_any(lanes: &[Lane], records: &[Record]) -> Result<(), SinkError> {
     let records: Arc<[Record]> = records.into();
     let mut waits = FuturesUnordered::new();
@@ -323,17 +436,17 @@ async fn write_any(lanes: &[Lane], records: &[Record]) -> Result<(), SinkError> 
             }
         }
     }
-    while let Some(answer) = waits.next().await {
-        match answer {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(err)) => {
-                first.get_or_insert(err);
-            }
+    let deadline = Instant::now() + FIRST_ANSWER;
+    loop {
+        let error = match tokio::time::timeout_at(deadline, waits.next()).await {
+            Ok(None) => break,
+            Ok(Some(Ok(Ok(())))) => return Ok(()),
+            Ok(Some(Ok(Err(err)))) => err,
             // Its task is gone, with the runtime.
-            Err(_) => {
-                first.get_or_insert_with(|| SinkError::new(FanoutError::NoRuntime));
-            }
-        }
+            Ok(Some(Err(_))) => SinkError::new(FanoutError::NoRuntime),
+            Err(_) => return Err(first.unwrap_or_else(|| SinkError::new(FanoutError::Slow))),
+        };
+        first.get_or_insert(error);
     }
     Err(first.unwrap_or_else(|| SinkError::new(FanoutError::NoSinks)))
 }
@@ -363,13 +476,11 @@ impl Sink for Fanout {
         Box::pin(async move {
             match &self.route {
                 Route::All(sinks) => {
-                    join_all(sinks.iter().map(Sink::finish)).await;
+                    let all = sinks.iter().enumerate();
+                    join_all(all.map(|(number, sink)| finish(number, &**sink))).await;
                 }
                 Route::Any(lanes) => {
-                    let all = join_all(lanes.iter().map(Lane::finish));
-                    if tokio::time::timeout(LANE_DRAIN, all).await.is_err() {
-                        tracing::error!("auditlog: closed before every sink had caught up");
-                    }
+                    join_all(lanes.iter().map(Lane::finish)).await;
                 }
             }
         })

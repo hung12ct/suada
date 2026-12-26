@@ -253,3 +253,24 @@ async fn a_tool_layer_wraps_tools_set_after_it() {
     agent.answer("s", Message::user("go")).await.unwrap();
     assert_eq!(*seen.lock().unwrap(), ["read"]);
 }
+
+#[tokio::test]
+async fn a_hook_that_panics_hides_no_approval_from_the_next() {
+    let (hook, log) = recorder();
+    let broken = |v: &Verdict<'_>| {
+        assert!(!matches!(v.kind, VerdictKind::Approval { .. }), "a bug");
+    };
+    let calls = vec![ToolCall::new("c1", "send", "{}")];
+    let agent = agent(
+        vec![Turn::tool_calls(calls), Turn::text("ok")],
+        tools(&["send"]),
+    )
+    .permissions(PermissionRules::new().confirm(["send"]).unwrap())
+    .approver(|_: ApprovalRequest| async { Decision::Approve })
+    .on_verdict(Arc::new(broken))
+    .on_verdict(hook)
+    .build();
+    agent.answer("s", Message::user("go")).await.unwrap();
+    let log = log.lock().unwrap();
+    assert!(log.iter().any(|v| v.ends_with("Approved")), "{log:?}");
+}

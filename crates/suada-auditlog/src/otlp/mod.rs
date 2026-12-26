@@ -87,8 +87,8 @@ pub enum OtlpError {
 /// JSON as the body, its name, tenant, number and signature as attributes.
 ///
 /// A collector that is down or overloaded is tried three times, ten seconds
-/// each unless [set](OtlpSinkBuilder::timeout), as it asks or with a doubling wait. A record it takes the request
-/// for but rejects is an error.
+/// each unless [set](OtlpSinkBuilder::timeout), as it asks or with a doubling
+/// wait. A record it takes the request for but rejects is an error.
 ///
 /// ```no_run
 /// use suada_auditlog::{AuditLog, OtlpSink, SigningKey};
@@ -438,16 +438,20 @@ impl OtlpSinkBuilder {
     }
 }
 
-/// `endpoint` without what may be secret: credentials and the query.
+/// `endpoint` without what may be secret: credentials and the query. After
+/// a `?` or `#`, an `@` may be of a password as well as of the query: then
+/// nothing past the scheme is shown.
 fn shown(endpoint: &str) -> String {
-    let base = endpoint.split(['?', '#']).next().unwrap_or_default();
-    match base.split_once("://") {
-        Some((scheme, rest)) => {
-            let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
-            format!("{scheme}://{host}")
-        }
-        None => base.to_owned(),
+    let (scheme, rest) = match endpoint.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), endpoint),
+    };
+    let (base, query) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+    if query.contains('@') {
+        return format!("{scheme}…");
     }
+    let host = base.rsplit_once('@').map_or(base, |(_, host)| host);
+    format!("{scheme}{host}")
 }
 
 fn config(name: &str, reason: impl fmt::Display) -> Error {

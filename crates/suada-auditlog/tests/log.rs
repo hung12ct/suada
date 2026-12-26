@@ -379,3 +379,139 @@ async fn any_capacity_makes_a_log() {
         assert_eq!(kept.records().len(), 1);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_does_not_wait_for_a_sink_far_behind() {
+    // The dead one never answers; the other fails its last write.
+    let dead = Kept {
+        gate: Arc::new(Semaphore::new(0)),
+        ..Kept::new()
+    };
+    let good = Kept::new();
+    let sinks: [Box<dyn Sink>; 2] = [Box::new(dead.clone()), Box::new(good.clone())];
+    let log = AuditLog::builder(Fanout::any(sinks)).build().unwrap();
+    for _ in 0..10 {
+        log.record(&event("one")).await.unwrap();
+    }
+    good.next.lock().unwrap().push(Next::Fail);
+    let start = tokio::time::Instant::now();
+    let error = log.record(&event("lost")).await.unwrap_err();
+    assert!(start.elapsed() <= Duration::from_secs(61));
+    assert!(format!("{error:?}").contains("disk full"), "{error:?}");
+    log.record(&event("next")).await.unwrap();
+    log.close().await.unwrap();
+    // Given up on when the log closed: it writes nothing afterwards.
+    dead.gate.add_permits(100);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(dead.records(), []);
+}
+
+/// Panics when it is told to finish.
+struct Unfinished;
+
+impl Sink for Unfinished {
+    fn write<'a>(
+        &'a self,
+        _: &'a [Record],
+    ) -> suada_core::BoxFuture<'a, Result<(), suada_auditlog::SinkError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn finish(&self) -> suada_core::BoxFuture<'_, ()> {
+        unreachable!("a broken sink")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sink_that_panics_at_the_end_does_not_cost_another_its_records() {
+    let slow = Kept {
+        gate: Arc::new(Semaphore::new(0)),
+        ..Kept::new()
+    };
+    let sinks: [Box<dyn Sink>; 2] = [Box::new(Unfinished), Box::new(slow.clone())];
+    let log = AuditLog::builder(Fanout::any(sinks)).build().unwrap();
+    log.record(&event("one")).await.unwrap();
+    let gate = Arc::clone(&slow.gate);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        gate.add_permits(1);
+    });
+    log.close().await.unwrap();
+    assert_eq!(slow.records().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slower_sink_catches_up_by_writing_more_at_once() {
+    /// Stores after a while, however much it is given.
+    struct Slow(Kept);
+
+    impl Sink for Slow {
+        fn write<'a>(
+            &'a self,
+            records: &'a [Record],
+        ) -> suada_core::BoxFuture<'a, Result<(), suada_auditlog::SinkError>> {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                self.0.write(records).await
+            })
+        }
+    }
+
+    let (slow, fast) = (Kept::new(), Kept::new());
+    let sinks: [Box<dyn Sink>; 2] = [Box::new(Slow(slow.clone())), Box::new(fast.clone())];
+    let log = AuditLog::builder(Fanout::any(sinks)).build().unwrap();
+    for _ in 0..1000 {
+        log.record(&event("one")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    log.close().await.unwrap();
+    assert_eq!(slow.records(), fast.records(), "all, in order");
+    assert_eq!(slow.records().len(), 1000);
+    // 5 s of records at 20 ms a write: about 250, not one per record.
+    let writes = slow.batches.lock().unwrap().len();
+    assert!(writes < 300, "{writes} writes");
+}
+
+#[tokio::test]
+async fn a_sink_that_panics_at_the_end_does_not_fail_the_close() {
+    let log = AuditLog::builder(Unfinished).build().unwrap();
+    log.record(&event("one")).await.unwrap();
+    log.close().await.unwrap();
+}
+
+/// What a sink that was dead while `rounds` full batches of bodies of
+/// `size` bytes came has once it is back, and what the other one has.
+async fn caught_up_after(rounds: usize, size: usize) -> (usize, usize) {
+    let (dead, good) = (Kept::new(), Kept::new());
+    let permits = dead.gate.available_permits();
+    dead.gate.forget_permits(permits);
+    let sinks: [Box<dyn Sink>; 2] = [Box::new(dead.clone()), Box::new(good.clone())];
+    let log = AuditLog::builder(Fanout::any(sinks)).build().unwrap();
+    let mut custom = Custom::new("big");
+    custom
+        .payload
+        .insert("text".into(), "x".repeat(size).into());
+    let event = Event::new(Actor::tenant("acme"), custom);
+    for _ in 0..rounds {
+        for _ in 0..400 {
+            log.offer(&event).unwrap();
+        }
+        log.flush().await.unwrap();
+    }
+    dead.gate.add_permits(permits);
+    log.close().await.unwrap();
+    (dead.records().len(), good.records().len())
+}
+
+#[tokio::test]
+async fn a_dead_sink_holds_a_bounded_number_of_records() {
+    assert_eq!(caught_up_after(30, 1).await, (10_000, 12_000));
+}
+
+#[tokio::test]
+async fn a_dead_sink_holds_a_bounded_number_of_bytes() {
+    let (dead, good) = caught_up_after(2, 200 * 1024).await;
+    assert_eq!(good, 800);
+    // 64 MiB of a little over 200 KiB each.
+    assert!((300..=327).contains(&dead), "{dead}");
+}

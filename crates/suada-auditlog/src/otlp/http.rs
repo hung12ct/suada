@@ -63,6 +63,7 @@ impl Http {
         }
         // Following a redirect would turn the POST into a GET that stores
         // nothing and may well answer 200.
+        //
         // Over HTTP/1.1 an attempt without an answer closes its connection;
         // over HTTP/2 the next one would use the same dead one. There is
         // one request at a time, so nothing is lost.

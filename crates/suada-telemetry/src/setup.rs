@@ -8,7 +8,7 @@ use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::propagation::TextMapCompositePropagator;
 use opentelemetry::trace::{Status, TracerProvider as _};
 use opentelemetry::{KeyValue, global};
-use opentelemetry_otlp::{MetricExporter, SpanExporter, WithExportConfig as _};
+use opentelemetry_otlp::{ExporterBuildError, MetricExporter, SpanExporter, WithExportConfig as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -56,7 +56,7 @@ pub enum Error {
     },
     /// The exporter could not be built.
     #[error("telemetry: building the exporter")]
-    Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
+    Exporter(#[from] ExporterBuildError),
     /// What was still buffered could not be exported.
     #[error("telemetry: flushing {signal}")]
     Shutdown {
@@ -177,16 +177,12 @@ impl Telemetry {
         let agents = filter_fn(move |meta| {
             metrics_on && meta.is_span() && meta.target().starts_with("suada_agent")
         });
-        // The same for both: right on top of a registry, a pair of layers is
-        // asked for the outer one's level only.
-        let level = if self.is_enabled() {
-            LevelFilter::INFO
-        } else {
-            LevelFilter::OFF
-        };
+        // No level hints: right on top of a registry, some ways to compose
+        // layers take the hint of one for all, and other layers would lose
+        // their finer spans.
         Layer::and_then(
-            trace_layer(traces.tracer(SCOPE)).with_filter(exported.with_max_level_hint(level)),
-            MetricsLayer::new(&metrics.meter(SCOPE)).with_filter(agents.with_max_level_hint(level)),
+            trace_layer(traces.tracer(SCOPE)).with_filter(exported),
+            MetricsLayer::new(&metrics.meter(SCOPE)).with_filter(agents),
         )
     }
 
@@ -366,14 +362,19 @@ impl fmt::Debug for TelemetryBuilder {
     }
 }
 
-/// `endpoint` without what may be secret: credentials and the query.
+/// `endpoint` without what may be secret: credentials and the query. After
+/// a `?` or `#`, an `@` may be of a password as well as of the query: then
+/// nothing past the scheme is shown.
 fn shown(endpoint: &str) -> String {
-    let base = endpoint.split(['?', '#']).next().unwrap_or_default();
-    let (scheme, rest) = match base.split_once("://") {
+    let (scheme, rest) = match endpoint.split_once("://") {
         Some((scheme, rest)) => (format!("{scheme}://"), rest),
-        None => (String::new(), base),
+        None => (String::new(), endpoint),
     };
-    let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    let (base, query) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+    if query.contains('@') {
+        return format!("{scheme}…");
+    }
+    let host = base.rsplit_once('@').map_or(base, |(_, host)| host);
     format!("{scheme}{host}")
 }
 
@@ -559,20 +560,36 @@ struct Plan {
 }
 
 impl Plan {
+    /// `err` without the endpoint's secrets: it may quote the endpoint.
+    #[cfg(any(feature = "http", feature = "grpc"))]
+    fn unusable(&self, err: ExporterBuildError) -> Error {
+        let clean = |text: String| text.replace(&*self.url, &shown(&self.url));
+        Error::Exporter(match err {
+            ExporterBuildError::InvalidConfiguration(text) => {
+                ExporterBuildError::InvalidConfiguration(clean(text))
+            }
+            ExporterBuildError::InternalFailure(text) => {
+                ExporterBuildError::InternalFailure(clean(text))
+            }
+        })
+    }
+
     fn span_exporter(self) -> Result<SpanExporter, Error> {
         match self.protocol {
             #[cfg(feature = "http")]
             Protocol::Http => Ok(SpanExporter::builder()
                 .with_http()
                 .with_protocol(opentelemetry_otlp::Protocol::HttpBinary)
-                .with_endpoint(self.url)
-                .build()?),
+                .with_endpoint(&*self.url)
+                .build()
+                .map_err(|err| self.unusable(err))?),
             #[cfg(feature = "grpc")]
             Protocol::Grpc => Ok(SpanExporter::builder()
                 .with_tonic()
                 .with_protocol(opentelemetry_otlp::Protocol::Grpc)
-                .with_endpoint(self.url)
-                .build()?),
+                .with_endpoint(&*self.url)
+                .build()
+                .map_err(|err| self.unusable(err))?),
             #[cfg(not(all(feature = "http", feature = "grpc")))]
             off => Err(off.missing()),
         }
@@ -584,14 +601,16 @@ impl Plan {
             Protocol::Http => Ok(MetricExporter::builder()
                 .with_http()
                 .with_protocol(opentelemetry_otlp::Protocol::HttpBinary)
-                .with_endpoint(self.url)
-                .build()?),
+                .with_endpoint(&*self.url)
+                .build()
+                .map_err(|err| self.unusable(err))?),
             #[cfg(feature = "grpc")]
             Protocol::Grpc => Ok(MetricExporter::builder()
                 .with_tonic()
                 .with_protocol(opentelemetry_otlp::Protocol::Grpc)
-                .with_endpoint(self.url)
-                .build()?),
+                .with_endpoint(&*self.url)
+                .build()
+                .map_err(|err| self.unusable(err))?),
             #[cfg(not(all(feature = "http", feature = "grpc")))]
             off => Err(off.missing()),
         }
@@ -622,6 +641,7 @@ mod tests {
     use tracing::span::{Attributes, Id};
     use tracing::subscriber::with_default;
     use tracing_subscriber::layer::{Context, SubscriberExt as _};
+    use tracing_subscriber::reload;
 
     use super::*;
 
@@ -690,6 +710,20 @@ mod tests {
         );
         let secret = fails(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "u:hush@c?t=hush")]);
         assert!(!secret.contains("hush"), "{secret}");
+        for (url, safe) in [
+            ("https://u:hush@c/x?t=1", "https://c/x"),
+            ("u:hush@c:4318", "c:4318"),
+            ("https://u:hu#sh@c/x", "https://…"),
+            ("https://c/in?user=me@corp.com&token=hush", "https://…"),
+        ] {
+            assert_eq!(shown(url), safe);
+        }
+        #[cfg(feature = "grpc")]
+        {
+            let builder = Telemetry::builder().endpoint("http://u:hush@ c d");
+            let error = builder.protocol(Protocol::Grpc).build().unwrap_err();
+            assert!(!format!("{error:?}").contains("hush"), "{error:?}");
+        }
         let builder = Telemetry::builder().endpoint("https://u:hush@c/x?t=hush");
         let printed = format!("{builder:?}");
         assert!(printed.contains("https://c/x") && !printed.contains("hush"));
@@ -711,7 +745,9 @@ mod tests {
     #[test]
     fn each_signal_works_alone_and_beside_any_layer() {
         for (traces, metrics) in [(true, true), (true, false), (false, true), (false, false)] {
-            for other in ["none", "before", "after"] {
+            for other in [
+                "none", "before", "after", "around", "inside", "boxed", "listed", "reload",
+            ] {
                 let exported = InMemorySpanExporter::default();
                 let measured = InMemoryMetricExporter::default();
                 let telemetry = Telemetry {
@@ -727,6 +763,8 @@ mod tests {
                 let work = || {
                     tracing::info_span!(target: "suada_agent", "agent.run").in_scope(|| {});
                     tracing::trace_span!("fine").in_scope(|| {});
+                    // Another crate's, by its name; not measured.
+                    tracing::debug_span!(target: "suada_agent_x", "agent.run").in_scope(|| {});
                 };
                 let counted = Counted::default();
                 let all = tracing_subscriber::registry();
@@ -734,7 +772,18 @@ mod tests {
                 match other {
                     "none" => with_default(all.with(telemetry.layer()), work),
                     "before" => with_default(all.with(mine).with(telemetry.layer()), work),
-                    _ => with_default(all.with(telemetry.layer()).with(mine), work),
+                    "after" => with_default(all.with(telemetry.layer()).with(mine), work),
+                    "around" => with_default(all.with(mine.and_then(telemetry.layer())), work),
+                    "inside" => with_default(all.with(telemetry.layer().and_then(mine)), work),
+                    "boxed" => with_default(all.with(telemetry.layer().boxed()).with(mine), work),
+                    "listed" => {
+                        let both = vec![telemetry.layer().boxed(), mine.boxed()];
+                        with_default(all.with(both), work);
+                    }
+                    _ => {
+                        let (layer, _handle) = reload::Layer::new(telemetry.layer());
+                        with_default(all.with(layer).with(mine), work);
+                    }
                 }
                 if let Some(meter) = &telemetry.metrics {
                     meter.force_flush().unwrap();
@@ -744,7 +793,7 @@ mod tests {
                 assert_eq!(spans, usize::from(traces), "{case:?}");
                 let points = !measured.get_finished_metrics().unwrap().is_empty();
                 assert_eq!(points, metrics, "{case:?}");
-                let expected = if other == "none" { 0 } else { 2 };
+                let expected = if other == "none" { 0 } else { 3 };
                 assert_eq!(counted.0.load(Ordering::SeqCst), expected, "{case:?}");
             }
         }

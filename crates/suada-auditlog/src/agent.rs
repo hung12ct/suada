@@ -417,7 +417,8 @@ impl Tool for AuditedTool {
             if self.audit.fail_closed
                 && let Err(err) = self.announce(&call, cx).await
             {
-                running.call = None;
+                // It may be stored yet, by a sink that was too slow to say
+                // so: the record that it did not run still follows.
                 let name = &self.descriptor().name;
                 let error = Chain(&err);
                 tracing::error!(tool = %name, %error, "auditlog: call refused, not audited");

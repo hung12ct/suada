@@ -23,6 +23,7 @@ use opentelemetry_proto::tonic::common::v1::any_value::Value;
 use opentelemetry_proto::tonic::logs::v1::LogRecord;
 use prost::Message as _;
 use suada_auditlog::{Actor, AuditLog, Custom, Error, Event, OtlpError, OtlpProtocol, OtlpSink};
+use tokio::io::AsyncReadExt as _;
 use tokio::net::{TcpListener, TcpStream};
 use tonic::codec::CompressionEncoding;
 use tonic::{Request, Response, Status};
@@ -263,6 +264,15 @@ fn unusable_settings_are_refused_when_built() {
     assert!(build(https().protocol(OtlpProtocol::Grpc)).contains("runtime"));
     let shown = OtlpSink::builder("https://u:hush@c?t=hush").header("authorization", "hush");
     let shown = format!("{shown:?}");
+    for odd in [
+        "u:hush@c:4318",
+        "https://u:hu?sh@c",
+        "https://hush:hu#sh@c",
+        "https://c/in?user=me@corp.com&token=hush",
+    ] {
+        let shown = format!("{:?}", OtlpSink::builder(odd));
+        assert!(!shown.contains("hu"), "{shown}");
+    }
     assert!(!shown.contains("hush"), "{shown}");
 }
 
@@ -305,4 +315,21 @@ async fn a_connection_that_went_dead_is_left_for_a_new_one() {
         log.record(&event()).await.unwrap();
         assert_eq!(collector.requests(), 2, "{protocol:?}");
     }
+}
+
+#[tokio::test]
+async fn http_never_offers_the_protocol_that_keeps_dead_connections() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let sink = OtlpSink::builder(url).protocol(OtlpProtocol::Http);
+    let log = AuditLog::builder(sink.build().unwrap()).build().unwrap();
+    log.offer(&event()).unwrap();
+    let (mut client, _) = listener.accept().await.unwrap();
+    // The first message of TLS names in the clear what may be spoken inside.
+    let mut head = [0; 5];
+    client.read_exact(&mut head).await.unwrap();
+    assert_eq!(head[0], 0x16, "a handshake");
+    let mut hello = vec![0; usize::from(u16::from_be_bytes([head[3], head[4]]))];
+    client.read_exact(&mut hello).await.unwrap();
+    assert!(!hello.windows(3).any(|w| w == b"\x02h2"));
 }

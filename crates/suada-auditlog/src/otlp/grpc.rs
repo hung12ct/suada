@@ -74,6 +74,9 @@ impl Grpc {
         &self,
         request: &ExportLogsServiceRequest,
     ) -> Result<ExportLogsServiceResponse, Failure> {
+        // Tonic encodes and compresses inside the call, so for each attempt
+        // and on this thread: about 15 ms for a full batch (1 MiB) with
+        // gzip, which is off by default.
         let mut request = Request::new(request.clone());
         *request.metadata_mut() = self.metadata.clone();
         // A clone shares the connection.
