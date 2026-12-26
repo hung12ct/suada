@@ -327,6 +327,21 @@ async fn answer_leaves_out_text_streamed_before_a_tool_call() {
     );
 }
 
+/// Such a call has no `tool_call` event.
+#[tokio::test]
+async fn answer_leaves_out_text_streamed_before_a_refused_call() {
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::deltas([
+            Delta::Text("I will refund it.".into()),
+            Delta::ToolCall(ToolCall::new("c1", "no_such_tool", "{}")),
+        ]),
+        Turn::deltas([Delta::Text("Sorry, no.".into())]),
+    ]));
+    let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
+    let answer = agent.answer("s", Message::user("refund")).await.unwrap();
+    assert_eq!(answer, "Sorry, no.");
+}
+
 #[tokio::test]
 async fn error_event_carries_the_typed_error_and_usage_survives_a_failure() {
     let llm = Arc::new(ScriptedProvider::new([Turn::func(|_| {

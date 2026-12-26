@@ -24,8 +24,9 @@ use crate::tool::{Tool, ToolCx, ToolDescriptor, ToolOutput};
 /// means the same object, so two tools that only have a name in common, such
 /// as one built for each customer, do not share results. To share them
 /// between agents, layer the [`Registry`] once and build the agents from it:
-/// middleware that each agent adds below the cache makes other objects, and
-/// the results of an object go when it does. For a tool that takes a search
+/// middleware that each agent adds below the cache makes other objects. The
+/// results of an object that is gone, and those whose time is up, are
+/// dropped as others are stored. For a tool that takes a search
 /// phrase, [`with_similar`](Self::with_similar) also accepts
 /// a phrase that is nearly the same.
 ///
@@ -89,7 +90,7 @@ impl ToolCache {
     /// for searches, never for names or IDs, and only where the results of a
     /// close question will do: it reads letters, not meaning, so "hanoi to
     /// saigon" is like "saigon to hanoi", and "with a pool" like "without a
-    /// pool".
+    /// pool", and a sign apart from its number ("> 5") is not seen.
     /// Clones made earlier, and tools already wrapped, are not affected.
     #[must_use]
     pub fn with_similar(mut self, tool: impl Into<String>, field: impl Into<String>) -> Self {
@@ -289,6 +290,8 @@ const SIMILARITY: f64 = 0.7;
 /// model wrote.
 const MAX_PHRASE: usize = 128;
 const MAX_COMPARED: usize = 64;
+/// The fewest lookups and stores between two sweeps.
+const MIN_SWEEP: usize = 64;
 
 impl Phrase {
     /// `None` for a text too long to compare.
@@ -307,13 +310,17 @@ impl Phrase {
         trigrams.dedup();
         let mut numbers = String::new();
         for word in text.split_whitespace() {
-            // Only what cannot change the number: not a sign, a currency or
-            // a decimal point.
-            let word = word
-                .trim_start_matches(['(', '[', '{', '"', '\'', '“', '‘'])
-                .trim_end_matches([
-                    ',', '.', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '”', '’',
-                ]);
+            // Only what cannot change the number: not a sign, a currency, a
+            // decimal point, or the mark of feet or inches.
+            let open = word.trim_start_matches(['(', '[', '{', '"', '\'', '“', '‘']);
+            let quoted = open.len() < word.len();
+            let word = open.trim_end_matches(|c| match c {
+                '"' | '\'' => quoted,
+                c => matches!(
+                    c,
+                    ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '”' | '’'
+                ),
+            });
             if word.contains(char::is_numeric) {
                 numbers.push_str(word);
                 numbers.push(' ');
@@ -370,6 +377,8 @@ struct State {
     entries: HashMap<String, Vec<Entry>>,
     /// How many entries there are.
     len: usize,
+    /// The tick of the last sweep.
+    swept: u64,
     /// Counts lookups and stores, to tell which entry was used last.
     tick: u64,
     /// Counts calls of [`ToolCache::clear`].
@@ -395,15 +404,15 @@ impl State {
         self.len = self.entries.values().map(Vec::len).sum();
     }
 
-    /// Makes room for an entry: drops those that answer nothing any more,
-    /// and if that is not enough, the least recently used eighth. As it
-    /// goes through all of them, it is better done rarely than for one
-    /// entry at a time.
-    fn make_room(&mut self, capacity: usize, fresh: impl Fn(&Entry) -> bool) {
+    /// Drops the entries that answer nothing any more.
+    fn sweep(&mut self, fresh: impl Fn(&Entry) -> bool) {
+        self.swept = self.tick;
         self.retain(|e| fresh(e) && e.tool.strong_count() > 0);
-        if self.len < capacity {
-            return;
-        }
+    }
+
+    /// Drops the least recently used eighth. As it goes through all of
+    /// them, it is better done rarely than for one entry at a time.
+    fn make_room(&mut self, capacity: usize) {
         let mut used: Vec<u64> = self.entries.values().flatten().map(|e| e.used).collect();
         // Capacity is at least 1, and so is the length.
         let (_, &mut last, _) = used.select_nth_unstable((capacity / 8).saturating_sub(1));
@@ -437,7 +446,8 @@ impl Store {
                 .filter(|(_, e)| fresh(e))
                 .filter_map(|(i, e)| Some((e.phrase.as_ref()?.similarity(phrase), i)))
                 .filter(|(alike, _)| *alike >= SIMILARITY)
-                .max_by(|(a, _), (b, _)| a.total_cmp(b))
+                // Of equals the latest.
+                .max_by(|(a, i), (b, j)| a.total_cmp(b).then(i.cmp(j)))
                 .map(|(_, i)| i)
         };
         let at = exact.or_else(similar).ok_or(cleared)?;
@@ -462,8 +472,15 @@ impl Store {
             let gone = before - same.len();
             state.len -= gone;
         }
+        let fresh = |e: &Entry| now.duration_since(e.stored) < self.ttl;
+        // Often enough that data nobody can ask for is not kept for long,
+        // and rarely enough to cost nothing per call.
+        let due = state.len.max(MIN_SWEEP);
+        if state.len >= self.capacity || used - state.swept >= due as u64 {
+            state.sweep(fresh);
+        }
         if state.len >= self.capacity {
-            state.make_room(self.capacity, |e| now.duration_since(e.stored) < self.ttl);
+            state.make_room(self.capacity);
         }
         state.len += 1;
         state.entries.entry(key.call).or_default().push(Entry {
@@ -608,6 +625,33 @@ mod tests {
         // What answers nothing any more is the first to make room.
         assert_eq!(call(&first, "{}").await, "1");
         assert!(cache.store.lock().len <= 8);
+    }
+
+    #[tokio::test]
+    async fn of_two_phrases_as_similar_the_latest_answers() {
+        let cache = cache(8).with_similar("search", "q");
+        let tool = chain(counter("search", true), &[&cache]);
+        let args = |text: &str| format!(r#"{{"q":"{text}"}}"#);
+        // 27 of 33 sequences are in common with the third, 24 of 36 with
+        // each other.
+        let phrases = [
+            "___defghijklmnopqrstuvwxyzçđêôơư",
+            "abcdefghijklmnopqrstuvwxyzçđê+++",
+        ];
+        assert_eq!(call(&tool, &args(phrases[0])).await, "1");
+        assert_eq!(call(&tool, &args(phrases[1])).await, "2");
+        let third = "abcdefghijklmnopqrstuvwxyzçđêôơư";
+        assert_eq!(call(&tool, &args(third)).await, "2");
+    }
+
+    #[tokio::test]
+    async fn results_nobody_can_ask_for_are_not_kept() {
+        let cache = cache(1000);
+        for _ in 0..500 {
+            call(&chain(counter("t", true), &[&cache]), "{}").await;
+        }
+        // Two ticks a call, so a sweep every 32 calls.
+        assert!(cache.store.lock().len <= 32, "{cache:?}");
     }
 
     struct Progress(Mutex<Vec<String>>);
@@ -807,6 +851,8 @@ mod tests {
             ">5",
             "<5",
             "−5",
+            "5'",
+            r#"5\""#,
         ]
         .into_iter()
         .enumerate()

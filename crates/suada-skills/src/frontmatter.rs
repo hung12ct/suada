@@ -1,11 +1,15 @@
 //! The YAML block at the top of a `SKILL.md`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
-use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
-use serde_json::Value;
+use serde::de::{
+    DeserializeOwned, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
+use serde_json::{Map, Number, Value};
+use serde_saphyr::Error;
+use serde_saphyr::options::NonFiniteFloatPolicy;
 
 use crate::skill::Skill;
 
@@ -17,97 +21,176 @@ const MAX_COMPATIBILITY: usize = 500;
 const MAX_METADATA_KEYS: usize = 32;
 const MAX_METADATA_VALUE: usize = 256;
 
-/// The fields; one left empty counts as absent. `M` is what the values of
-/// `metadata` are read as.
+/// The fields the format has.
+const FIELDS: [&str; 6] = [
+    "name",
+    "description",
+    "license",
+    "compatibility",
+    "metadata",
+    "allowed-tools",
+];
+
+/// The fields; one left empty counts as absent.
 #[derive(Deserialize)]
-struct Frontmatter<M> {
+struct Frontmatter {
     name: Option<String>,
     description: Option<String>,
     license: Option<String>,
     compatibility: Option<String>,
-    metadata: Option<BTreeMap<String, Option<M>>>,
+    metadata: Option<BTreeMap<String, Json>>,
     #[serde(rename = "allowed-tools")]
     allowed_tools: Option<AllowedTools>,
-    #[serde(flatten)]
-    unknown: BTreeMap<String, Value>,
 }
 
 /// The format has a space-separated string; many skills write a list.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "allowed-tools is not a text or a list of texts")]
 enum AllowedTools {
     Text(String),
     List(Vec<String>),
-}
-
-impl<M> Frontmatter<M> {
-    fn into_skill(
-        self,
-        body: &str,
-        allow_unknown: bool,
-        text: impl Fn(M) -> String,
-    ) -> Result<Skill, String> {
-        if let (Some(key), false) = (self.unknown.keys().next(), allow_unknown) {
-            // Likely a typo in a field meant to do something.
-            return Err(format!("unknown field {key:?}"));
-        }
-        let name = self.name.unwrap_or_default();
-        let description = self.description.unwrap_or_default();
-        Ok(Skill {
-            license: self.license,
-            compatibility: self.compatibility,
-            metadata: self
-                .metadata
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, value)| (key, value.map(&text).unwrap_or_default()))
-                .collect(),
-            allowed_tools: match self.allowed_tools {
-                None => Vec::new(),
-                Some(AllowedTools::Text(text)) => split_tools(&text),
-                Some(AllowedTools::List(list)) => list,
-            },
-            ..Skill::new(name.trim(), description.trim(), body)
-        })
-    }
 }
 
 /// Reads a `SKILL.md`; location, files and trust are left to the caller.
 /// The error is for the author of the skill.
 pub(crate) fn parse(content: &str, allow_unknown: bool) -> Result<Skill, String> {
     let (block, body) = split(content)?;
-    let read = serde_saphyr::from_str::<Frontmatter<String>>(block);
-    let skill = match read {
-        Ok(fields) => fields.into_skill(body, allow_unknown, |text| text)?,
-        // Published skills nest settings in `metadata`, where the format
-        // has only texts.
-        Err(_) => match serde_saphyr::from_str::<Frontmatter<Value>>(block) {
-            Ok(fields) => {
-                let mut skill =
-                    fields.into_skill(body, allow_unknown, |value| value.to_string())?;
-                // A `Value` has read `1.10` as the number 1.1.
-                let texts = plain_metadata(block).map_err(|e| e.without_snippet().to_string())?;
-                skill.metadata.extend(texts);
-                skill
+    let skill = match yaml::<IgnoredAny>(block) {
+        Ok(_) => read(block, body, allow_unknown)?,
+        // Not to be guessed at: one of the two is a mistake.
+        Err(err) if matches!(err.without_snippet(), Error::DuplicateMappingKey { .. }) => {
+            return Err(message(&err));
+        }
+        // `description: Use when: the user asks …` is not YAML, nor is
+        // `globs: *.ts`, and many published skills have such lines.
+        Err(err) => {
+            let (name, description) = recover(block).ok_or_else(|| message(&err))?;
+            Skill {
+                lenient: true,
+                ..Skill::new(name, description, body)
             }
-            // YAML, with a value of the wrong kind.
-            Err(err) if serde_saphyr::from_str::<IgnoredAny>(block).is_ok() => {
-                return Err(err.without_snippet().to_string());
-            }
-            // `description: Use when: the user asks …` is not YAML, nor is
-            // `globs: *.ts`, and many published skills have such lines.
-            Err(err) => {
-                let (name, description) =
-                    recover(block).ok_or_else(|| err.without_snippet().to_string())?;
-                Skill {
-                    lenient: true,
-                    ..Skill::new(name, description, body)
-                }
-            }
-        },
+        }
     };
     validate(&skill)?;
     Ok(skill)
+}
+
+/// Reads `block`, where `.nan` is a value like any other.
+fn yaml<T: DeserializeOwned>(block: &str) -> Result<T, Error> {
+    let options = serde_saphyr::options! {
+        non_finite_float_policy: NonFiniteFloatPolicy::AsString,
+    };
+    serde_saphyr::from_str_with_options(block, options)
+}
+
+fn message(err: &Error) -> String {
+    err.without_snippet().to_string()
+}
+
+/// The skill in a block that is YAML.
+fn read(block: &str, body: &str, allow_unknown: bool) -> Result<Skill, String> {
+    let from_yaml = |err| message(&err);
+    if !allow_unknown {
+        let fields: BTreeMap<String, Json> = yaml(block).map_err(from_yaml)?;
+        if let Some(key) = fields.keys().find(|key| !FIELDS.contains(&key.as_str())) {
+            // Likely a typo in a field meant to do something.
+            return Err(format!("unknown field {key:?}"));
+        }
+    }
+    let fields: Frontmatter = yaml(block).map_err(from_yaml)?;
+    // The format has only texts here; published skills nest settings, which
+    // are kept as JSON.
+    let mut metadata = BTreeMap::new();
+    if let Some(values) = fields.metadata {
+        let nested: BTreeMap<String, String> = values
+            .into_iter()
+            .filter(|(_, Json(v))| v.is_array() || v.is_object())
+            .map(|(key, Json(v))| (key, v.to_string()))
+            .collect();
+        // The rest as it is written: a `Json` has read `1.10` as 1.1.
+        metadata = plain_metadata(block, &nested).map_err(from_yaml)?;
+        metadata.extend(nested);
+    }
+    let name = fields.name.unwrap_or_default();
+    let description = fields.description.unwrap_or_default();
+    Ok(Skill {
+        license: fields.license,
+        compatibility: fields.compatibility,
+        metadata,
+        allowed_tools: match fields.allowed_tools {
+            None => Vec::new(),
+            Some(AllowedTools::Text(text)) => split_tools(&text),
+            Some(AllowedTools::List(list)) => list.iter().flat_map(|t| split_tools(t)).collect(),
+        },
+        ..Skill::new(name.trim(), description.trim(), body)
+    })
+}
+
+/// Any YAML value as JSON; what JSON has no number for is a text.
+struct Json(Value);
+
+impl<'de> Deserialize<'de> for Json {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de.deserialize_any(JsonVisitor).map(Self)
+    }
+}
+
+struct JsonVisitor;
+
+impl<'de> Visitor<'de> for JsonVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_i128<E>(self, v: i128) -> Result<Value, E> {
+        Ok(v.to_string().into())
+    }
+
+    fn visit_u128<E>(self, v: u128) -> Result<Value, E> {
+        Ok(v.to_string().into())
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(Number::from_f64(v).map_or_else(|| v.to_string().into(), Value::Number))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(Json(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(items.into())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut fields = Map::new();
+        while let Some((key, Json(value))) = map.next_entry::<String, Json>()? {
+            fields.insert(key, value);
+        }
+        Ok(fields.into())
+    }
 }
 
 /// The text between the `---` lines, and what follows them.
@@ -134,10 +217,12 @@ fn split(content: &str) -> Result<(&str, &str), String> {
 /// Splits a list of tools at spaces, and at the commas many skills write,
 /// but not inside parentheses: `Bash(git add:*)` is one.
 fn split_tools(text: &str) -> Vec<String> {
+    // One left open would take in all that follows.
+    let closed = text.matches('(').count() == text.matches(')').count();
     let mut depth = 0_usize;
     text.split(|c: char| {
         match c {
-            '(' => depth += 1,
+            '(' if closed => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ => {}
         }
@@ -148,20 +233,14 @@ fn split_tools(text: &str) -> Vec<String> {
     .collect()
 }
 
-/// The values of `metadata` that are texts, numbers and the like, as they
-/// are written.
-fn plain_metadata(block: &str) -> Result<BTreeMap<String, String>, serde_saphyr::Error> {
-    let fields: Frontmatter<Value> = serde_saphyr::from_str(block)?;
-    let nested: BTreeSet<String> = fields
-        .metadata
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, v)| matches!(v, Some(Value::Array(_) | Value::Object(_))))
-        .map(|(key, _)| key)
-        .collect();
+/// The values of `metadata` as they are written, but those `nested`.
+fn plain_metadata(
+    block: &str,
+    nested: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, Error> {
     serde_saphyr::with_deserializer_from_str(block, |de| {
         PlainMetadata {
-            nested: &nested,
+            nested,
             inside: false,
         }
         .deserialize(de)
@@ -170,7 +249,7 @@ fn plain_metadata(block: &str) -> Result<BTreeMap<String, String>, serde_saphyr:
 
 /// Reads the block, and `inside` its `metadata`, skipping what is `nested`.
 struct PlainMetadata<'a> {
-    nested: &'a BTreeSet<String>,
+    nested: &'a BTreeMap<String, String>,
     inside: bool,
 }
 
@@ -192,7 +271,7 @@ impl<'de> Visitor<'de> for PlainMetadata<'_> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut texts = BTreeMap::new();
         while let Some(key) = map.next_key::<String>()? {
-            if self.inside && !self.nested.contains(&key) {
+            if self.inside && !self.nested.contains_key(&key) {
                 let text = map.next_value::<Option<String>>()?;
                 texts.insert(key, text.unwrap_or_default());
             } else if !self.inside && key == "metadata" {
@@ -211,7 +290,7 @@ impl<'de> Visitor<'de> for PlainMetadata<'_> {
 /// The name and description of a block that is not YAML, read line by
 /// line. Nothing else is taken from it: where values end is a guess.
 fn recover(block: &str) -> Option<(String, String)> {
-    let indented = |line: &&str| line.starts_with([' ', '\t']) && !line.trim().is_empty();
+    let indented = |line: &&str| line.starts_with([' ', '\t']) || line.trim().is_empty();
     let field = |wanted: &str, long: bool| {
         // Not indented: part of the top level.
         let is_field = |line: &str| {
@@ -222,15 +301,19 @@ fn recover(block: &str) -> Option<(String, String)> {
         let mut value = lines.next()?.split_once(':')?.1.trim().to_owned();
         if long {
             // A long text goes on, indented.
-            for line in lines.take_while(indented) {
+            for line in lines.take_while(indented).filter(|l| !l.trim().is_empty()) {
                 value.push(' ');
                 value.push_str(line.trim());
             }
         }
         // `>` and `|` announce a text with rules of its own.
         let read = !value.starts_with(['>', '|']);
-        let value = unquote(value.trim());
-        (read && !value.is_empty()).then(|| value.to_owned())
+        // Quoted, it has escapes: `'it''s'`.
+        let value = match serde_saphyr::from_str::<String>(&value) {
+            Ok(text) if value.starts_with(['"', '\'']) => text,
+            _ => unquote(value.trim()).to_owned(),
+        };
+        (read && !value.is_empty()).then_some(value)
     };
     Some((field("name", false)?, field("description", true)?))
 }
@@ -376,7 +459,58 @@ mod tests {
     }
 
     #[test]
+    fn a_recovered_description_reads_as_yaml_would_have_it() {
+        for (written, want) in [
+            ("'it''s ok'", "it's ok"),
+            (r#""Say \"hi\"""#, r#"Say "hi""#),
+            ("one\n\n  two\n", "one two"),
+        ] {
+            let doc = format!("---\nname: a\ndescription: {written}\nglobs: *.ts\n---\n");
+            let skill = parse(&doc, false).unwrap();
+            assert!(skill.lenient);
+            assert_eq!(skill.description, want);
+        }
+    }
+
+    #[test]
+    fn a_field_given_twice_is_refused() {
+        for twice in [
+            "allowed-tools: Read\nallowed-tools: Bash",
+            "metadata: {a: 1, a: 2}",
+        ] {
+            let doc = format!("---\nname: a\ndescription: b\n{twice}\n---\n");
+            let err = parse(&doc, false).unwrap_err();
+            assert!(err.contains("duplicate"), "{err}");
+        }
+    }
+
+    #[test]
+    fn values_json_cannot_have_cost_nothing() {
+        let big = "123456789012345678901234567890";
+        let doc = format!(
+            "---\nname: a\ndescription: b\nmetadata: {{t: [{big}, .nan], n: {big}, m: .nan}}\nfoo: {big}\nhooks: {{1: x}}\n---\n"
+        );
+        let skill = parse(&doc, true).unwrap();
+        assert_eq!(skill.metadata["n"], big);
+        assert_eq!(skill.metadata["m"], ".nan");
+        assert_eq!(skill.metadata["t"], format!(r#"["{big}",".nan"]"#));
+        assert_eq!(parse(&doc, false).unwrap_err(), r#"unknown field "foo""#);
+    }
+
+    #[test]
     fn allowed_tools_may_have_commas() {
+        let doc = "---\nname: a\ndescription: b\nallowed-tools: ['Read, Grep', Edit]\n---\n";
+        assert_eq!(
+            parse(doc, false).unwrap().allowed_tools,
+            ["Read", "Grep", "Edit"]
+        );
+        assert_eq!(
+            split_tools("Bash(git, Read Edit"),
+            ["Bash(git", "Read", "Edit"]
+        );
+        let doc = "---\nname: a\ndescription: b\nallowed-tools: [Read, {a: 1}]\n---\n";
+        let err = parse(doc, false).unwrap_err();
+        assert!(err.contains("list of texts"), "{err}");
         let doc = "---\nname: a\ndescription: b\nallowed-tools: Read, Grep,Bash(git add:*, x) Edit\n---\n";
         let skill = parse(doc, false).unwrap();
         assert_eq!(

@@ -237,12 +237,14 @@ impl Compiler<'_> {
         } else if yaml.input.is_none() && yaml.turns.is_empty() {
             self.issues.push(format!("{at} has no input"));
         }
-        let turns: Vec<TurnYaml> = match yaml.input {
-            Some(input) => vec![TurnYaml {
-                input,
+        // Without an input too, for the mistakes in what it expects.
+        let turns: Vec<TurnYaml> = if single {
+            vec![TurnYaml {
+                input: yaml.input.unwrap_or_default(),
                 expect: yaml.expect.unwrap_or_default(),
-            }],
-            None => yaml.turns,
+            }]
+        } else {
+            yaml.turns
         };
         let turns: Vec<_> = turns
             .into_iter()
@@ -301,6 +303,10 @@ impl Compiler<'_> {
                 self.issues.push(format!(
                     "{at}: hitl needs triggered: true, with or without tools, or none: true"
                 ));
+            }
+            Some(hitl) if hitl.tools.iter().any(String::is_empty) => {
+                self.issues
+                    .push(format!("{at}: hitl names a tool without a name"));
             }
             Some(hitl) if hitl.none => graders.push(no_approval_requested()),
             Some(hitl) => graders.push(approval_requested(hitl.tools)),

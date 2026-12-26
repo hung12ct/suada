@@ -37,7 +37,9 @@ pub struct Transcript {
     /// that replaced it. What the model said before calling tools is left
     /// out.
     pub final_answer: String,
-    /// The tool calls, in order, those of sub-agents included.
+    /// The tool calls that ran, in order, those of sub-agents included.
+    /// One that was refused is not here: see [`approvals`](Self::approvals)
+    /// for those a person did not allow.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCallRecord>,
     /// The calls that stopped for a person and were not approved, those of
@@ -207,6 +209,9 @@ impl ApprovalOutcome {
 /// hangs must not hang the suite.
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a transcript is while its run goes on.
+const UNFINISHED: &str = "the run did not come to an end";
+
 impl Transcript {
     /// A transcript of a turn that answered `final_answer` and did nothing
     /// else, to test a grader with; set the other fields as needed.
@@ -230,13 +235,18 @@ impl Transcript {
         }
     }
 
-    /// Runs `target` on the input until it ends, or until `deadline`, and
-    /// notes what it does. A run that fails leaves an [`error`](Self::error);
-    /// one that panics leaves what came before, marked as
-    /// [`incomplete`](Self::incomplete).
-    pub(crate) async fn capture(&mut self, target: &dyn Target, deadline: Option<Instant>) {
-        self.incomplete = Some("the run did not come to an end".to_owned());
+    /// Runs `target` on the input until it ends, or for as long as `limit`,
+    /// and notes what it does. A run that fails leaves an
+    /// [`error`](Self::error); one that panics leaves what came before, and
+    /// is [unfinished](Self::is_unfinished).
+    pub(crate) async fn capture(&mut self, target: &dyn Target, limit: Option<Duration>) {
+        if limit == Some(Duration::ZERO) {
+            return self.run_out_of_time();
+        }
+        self.incomplete = Some(UNFINISHED.to_owned());
         let start = Instant::now();
+        // One too far away to express is none.
+        let deadline = limit.and_then(|limit| start.checked_add(limit));
         let key = self.session_key.clone();
         let mut events = target.run(&key, self.input.clone());
         let mut answer = Answer::default();
@@ -262,8 +272,7 @@ impl Transcript {
                     break;
                 }
                 Err(OutOfTime) => {
-                    self.end = End::Timeout;
-                    self.error = Some("the trial ran out of time".to_owned());
+                    self.run_out_of_time();
                     break;
                 }
             }
@@ -281,10 +290,34 @@ impl Transcript {
         }
     }
 
+    fn run_out_of_time(&mut self) {
+        self.end = End::Timeout;
+        self.error = Some("the trial ran out of time".to_owned());
+    }
+
+    /// Whether its run panicked.
+    pub(crate) fn is_unfinished(&self) -> bool {
+        self.incomplete.as_deref() == Some(UNFINISHED)
+    }
+
     /// Takes in one event. Of a sub-agent's, only its tool calls and
     /// approvals.
     fn absorb(&mut self, event: Event, answer: &mut Answer) {
         let own = event.source.is_none();
+        if own
+            && answer.calling
+            && matches!(
+                event.kind,
+                EventKind::Usage(_)
+                    | EventKind::ActionRequired(_)
+                    | EventKind::HitlDenied(_)
+                    | EventKind::HitlTimedOut(_)
+            )
+        {
+            // The response is over. Its call may never get a `ToolCall`
+            // event: a refused one has none.
+            answer.called_tools();
+        }
         let source = event.source;
         let mut approval = |tool: String, args: String, outcome, source: Option<Arc<str>>| {
             self.approvals.push(ApprovalRecord {
@@ -295,7 +328,7 @@ impl Transcript {
         match event.kind {
             EventKind::ToolCall(call) => {
                 if own {
-                    answer.stale = true;
+                    answer.called_tools();
                 }
                 self.tool_calls.push(ToolCallRecord {
                     reused: call.reused,
@@ -312,6 +345,10 @@ impl Transcript {
             }
             _ if !own => {}
             EventKind::Content(c) => answer.append(&c.text),
+            EventKind::ToolCallReady(_) => {
+                answer.stale = true;
+                answer.calling = true;
+            }
             EventKind::Reflected(r) => answer.text = r.text,
             EventKind::Usage(u) => self.usage += u.usage,
             EventKind::RunCost(cost) => {
@@ -378,11 +415,19 @@ struct Answer {
     text: String,
     /// The text so far belongs to a response that called tools.
     stale: bool,
+    /// The response under way calls tools; more text of it may follow.
+    calling: bool,
     /// The run said that it was over.
     ended: bool,
 }
 
 impl Answer {
+    /// A response that called tools is over: its text was no answer.
+    fn called_tools(&mut self) {
+        self.stale = true;
+        self.calling = false;
+    }
+
     fn append(&mut self, text: &str) {
         if std::mem::take(&mut self.stale) {
             self.text.clear();

@@ -149,15 +149,16 @@ impl Judge {
             .collect();
         let max = self.max_evidence.get();
         let share = share(&mut lengths, max);
-        // Rather some calls to read than a few letters of each.
-        let kept = (max / (2 * MIN_SHARE)).max(2);
-        if share < MIN_SHARE && calls.len() > kept {
-            let (first, rest) = calls.split_at(kept.div_ceil(2));
-            let (left_out, last) = rest.split_at(calls.len() - kept);
-            let mut shown = Self::records(first, MIN_SHARE);
-            shown.push(json!({"calls_left_out_here": left_out.len()}));
-            shown.append(&mut Self::records(last, MIN_SHARE));
-            return shown.into();
+        if share < MIN_SHARE {
+            // Rather some calls to read than a few letters of each.
+            let (first, last) = ends(calls, max);
+            let left_out = calls.len() - first.len() - last.len();
+            if left_out > 0 {
+                let mut shown = Self::records(first, MIN_SHARE);
+                shown.push(json!({"calls_left_out_here": left_out}));
+                shown.append(&mut Self::records(last, MIN_SHARE));
+                return shown.into();
+            }
         }
         Self::records(calls, share).into()
     }
@@ -193,6 +194,31 @@ impl From<Judge> for Arc<dyn Grader> {
     fn from(judge: Judge) -> Self {
         Arc::new(judge)
     }
+}
+
+/// The first and the last calls, as many as fit in `max` with their texts
+/// cut to [`MIN_SHARE`], and at least one of each.
+fn ends(calls: &[ToolCallRecord], max: usize) -> (&[ToolCallRecord], &[ToolCallRecord]) {
+    let (mut front, mut back) = (0, calls.len());
+    let mut used = 0;
+    while front < back {
+        let from_front = front <= calls.len() - back;
+        let at = if from_front { front } else { back - 1 };
+        used += calls.get(at).map_or(0, |c| {
+            let result = c.result.as_ref().map_or(0, String::len);
+            c.args.len().min(MIN_SHARE) + result.min(MIN_SHARE)
+        });
+        if used > max && front > 0 && back < calls.len() {
+            break;
+        }
+        if from_front {
+            front += 1;
+        } else {
+            back -= 1;
+        }
+    }
+    let first = calls.get(..front).unwrap_or_default();
+    (first, calls.get(back..).unwrap_or_default())
 }
 
 /// How long each text may be for all to fit in `max`: what short ones

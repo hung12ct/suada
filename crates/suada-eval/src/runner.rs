@@ -151,14 +151,25 @@ where
             .await;
         let failure = match run {
             Ok(result) => result.err(),
-            Err(panic) => Some(panicked(&*panic)),
+            Err(panic) => {
+                let mut why = panicked(&*panic);
+                // The turn it cut off was paid for: it is saved too.
+                if let (Some(hook), Some(last)) = (&self.on_transcript, transcripts.last())
+                    && last.is_unfinished()
+                    && let Err(panic) = catch_unwind(AssertUnwindSafe(|| hook(last)))
+                {
+                    why = format!("{why}; the hook {}", panicked(&*panic));
+                }
+                Some(why)
+            }
         };
         let mut report = grade_trial(task, trial, transcripts, failure).await;
         if let Some(hook) = &self.on_trial
             && let Err(panic) = catch_unwind(AssertUnwindSafe(|| hook(&report)))
         {
             report.outcome = Outcome::Error;
-            report.error = Some(format!("the hook {}", panicked(&*panic)));
+            let hook = format!("the hook {}", panicked(&*panic));
+            report.error = joined(report.error.take(), Some(hook));
         }
         report
     }
@@ -181,9 +192,8 @@ where
         };
         let target =
             built.map_err(|err| format!("no agent: {}", ErrorEvent::message_for(&*err.into())))?;
-        // From here on: the time is the agent's. One too far away to
-        // express is none.
-        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        // From here on, only the agent's own time counts.
+        let mut left = timeout;
         let key = format!("eval-{}-{}-{trial}", self.run_id, task.id);
         for (turn, input) in task.turns.iter().map(|t| &t.input).enumerate() {
             // Filled in where a panic leaves it.
@@ -197,7 +207,8 @@ where
             let Some(transcript) = transcripts.last_mut() else {
                 break; // Not reached: it was just put there.
             };
-            transcript.capture(&target, deadline).await;
+            transcript.capture(&target, left).await;
+            left = left.map(|left| left.saturating_sub(transcript.latency));
             if let Some(hook) = &self.on_transcript {
                 hook(transcript);
             }
@@ -310,8 +321,9 @@ async fn grade_trial(
         }
     }
     for (turn, transcript) in task.turns.iter().zip(transcripts) {
-        // Of half a record nobody, least a paid judge, is asked.
-        let grades = if transcript.incomplete.is_none() {
+        // When the trial or the record is broken nobody, least a paid
+        // judge, is asked: the outcome is known.
+        let grades = if report.error.is_none() && transcript.incomplete.is_none() {
             join_all(turn.graders.iter().map(|g| grade(&**g, &transcript))).await
         } else {
             Vec::new()
@@ -327,7 +339,7 @@ async fn grade_trial(
             final_answer: transcript.final_answer,
             tool_calls: transcript.tool_calls,
             grades,
-            error: transcript.incomplete.or(transcript.error),
+            error: joined(transcript.error, transcript.incomplete),
         });
     }
     if report.error.is_some() {
@@ -339,6 +351,14 @@ async fn grade_trial(
         report.outcome = every(&report.turns.iter().map(|t| t.outcome));
     }
     report
+}
+
+/// Both reasons, if there are two.
+fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (first, second) => first.or(second),
+    }
 }
 
 async fn grade(grader: &dyn Grader, transcript: &Transcript) -> Grade {
@@ -392,7 +412,8 @@ fn graded(grades: &[Grade], policy: PassPolicy) -> Outcome {
         return Outcome::Inconclusive;
     };
     let mean = decided().map(|g| g.score).sum::<f64>() / f64::from(count);
-    if policy.min_score.is_none_or(|min| mean >= min) {
+    // The mean of three scores of 0.7 is a little less than 0.7.
+    if policy.min_score.is_none_or(|min| mean + 1e-9 >= min) {
         Outcome::Passed
     } else {
         Outcome::Failed

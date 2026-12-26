@@ -49,6 +49,9 @@ pub(crate) trait Sink: Send {
 
     /// The reply so far was not the last after all: the run goes on.
     fn reply_superseded(&mut self) {}
+
+    /// The reply just received calls tools, whether or not any will run.
+    fn reply_called_tools(&mut self) {}
 }
 
 /// Shows every event to the agent's event hooks before passing it on. An
@@ -93,6 +96,10 @@ impl<S: Sink> Sink for Observed<'_, S> {
 
     fn reply_superseded(&mut self) {
         self.sink.reply_superseded();
+    }
+
+    fn reply_called_tools(&mut self) {
+        self.sink.reply_called_tools();
     }
 }
 
@@ -526,15 +533,9 @@ impl AnswerSink {
                 self.stale = false;
             }
             EventKind::Content(c) => self.append(&c.text),
-            EventKind::ToolCall(_) => self.called_tools(),
             EventKind::Reflected(r) => self.text = r.text,
             _ => {}
         }
-    }
-
-    /// The response called tools: its text was not the answer.
-    pub(crate) const fn called_tools(&mut self) {
-        self.stale = true;
     }
 
     /// Adds a piece of the response under way.
@@ -564,6 +565,12 @@ impl Sink for AnswerSink {
         if !answer.is_empty() {
             self.superseded = Some(answer);
         }
+    }
+
+    /// Its text was not the answer. Not told by the `ToolCall` event: a
+    /// call that is denied, or of a tool that does not exist, has none.
+    fn reply_called_tools(&mut self) {
+        self.stale = true;
     }
 }
 

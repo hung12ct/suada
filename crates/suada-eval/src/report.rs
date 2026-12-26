@@ -260,7 +260,11 @@ impl TaskReport {
             }
             for turn in &trial.turns {
                 let at = format!("trial {n} turn {}", turn.turn_index);
-                if let (Outcome::Error, Some(error)) = (turn.outcome, &turn.error) {
+                // Whatever the graders say, unless it is that already.
+                if let Some(error) = &turn.error
+                    && turn.outcome != Outcome::Passed
+                    && !turn.grades.iter().any(|g| g.reason == *error)
+                {
                     lines.push(format!("{at}: {error}"));
                 }
                 for grade in &turn.grades {

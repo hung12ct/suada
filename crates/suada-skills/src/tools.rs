@@ -152,12 +152,20 @@ fn unknown_skill(skills: &SkillSet, trust: Trust, name: &str) -> String {
     format!("no skill {name:?}; there are: {}", names.join(", "))
 }
 
-/// `text` unable to open or close the elements around it, in any spelling
-/// a model could take for them (`</ Skill>`).
+/// `text` unable to open or close the elements around it, in the spellings
+/// a model is likely to take for them (`</ Skill>`).
 fn framed(text: &str) -> Cow<'_, str> {
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(
+                c,
+                '/' | '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'
+            )
+    };
     let is_tag = |at: usize| {
-        let rest = text.get(at + 1..).unwrap_or_default().trim_start();
-        let name = rest.strip_prefix('/').unwrap_or(rest).trim_start();
+        let name = text.get(at + 1..).unwrap_or_default();
+        let name = name.trim_start_matches(unseen);
         name.get(..5)
             .is_some_and(|n| n.eq_ignore_ascii_case("skill"))
     };

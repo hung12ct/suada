@@ -11,7 +11,7 @@ use futures_util::{StreamExt as _, stream};
 use crate::Error;
 use crate::frontmatter;
 use crate::set::{CATALOG_CLOSE, CATALOG_OPEN, Entry, SkillSet, catalog_entry};
-use crate::skill::{Skill, SkipReason, Skipped, Trust};
+use crate::skill::{Skill, SkipReason, Skipped, Trust, misleads};
 use crate::source::{Listing, SkillSource};
 
 /// The file that makes a directory a skill, in exactly this case.
@@ -200,9 +200,9 @@ impl Loader {
             unreadable,
         } = source.list().await.map_err(Error::List)?;
         // A line break in a name would let it pose as text of ours.
-        let odd = files.extract_if(.., |path| path.contains(char::is_control));
+        let odd = files.extract_if(.., |path| path.contains(misleads));
         for path in odd {
-            let why = std::io::Error::other("its name has a control character");
+            let why = std::io::Error::other("its name has control characters");
             self.skip(path, SkipReason::Unreadable(why));
         }
         files.sort_unstable();

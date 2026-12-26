@@ -173,6 +173,7 @@ fn checks_that_accept_anything_are_refused() {
         ),
         ("answer: { regex: '' }", "answer checks nothing"),
         ("hitl: { none: true, tools: [x] }", "hitl needs"),
+        ("hitl: { triggered: true, tools: [''] }", "without a name"),
         ("judge: { rubrics: [a, ' '] }", "or an empty one"),
     ] {
         let text = format!(
@@ -211,4 +212,6 @@ fn one_mistake_is_one_complaint() {
     let got = issues(judged);
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].contains("judge needs a model"));
+    let without_input = "suite: { name: s, tasks: [{ id: a, expect: { no_error: true } }] }";
+    assert_eq!(issues(without_input), ["task \"a\" has no input"]);
 }

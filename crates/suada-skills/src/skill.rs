@@ -79,6 +79,13 @@ impl Skill {
     }
 }
 
+/// Whether `c` can make text look other than it is: it breaks the line,
+/// drives a terminal, or changes the reading direction.
+pub(crate) fn misleads(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// A skill, or files of one, left out of a set, and why.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -100,7 +107,7 @@ impl fmt::Display for Skipped {
         // A file name or a name in a skill could otherwise forge a line of
         // the log, or drive the terminal it is read in.
         for c in line.chars() {
-            if c.is_control() {
+            if misleads(c) {
                 write!(f, "{}", c.escape_default())?;
             } else {
                 f.write_char(c)?;

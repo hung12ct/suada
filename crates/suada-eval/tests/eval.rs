@@ -1249,11 +1249,11 @@ async fn evidence_of_very_many_calls_stays_within_bounds() {
     let made: Vec<_> = args.iter().map(|a| ("t", a.as_str())).collect();
     grade(&judge, &calls(&made)).await;
     let shown: serde_json::Value = serde_json::from_str(&shown.lock().unwrap()).unwrap();
-    // 600 / 128 = 4 calls, two from each end.
+    // 600 / 64 = 9 calls, from both ends in turn.
     let shown = shown["tool_calls"].as_array().unwrap();
-    assert_eq!(shown.len(), 5);
-    assert_eq!(shown[2]["calls_left_out_here"], 196);
-    assert!(shown[4]["arguments"].as_str().unwrap().ends_with("0199"));
+    assert_eq!(shown.len(), 10);
+    assert_eq!(shown[5]["calls_left_out_here"], 191);
+    assert!(shown[9]["arguments"].as_str().unwrap().ends_with("0199"));
 }
 
 /// Never pending, so a timer beside it never runs.
@@ -1445,4 +1445,179 @@ async fn a_subset_of_fields_is_of_an_object() {
             want
         );
     }
+}
+
+/// Such a call has no `tool_call` event.
+#[tokio::test]
+async fn text_before_a_refused_call_is_no_answer() {
+    let build = |_| async {
+        let call = ToolCall::new("c", "no_such_tool", "{}");
+        let first = Reply::deltas([
+            Delta::Text("I will refund".into()),
+            Delta::ToolCall(call),
+            Delta::Text(" it now. ".into()),
+            Delta::Usage(TokenUsage::new(1, 1)),
+        ]);
+        Ok::<_, Infallible>(agent([first, Reply::text("Sorry, no.")]))
+    };
+    let suite = one([contains(["refund"]), equals("Sorry, no.")]);
+    let report = Runner::new(build).run(&suite).await.unwrap();
+    let turn = &report.tasks[0].trials[0].turns[0];
+    assert_eq!(turn.final_answer, "Sorry, no.");
+    assert_eq!(turn.outcome, Outcome::Failed);
+}
+
+/// Answers at once; its history takes its time.
+struct SlowHistory;
+
+impl Target for SlowHistory {
+    fn run(&self, _: &str, _: Message) -> BoxStream<'_, Event> {
+        let call = ToolCallEvent {
+            id: "1".into(),
+            name: "t".into(),
+            args: "{}".into(),
+            reused: false,
+        };
+        stream::iter([event(call), event(text("a")), event(DoneEvent {})]).boxed()
+    }
+
+    fn history<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Vec<Message>>, BoxError>> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            Ok(None)
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_agents_own_time_counts() {
+    let turn = || Turn::new(Message::user("q"), [contains(["a"])]);
+    let suite = Suite::new("s", [Task::new("t", [turn(), turn()])]);
+    let suite = suite.with_timeout(Duration::from_secs(10));
+    let runner = Runner::new(|_| async { Ok::<_, Infallible>(SlowHistory) });
+    let report = runner.run(&suite).await.unwrap();
+    assert!(report.passed(), "{}", report.failures());
+
+    // All turns together: 6 s and 6 s are more than 10.
+    let slow = |_| async {
+        let reply = || {
+            Reply::func(|_| {
+                stream::once(async {
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    Ok(Delta::Text("a".into()))
+                })
+                .boxed()
+            })
+        };
+        Ok::<_, Infallible>(agent([reply(), reply()]))
+    };
+    let report = Runner::new(slow).run(&suite).await.unwrap();
+    let trial = &report.tasks[0].trials[0];
+    assert_eq!(trial.terminated_by, Some(End::Timeout));
+    assert_eq!(trial.latency, Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn scores_of_exactly_the_minimum_are_enough() {
+    let score = || fixed(Grade::fail("so-so").with_score(0.7));
+    let policy = PassPolicy {
+        min_score: Some(0.7),
+        ..PassPolicy::default()
+    };
+    let task = Task::single("t", "q", [score(), score(), score()]).with_policy(policy);
+    assert!(answering(&Suite::new("s", [task]), "a").await.passed());
+}
+
+#[tokio::test]
+async fn evidence_a_little_over_the_limit_loses_little() {
+    let shown = Arc::new(Mutex::new(String::new()));
+    let sink = Arc::clone(&shown);
+    let llm = ScriptedProvider::new([]).with_default(Reply::func(move |request| {
+        sink.lock()
+            .unwrap()
+            .clone_from(&request.messages[1].content);
+        says(r#"{"reasoning":"r","score":0,"verdict":"fail"}"#)
+    }));
+    let judge = Judge::new(Arc::new(llm), ["?"])
+        .with_samples(n(1))
+        .with_tool_calls(true)
+        .with_max_evidence(NonZeroUsize::new(610).unwrap());
+    // 62 bytes each: nine fit in 610, not only 610 / 128.
+    let mut t = calls(&[("t", "{}"); 10]);
+    for call in &mut t.tool_calls {
+        call.result = Some("r".repeat(60));
+    }
+    grade(&judge, &t).await;
+    let shown: serde_json::Value = serde_json::from_str(&shown.lock().unwrap()).unwrap();
+    let shown = shown["tool_calls"].as_array().unwrap();
+    assert_eq!(shown.len(), 10);
+    assert_eq!(shown[5]["calls_left_out_here"], 1);
+}
+
+#[tokio::test]
+async fn a_report_gives_every_cause() {
+    let down = |_| async { Ok::<_, Infallible>(agent([Reply::fail(|| broken("bad key"))])) };
+    let suite = one([contains(["Paris"])]);
+    let failures = Runner::new(down).run(&suite).await.unwrap().failures();
+    assert!(
+        failures.contains("bad key") && failures.contains("Paris"),
+        "{failures}"
+    );
+    // Said once, when a grader says it.
+    let failures = Runner::new(down)
+        .run(&one([completed()]))
+        .await
+        .unwrap()
+        .failures();
+    assert_eq!(failures.matches("bad key").count(), 1, "{failures}");
+
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&saved);
+    let runner = Runner::new(|_| async { Ok::<_, Infallible>(Lingers { panics: true }) })
+        .on_transcript(move |t| sink.lock().unwrap().push(t.usage.total_tokens))
+        .on_trial(|_| panic!("mine"));
+    let failures = runner.run(&suite).await.unwrap().failures();
+    assert!(
+        failures.contains("panicked: bug; the hook panicked: mine"),
+        "{failures}"
+    );
+    assert_eq!(*saved.lock().unwrap(), [100]);
+
+    let both = Canned {
+        events: vec![
+            event(ToolCallEvent::default()),
+            event(ErrorEvent {
+                message: "model down".into(),
+                ..ErrorEvent::default()
+            }),
+        ],
+        history: Err("db down"),
+    };
+    let (_, report) = capture(both).await;
+    let failures = report.failures();
+    assert!(
+        failures.contains("model down; reading the tool results: db down"),
+        "{failures}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_time_left_nothing_is_run() {
+    struct Untouched;
+    impl Target for Untouched {
+        fn run(&self, _: &str, _: Message) -> BoxStream<'_, Event> {
+            panic!("it ran")
+        }
+
+        fn history<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Vec<Message>>, BoxError>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+    let suite = one([contains(["a"])]).with_timeout(Duration::ZERO);
+    let runner = Runner::new(|_| async { Ok::<_, Infallible>(Untouched) });
+    let report = runner.run(&suite).await.unwrap();
+    assert_eq!(report.tasks[0].outcome, Outcome::Failed);
 }

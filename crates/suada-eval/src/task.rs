@@ -173,6 +173,8 @@ impl Task {
     /// is a turn, which expects the tool calls that followed, in order and
     /// with their exact arguments, and an answer containing the one given.
     /// Loosen it by hand: a model seldom words an answer the same twice.
+    /// Take out calls that were refused, too: a transcript has only those
+    /// that ran.
     pub fn from_history(id: impl Into<String>, history: &[Message]) -> Self {
         let mut turns = Vec::new();
         // What comes before the first user message is in no turn.

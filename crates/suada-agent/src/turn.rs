@@ -666,6 +666,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 self.sink.reply_superseded();
                 continue;
             }
+            self.sink.reply_called_tools();
             let ran = self.run_tools(history, reply, &mut dispatch).await?;
             tool_calls = tool_calls.saturating_add(u32::try_from(ran).unwrap_or(u32::MAX));
             spent = self

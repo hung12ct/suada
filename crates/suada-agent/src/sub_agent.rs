@@ -228,7 +228,6 @@ impl Relay<'_> {
             // A nested worker's text arrives tagged and never gets here.
             EventKind::Content(c) => self.answer.append(&c.text),
             EventKind::Reflected(_) => self.answer.absorb(kind.clone()),
-            EventKind::ToolCall(_) => self.answer.called_tools(),
             EventKind::HitlDenied(e) => self.blocked = Some(Blocked::Denied(e.tool.clone())),
             EventKind::HitlTimedOut(e) => {
                 self.blocked = Some(Blocked::TimedOut(e.tool.clone(), e.timeout));
@@ -261,6 +260,10 @@ impl Sink for Relay<'_> {
 
     fn reply_superseded(&mut self) {
         self.answer.reply_superseded();
+    }
+
+    fn reply_called_tools(&mut self) {
+        self.answer.reply_called_tools();
     }
 }
 
