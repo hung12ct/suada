@@ -26,6 +26,7 @@ opentelemetry = { workspace = true, features = ["trace"] }
 opentelemetry_sdk = { workspace = true, features = ["testing", "trace"] }
 suada-agent.workspace = true
 suada-auditlog.workspace = true
+suada-builtin-tools = { workspace = true, features = ["http-request", "web-search"] }
 suada-core.workspace = true
 suada-eval = { workspace = true, features = ["yaml"] }
 suada-history = { workspace = true, features = ["file", "mysql"] }

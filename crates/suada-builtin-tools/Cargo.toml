@@ -1,0 +1,62 @@
+[package]
+name = "suada-builtin-tools"
+description = "Ready-made tools for suada agents: HTTP requests, web pages, files and web search, behind an SSRF guard and a file sandbox."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["rustls"]
+# `FileRead`: text files below one directory.
+file-read = ["dep:cap-std", "dep:rustix", "tokio/fs", "tokio/io-util", "tokio/rt"]
+# `HttpRequest`: calls to JSON APIs and webhooks.
+http-request = ["_net"]
+# `ReadUrl`: the text of a web page.
+read-url = ["_net", "dep:html5gum", "tokio/rt"]
+# `WebSearch`, and `Tavily` to search with.
+web-search = ["_http"]
+# One of the two is needed for `https` URLs. TLS through rustls (aws-lc-rs crypto, platform certificate verifier).
+rustls = ["reqwest?/rustls"]
+# TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+native-tls = ["reqwest?/native-tls"]
+# Internal: the HTTP client, and its guard for the URLs a model gives.
+_http = ["dep:flate2", "dep:reqwest"]
+_net = ["_http", "dep:encoding_rs", "dep:url", "tokio/net"]
+
+[dependencies]
+suada-core.workspace = true
+suada-tools.workspace = true
+cap-std = { workspace = true, optional = true }
+encoding_rs = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+html5gum = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url = { workspace = true, optional = true }
+
+# For opening a file without waiting on it, should it be a pipe.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"], optional = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "tokio"] }
+flate2.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

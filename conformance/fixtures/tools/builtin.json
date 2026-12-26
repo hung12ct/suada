@@ -1,0 +1,269 @@
+{
+  "name": "builtin",
+  "kind": "tools.builtin",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "http_request": [
+      {
+        "name": "get",
+        "args": "{\"url\":\"{server}/items?a=1&b=x%20y\"}",
+        "got": [
+          {
+            "method": "GET",
+            "uri": "/items?a=1&b=x%20y",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\":true}",
+          "final_url": "{server}/items?a=1&b=x%20y",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "head",
+        "args": "{\"url\":\"{server}/items\",\"method\":\"HEAD\"}",
+        "got": [
+          {
+            "method": "HEAD",
+            "uri": "/items",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "",
+          "final_url": "{server}/items",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "post",
+        "args": "{\"url\":\"{server}/items\",\"method\":\"post\",\"headers\":{\"Content-Type\":\"application/json\",\"X-Key\":\"k\"},\"body\":\"{\\\"n\\\":1}\"}",
+        "got": [
+          {
+            "method": "POST",
+            "uri": "/items",
+            "content_type": "application/json",
+            "x_key": "k",
+            "body": "{\"n\":1}"
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\":true}",
+          "final_url": "{server}/items",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "delete",
+        "args": "{\"url\":\"{server}/items/7\",\"method\":\"DELETE\"}",
+        "got": [
+          {
+            "method": "DELETE",
+            "uri": "/items/7",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\":true}",
+          "final_url": "{server}/items/7",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "error status",
+        "args": "{\"url\":\"{server}/missing\"}",
+        "got": [
+          {
+            "method": "GET",
+            "uri": "/missing",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"error\":1}",
+          "final_url": "{server}/missing",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 404,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "redirect",
+        "args": "{\"url\":\"{server}/moved\"}",
+        "got": [
+          {
+            "method": "GET",
+            "uri": "/moved",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          },
+          {
+            "method": "GET",
+            "uri": "/items",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\":true}",
+          "final_url": "{server}/items",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "truncated",
+        "args": "{\"url\":\"{server}/items\"}",
+        "max_bytes": 5,
+        "got": [
+          {
+            "method": "GET",
+            "uri": "/items",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\"",
+          "final_url": "{server}/items",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": true
+        },
+        "failed": false
+      },
+      {
+        "name": "at the limit",
+        "args": "{\"url\":\"{server}/items\"}",
+        "max_bytes": 11,
+        "got": [
+          {
+            "method": "GET",
+            "uri": "/items",
+            "content_type": "",
+            "x_key": "",
+            "body": ""
+          }
+        ],
+        "answer": {
+          "body": "{\"ok\":true}",
+          "final_url": "{server}/items",
+          "headers": {
+            "Content-Type": "application/json",
+            "X-Id": "7"
+          },
+          "status": 200,
+          "truncated": false
+        },
+        "failed": false
+      },
+      {
+        "name": "method",
+        "args": "{\"url\":\"{server}/items\",\"method\":\"TRACE\"}",
+        "got": [],
+        "failed": true
+      },
+      {
+        "name": "scheme",
+        "args": "{\"url\":\"ftp://127.0.0.1/x\"}",
+        "got": [],
+        "failed": true
+      },
+      {
+        "name": "host not listed",
+        "args": "{\"url\":\"http://127.0.0.2/\"}",
+        "got": [],
+        "failed": true
+      }
+    ],
+    "web_search": [
+      {
+        "name": "answer and sources",
+        "args": "{\"query\":\"rust\"}",
+        "response": "{\"answer\":\"A language.\",\"results\":[{\"title\":\"Rust\",\"url\":\"https://rust-lang.org\",\"content\":\"A language.\",\"score\":0.9},{\"title\":\"Crates\",\"url\":\"https://crates.io\",\"content\":\"Packages.\\nMany.\",\"score\":0.8}]}",
+        "request": {
+          "include_answer": true,
+          "max_results": 5,
+          "query": "rust",
+          "search_depth": "basic",
+          "topic": "general"
+        },
+        "result": "Summary: A language.\n\nTop sources:\n[1] Rust (https://rust-lang.org):\nA language.\n\n[2] Crates (https://crates.io):\nPackages.\nMany.\n\n"
+      },
+      {
+        "name": "news",
+        "args": "{\"query\":\"rust\",\"topic\":\"news\"}",
+        "response": "{\"answer\":null,\"results\":[{\"title\":\"Rust\",\"url\":\"https://rust-lang.org\",\"content\":\"A language.\",\"score\":0.9},{\"title\":\"Crates\",\"url\":\"https://crates.io\",\"content\":\"Packages.\\nMany.\",\"score\":0.8}]}",
+        "request": {
+          "include_answer": true,
+          "max_results": 5,
+          "query": "rust",
+          "search_depth": "basic",
+          "topic": "news"
+        },
+        "result": "Top sources:\n[1] Rust (https://rust-lang.org):\nA language.\n\n[2] Crates (https://crates.io):\nPackages.\nMany.\n\n"
+      },
+      {
+        "name": "nothing",
+        "args": "{\"query\":\"zzz\"}",
+        "response": "{\"answer\":\"\",\"results\":[]}",
+        "request": {
+          "include_answer": true,
+          "max_results": 5,
+          "query": "zzz",
+          "search_depth": "basic",
+          "topic": "general"
+        },
+        "result": "No results found for the query."
+      }
+    ]
+  }
+}

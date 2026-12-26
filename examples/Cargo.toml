@@ -19,7 +19,7 @@ futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-suada = { path = "../crates/suada", features = ["auditlog", "eval-yaml", "fake", "file", "gemini", "mcp", "openai", "skills", "telemetry-http"] }
+suada = { path = "../crates/suada", features = ["auditlog", "eval-yaml", "fake", "file", "file-read", "gemini", "http-request", "mcp", "openai", "read-url", "skills", "telemetry-http", "web-search"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true, features = ["fmt"] }
 
@@ -70,6 +70,10 @@ path = "skills.rs"
 [[example]]
 name = "eval"
 path = "eval.rs"
+
+[[example]]
+name = "builtin_tools"
+path = "builtin_tools.rs"
 
 [lints]
 workspace = true

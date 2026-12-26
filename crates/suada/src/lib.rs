@@ -13,7 +13,8 @@
 //! `telemetry-http`, `telemetry-grpc`), and a signed audit trail `auditlog`
 //! (features `auditlog`, `auditlog-http`, `auditlog-grpc`). Instructions a
 //! model loads on demand are `skills` (feature `skills`), and test suites
-//! for agents `eval` (features `eval`, `eval-yaml`).
+//! for agents `eval` (features `eval`, `eval-yaml`). Ready-made tools are
+//! `builtin` (features `http-request`, `read-url`, `file-read`, `web-search`).
 //!
 //! The types most programs name are in [`prelude`]. See `PLAN.md` in the
 //! repository for the roadmap, and `examples/` for runnable programs.
@@ -51,6 +52,13 @@ pub use suada_tools as tools;
 pub use suada_anthropic as anthropic;
 #[cfg(feature = "auditlog")]
 pub use suada_auditlog as auditlog;
+#[cfg(any(
+    feature = "file-read",
+    feature = "http-request",
+    feature = "read-url",
+    feature = "web-search"
+))]
+pub use suada_builtin_tools as builtin;
 #[cfg(feature = "eval")]
 pub use suada_eval as eval;
 #[cfg(feature = "gemini")]

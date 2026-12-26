@@ -40,6 +40,12 @@ skills = ["dep:suada-skills"]
 # Evaluation of agents, as `suada::eval`; `eval-yaml` reads suites from YAML.
 eval = ["dep:suada-eval"]
 eval-yaml = ["eval", "suada-eval/yaml"]
+# Ready-made tools, as `suada::builtin`: HTTP requests, web pages, text files,
+# web search.
+http-request = ["dep:suada-builtin-tools", "suada-builtin-tools/http-request"]
+read-url = ["dep:suada-builtin-tools", "suada-builtin-tools/read-url"]
+file-read = ["dep:suada-builtin-tools", "suada-builtin-tools/file-read"]
+web-search = ["dep:suada-builtin-tools", "suada-builtin-tools/web-search"]
 # Sessions as JSON files in a directory: `suada::history::FileSessions`.
 file = ["suada-history/file"]
 # Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
@@ -60,6 +66,7 @@ suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
 suada-auditlog = { workspace = true, optional = true }
+suada-builtin-tools = { workspace = true, optional = true }
 suada-eval = { workspace = true, optional = true }
 suada-gemini = { workspace = true, optional = true }
 suada-mcp = { workspace = true, optional = true }

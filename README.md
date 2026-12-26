@@ -13,7 +13,8 @@ implementation with recorded fixtures.
 **Status:** early development, not yet published. The agent loop, three
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
 complete, and so are the MCP client, sub-agents, background tasks, telemetry, the
-audit trail, skills, the tool cache and evaluation; built-in tools are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+audit trail, skills, the tool cache, evaluation and the first built-in tools; a demo and a
+release are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -37,6 +38,10 @@ audit trail, skills, the tool cache and evaluation; built-in tools are next. See
 - **Skills.** Instructions in the Agent Skills format (feature `skills`): the prompt lists
   them, the model reads one when a task needs it, and those from a source you do not
   trust only after a person approves.
+- **Built-in tools.** HTTP requests, web pages as text, text files and web search, each
+  behind its feature (`http-request`, `read-url`, `file-read`, `web-search`). Requests
+  reach the public internet or the hosts you name, never your private network by
+  accident, and files stay below one directory.
 - **MCP.** Tools of Model Context Protocol servers (feature `mcp`), over stdio or
   streamable HTTP, with approval by default and bounds on what a server can send.
 - **Observability.** `tracing` spans with the OpenTelemetry GenAI attributes for runs,
@@ -113,6 +118,7 @@ cargo run -p suada-examples --example telemetry
 cargo run -p suada-examples --example auditlog
 cargo run -p suada-examples --example skills
 cargo run -p suada-examples --example eval
+cargo run -p suada-examples --example builtin_tools
 ```
 
 ## Crates
@@ -130,6 +136,7 @@ cargo run -p suada-examples --example eval
 | `suada-gemini` | The Gemini provider, on the Gemini API or Vertex AI, its embedder and transcriber |
 | `suada-history` | Session stores: in memory, files, MySQL, Postgres, SQLite |
 | `suada-memory` | Memory-note stores |
+| `suada-builtin-tools` | HTTP requests, web pages, files and web search as tools |
 | `suada-skills` | Agent Skills: loading, the prompt catalog, the reading tools |
 | `suada-eval` | Test suites for agents: graders, judge, reports |
 | `suada-telemetry` | OpenTelemetry export and metrics |

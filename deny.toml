@@ -22,6 +22,9 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Permissive too, but asked for by one crate: Windows calls under cap-std
+# (`file_read`).
+exceptions = [{ allow = ["Apache-2.0 WITH LLVM-exception"], crate = "winx" }]
 
 [bans]
 multiple-versions = "warn"

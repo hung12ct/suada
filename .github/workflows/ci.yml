@@ -68,6 +68,12 @@ jobs:
           done
       - name: Check evaluation without YAML
         run: cargo clippy -p suada-eval --all-targets
+      - name: Check each built-in tool alone
+        run: |
+          cargo clippy -p suada-builtin-tools --all-targets
+          for feature in file-read http-request read-url web-search; do
+            cargo clippy -p suada-builtin-tools --features "$feature" --all-targets
+          done
       - run: cargo nextest run --workspace --all-features
       - run: cargo test --workspace --doc --all-features
       # Every example drives a scripted model, so each runs offline.
