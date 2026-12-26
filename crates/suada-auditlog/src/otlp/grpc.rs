@@ -105,7 +105,11 @@ impl Grpc {
 fn client(endpoint: &Endpoint, gzip: bool) -> LogsServiceClient<Channel> {
     let client = LogsServiceClient::new(endpoint.connect_lazy());
     if gzip {
-        client.send_compressed(CompressionEncoding::Gzip)
+        // Collectors answer in kind, and tonic refuses a compressed answer
+        // it was not told to expect: a stored record would read as lost.
+        client
+            .send_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Gzip)
     } else {
         client
     }

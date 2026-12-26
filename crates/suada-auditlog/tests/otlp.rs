@@ -111,7 +111,22 @@ async fn collector(protocol: OtlpProtocol, answers: &[Answer]) -> (Collector, St
     let state = collector.clone();
     if protocol == OtlpProtocol::Grpc {
         let service = LogsServiceServer::new(state).accept_compressed(CompressionEncoding::Gzip);
+        // As a grpc-go server, the usual collector, does: an answer to a
+        // compressed request is compressed, whatever the client says it
+        // can read.
+        let service = service.send_compressed(CompressionEncoding::Gzip);
         let router = tonic::service::Routes::new(service).into_axum_router();
+        let router = router.layer(axum::middleware::map_request(
+            async |mut request: axum::extract::Request| {
+                let headers = request.headers_mut();
+                if let Some(encoding) = headers.get("grpc-encoding").cloned() {
+                    headers.insert("grpc-accept-encoding", encoding);
+                } else {
+                    headers.remove("grpc-accept-encoding");
+                }
+                request
+            },
+        ));
         tokio::spawn(async move { axum::serve(listener, router).await });
         return (collector, url);
     }
