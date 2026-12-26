@@ -38,7 +38,8 @@
 //! the run ends: what providers billed, or else an estimate at the
 //! agent's [`ModelPricing`] ([`AgentBuilder::pricing`]). A
 //! [`BudgetTracker`] ([`AgentBuilder::budget`]) adds each session's spend
-//! up and stops its runs at a token or dollar limit.
+//! up, stops its runs at a token or dollar limit, and renders them for a
+//! Prometheus scrape ([`BudgetTracker::openmetrics`]).
 //!
 //! Tool calls can be gated: a [`PermissionPolicy`] (such as
 //! [`PermissionRules`]) lets a call run, refuses it or asks first; an
@@ -56,6 +57,9 @@
 //! ([`AgentError::HookRejected`]), an [`EventHook`] sees every event
 //! (those a stream filters out too), a [`ToolResultHook`] can rewrite,
 //! veto or recover a tool's outcome, and a [`RetryHook`] sees each retry.
+//! A [`VerdictHook`] hears who allowed or refused what: rulings of the
+//! policy, of humans, and of the hooks, workers' included; it is what the
+//! `suada-auditlog` crate records an audit trail with.
 //! Long-term memory notes from a [`NoteStore`](suada_core::memory::NoteStore)
 //! join the system prompt ([`AgentBuilder::memory`]), and a
 //! [`Consolidator`] curates them after a run in the background
@@ -70,47 +74,70 @@
 //! tools to start, check, steer and cancel them.
 //!
 //! Work is traced with [`tracing`](https://docs.rs/tracing) spans, at the
-//! `INFO` level, which allocate nothing without a subscriber:
+//! `INFO` level, which allocate nothing without a subscriber. Their fields
+//! are the OpenTelemetry `GenAI` attributes, with suada's own under
+//! `suada.`; `otel.name`, `otel.kind` and `otel.status_description` tell
+//! the `tracing-opentelemetry` layer the exported span's name, kind and
+//! error. A field without a value is absent.
 //!
-//! - `agent.run`: `session_key`, `kind`, `last_iteration` (of its last
-//!   model call; absent when it made none), `outcome`, `error`. The
-//!   outcome is `done`, `approval_pending` (stopped for a deferred
-//!   approval, not an error), `max_iterations`, `tool_call_cap`,
-//!   `loop_detected`, `budget_exhausted`, `hook_rejected`, `llm_error` or
-//!   `error`. A run is a child of the span it was asked in, wherever its
-//!   stream is polled.
-//! - `agent.llm_call`, one per attempt the agent makes (a provider's own
-//!   HTTP retries are inside it): `iteration`, `attempt`, `source` (a
-//!   critique round, or `compaction`), `model` when priced, then what the
-//!   provider reported of `input_tokens`, `output_tokens`,
-//!   `cache_read_tokens`, `cache_write_tokens` and `cost_usd`, `outcome`
-//!   (`ok`, `error`), `error`. A run's are its children, its compactor's
-//!   included; those of [`generate_json`] and [`generate_typed`] have only
-//!   `attempt` and the results, under the caller's span, and a reply that
-//!   does not decode is an `error`. In a stream, the time the consumer
-//!   takes over an event counts in the call it came from.
-//! - `agent.tool_call`, under the run, one per call started: `iteration`,
-//!   `tool`, `call_id`, `speculative`, `outcome` (`ok`, `degraded` or
-//!   `error`, before any result hook; arguments that are not JSON are an
-//!   `error`), `error`. A call refused, denied, deferred or dropped before
-//!   it starts has none.
+//! - Every span has `gen_ai.conversation.id`, the session the user is on,
+//!   and those of a run `gen_ai.agent.name`
+//!   ([`AgentBuilder::name`], or the worker's name). One whose work ended
+//!   has `suada.outcome`, and one that failed `error.type` too.
+//! - `agent.run` (`invoke_agent {agent}`): `gen_ai.agent.invocation.root`
+//!   unless it is a worker's, `suada.run.kind`,
+//!   `suada.run.last_iteration` (of its last model call),
+//!   `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and
+//!   `suada.cost_usd` (its own calls', without its workers'). The outcome
+//!   is `done`, `approval_pending` (stopped for a deferred approval, not
+//!   an error), `max_iterations`, `tool_call_cap`, `loop_detected`,
+//!   `budget_exhausted`, `hook_rejected`, `llm_error` or `error`. A run is
+//!   a child of the span it was asked in, wherever its stream is polled.
+//! - `agent.llm_call` (`chat {model}`), one per attempt the agent makes (a
+//!   provider's own HTTP retries are inside it): `gen_ai.provider.name`,
+//!   `gen_ai.request.model`, `gen_ai.request.max_tokens`,
+//!   `gen_ai.output.type`, `suada.iteration`, `suada.attempt`,
+//!   `suada.source` (a critique round, `compaction` or `profile`), then
+//!   what the provider reported of `gen_ai.usage.input_tokens`,
+//!   `.output_tokens`, `.cache_read.input_tokens` and
+//!   `.cache_write.input_tokens`, and `suada.cost_usd` when billed or
+//!   priced. The outcome is `ok` or `error`; `error.type` is the HTTP
+//!   status or a kind such as `transport`. A run's are its children, its
+//!   compactor's included; those of [`generate_json`] and
+//!   [`generate_typed`] are under the caller's span and have no agent or
+//!   conversation, and a reply that does not decode is an `error`. In a
+//!   stream, the time the consumer takes over an event counts in the call
+//!   it came from.
+//! - `agent.tool_call` (`execute_tool {tool}`), under the run, one per
+//!   call started: `gen_ai.tool.name`, `gen_ai.tool.call.id`,
+//!   `suada.iteration`, `suada.tool.speculative`. The outcome is `ok`,
+//!   `degraded` or `error`, before any result hook (arguments that are not
+//!   JSON are an `error`); `error.type` is the
+//!   [`ToolErrorKind`](suada_tools::ToolErrorKind). A call refused, denied,
+//!   deferred or dropped before it starts has none.
 //! - `agent.approval`, under the run, open while an approver or a plan
-//!   approver decides: `iteration`, `tool`, `call_id`, `outcome`
-//!   (`approved`, `denied`, `timed_out`).
+//!   approver decides: `gen_ai.tool.name`, `gen_ai.tool.call.id`,
+//!   `suada.iteration`; outcome `approved`, `denied` or `timed_out`.
 //! - `agent.consolidation`, around the [`Consolidator`]'s model calls:
-//!   `scope`, `before`, `after`, `outcome` (`ok`, `skipped`, `error`),
-//!   `error`. One started after a run outlives it, so it is a root span
-//!   with the run's `session_key` that follows from the run.
+//!   `suada.memory.scope`, `suada.memory.notes_before`,
+//!   `suada.memory.notes_after`; outcome `ok`, `skipped` or `error`. One
+//!   started after a run outlives it, so it is a root span that follows
+//!   from the run; one the host asked for has no conversation.
+//! - `agent.profile`, around a background behavior-profile summary: a root
+//!   span that follows from the run.
+//! - `agent.async_task`, around a background task: `suada.worker`,
+//!   `suada.task.id`; its outcome is its final status. A root span that
+//!   follows from the tool call (or the caller's span) that started it;
+//!   the worker's `agent.run` is its child.
 //!
-//! - `agent.async_task`, around a background task: `session_key`, `worker`,
-//!   `task_id`, `outcome` (its final status). A root span that follows from
-//!   the tool call (or the caller's span) that started it; the worker's `agent.run` is its child.
-//!
-//! A span whose work was dropped midway has no `outcome`. No prompt,
-//! reply, argument or result is recorded, but `session_key` and `scope`
-//! are the host's own, often user IDs, and `error` carries what a tool or
-//! a provider said, which may quote its input: filter those fields where
-//! traces must not hold user data.
+//! Work dropped midway has the outcome `cancelled`; a consolidation has
+//! none then. No prompt, reply,
+//! argument or result is recorded unless
+//! [`AgentBuilder::capture_content`] asks for it, but the conversation ID
+//! and the memory scope are the host's own, often user IDs, and
+//! `otel.status_description` carries what a tool or a provider said, which
+//! may quote its input: filter those fields where traces must not hold
+//! user data.
 //!
 //! - [`Agent::run`] streams every [`Event`](suada_core::event::Event) as
 //!   a [`RunStream`]; dropping the stream cancels the run.
@@ -122,6 +149,7 @@ mod approval;
 mod async_tasks;
 mod budget;
 mod compaction;
+mod content;
 mod context;
 mod cost;
 mod dynamic;
@@ -132,6 +160,7 @@ mod hooks;
 mod inbox;
 mod lineage;
 mod memory;
+mod openmetrics;
 mod permission;
 mod profile;
 mod reflect;
@@ -143,6 +172,7 @@ mod structured;
 mod sub_agent;
 mod text;
 mod turn;
+mod verdict;
 
 pub use agent::{Agent, AgentBuilder};
 pub use anti_loop::LoopPolicy;
@@ -150,6 +180,7 @@ pub use approval::{ApprovalRequest, Approver, Decision, PlanApprover, PlanPropos
 pub use async_tasks::{AsyncTaskError, AsyncTasks, AsyncTasksBuilder};
 pub use budget::{BudgetLimit, BudgetTracker};
 pub use compaction::Compactor;
+pub use content::ContentCapture;
 pub use context::PromptCache;
 pub use cost::{ModelPricing, Spend};
 pub use dynamic::DynamicContext;
@@ -159,6 +190,7 @@ pub use hooks::{
     EventHook, HookError, LlmCall, LlmCallHook, RetryAttempt, RetryHook, RunHook, RunKind,
     RunStart, ToolCallInfo, ToolResultHook,
 };
+pub use lineage::calling_agent;
 pub use memory::{
     ConsolidateError, Consolidation, Consolidator, FirePolicy, MemoryConfig, MemoryScope,
 };
@@ -169,6 +201,7 @@ pub use retry::RetryPolicy;
 pub use sink::RunStream;
 pub use structured::{JsonReply, Typed, TypedRequest, generate_json, generate_typed};
 pub use sub_agent::SubAgent;
+pub use verdict::{ApprovalOutcome, JudgedCall, Verdict, VerdictHook, VerdictKind};
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +232,7 @@ mod tests {
         check::<crate::PlanProposal>();
         check::<Box<dyn crate::ToolErrorFormatter>>();
         check::<Box<dyn crate::RunHook>>();
+        check::<Box<dyn crate::VerdictHook>>();
         check::<Box<dyn crate::LlmCallHook>>();
         check::<Box<dyn crate::EventHook>>();
         check::<Box<dyn crate::ToolResultHook>>();

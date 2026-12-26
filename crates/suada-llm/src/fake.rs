@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use suada_core::{
-    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, TokenUsage, ToolCall,
+    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, ModelTarget,
+    TokenUsage, ToolCall,
 };
 
 use crate::stream::IterStream;
@@ -171,6 +172,7 @@ pub struct ScriptedProvider {
     default: Turn,
     strict: bool,
     capabilities: LlmCapabilities,
+    target: Option<(String, String)>,
     next: AtomicUsize,
 }
 
@@ -182,6 +184,7 @@ impl ScriptedProvider {
             default: Turn::text("done"),
             strict: false,
             capabilities: LlmCapabilities::NONE,
+            target: None,
             next: AtomicUsize::new(0),
         }
     }
@@ -204,6 +207,13 @@ impl ScriptedProvider {
     #[must_use]
     pub const fn with_capabilities(mut self, capabilities: LlmCapabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// Names the provider and model it stands for, for traces.
+    #[must_use]
+    pub fn with_target(mut self, provider: impl Into<String>, model: impl Into<String>) -> Self {
+        self.target = Some((provider.into(), model.into()));
         self
     }
 
@@ -260,6 +270,11 @@ impl LlmProvider for ScriptedProvider {
 
     fn capabilities(&self) -> Option<LlmCapabilities> {
         Some(self.capabilities)
+    }
+
+    fn target<'a>(&'a self, _: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        let (provider, model) = self.target.as_ref()?;
+        Some(ModelTarget::new(provider, model))
     }
 }
 

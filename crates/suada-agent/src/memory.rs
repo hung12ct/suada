@@ -21,7 +21,7 @@ use tracing::{Instrument as _, Span};
 
 use crate::error::AgentError;
 use crate::hooks::{EventHook, observe};
-use crate::spans;
+use crate::spans::{self, Failure};
 use crate::structured::{TypedRequest, generate_typed};
 
 /// Four bytes of text a token, as the loop estimates elsewhere.
@@ -413,7 +413,7 @@ impl Consolidator {
         let work = self.consolidate_in(&span, scope, transcript);
         let result = work.instrument(span.clone()).await;
         if let Err(err) = &result {
-            spans::fail(&span, || spans::describe(&err.source));
+            spans::fail(&span, || Failure::of_run(&err.source));
         }
         result
     }
@@ -673,23 +673,23 @@ impl Job {
                 // `after` stays 0 with the error set, as in Go.
                 event.before = err.before;
                 event.error = Some(ErrorEvent::message_for(&err.source));
-                Some(spans::describe(&err.source))
+                Some(Failure::of_run(&err.source))
             }
             Err(_) => {
                 event.error = Some(PANICKED.to_owned());
-                Some(PANICKED.to_owned())
+                Some(Failure::new("panic", PANICKED))
             }
         };
-        if let Some(error) = failure {
+        if let Some(failure) = failure {
             span.in_scope(|| {
                 tracing::warn!(
                     session_key = self.session_key,
                     scope = event.scope,
-                    error,
+                    error = failure.text(),
                     "agent: memory consolidation failed"
                 );
             });
-            spans::fail(span, || error);
+            spans::fail(span, || failure);
         }
         observe(&self.hooks, &self.session_key, &Event::new(event));
     }

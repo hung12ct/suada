@@ -1,0 +1,249 @@
+{
+  "name": "events",
+  "kind": "auditlog.events",
+  "reference": "gopheragent@v0.48.0",
+  "payload": {
+    "lines": [
+      {
+        "event_name": "gopheragent.audit.ToolInvocation.v1",
+        "event": {
+          "kind": "ToolInvocation",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "tool": "refund",
+          "call_id": "c1",
+          "outcome": "failure",
+          "error": "no funds",
+          "duration_ns": 1500000,
+          "args_hmac": "hmac-sha256:00",
+          "args": "{\"n\":1}",
+          "result": "partial"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.ToolInvocation.v1",
+        "event": {
+          "kind": "ToolInvocation",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "tool": "refund",
+          "outcome": "started"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.ApprovalDecision.v1",
+        "event": {
+          "kind": "ApprovalDecision",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "tool": "refund",
+          "call_id": "c1",
+          "decision": "timed_out"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.PolicyDecision.v1",
+        "event": {
+          "kind": "PolicyDecision",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "tool": "refund",
+          "decision": "confirm",
+          "policy": "finance"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.SecurityViolation.v1",
+        "event": {
+          "kind": "SecurityViolation",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "category": "hook_rejected",
+          "detail": "injection"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.DataAccess.v1",
+        "event": {
+          "kind": "DataAccess",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "object_type": "invoice",
+          "object_id": "inv-1",
+          "fields": [
+            "total"
+          ],
+          "channel": "api"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.DataModification.v1",
+        "event": {
+          "kind": "DataModification",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "object_type": "invoice",
+          "object_id": "inv-1",
+          "operation": "update",
+          "changes": [
+            {
+              "name": "status",
+              "old_value": "open",
+              "new_value": "paid"
+            },
+            {
+              "name": "note"
+            }
+          ],
+          "outcome": "success"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.ConfigurationChange.v1",
+        "event": {
+          "kind": "ConfigurationChange",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "object_type": "flag",
+          "object_id": "beta",
+          "changes": [
+            {
+              "name": "status",
+              "old_value": "open",
+              "new_value": "paid"
+            },
+            {
+              "name": "note"
+            }
+          ],
+          "outcome": "failure"
+        }
+      },
+      {
+        "event_name": "gopheragent.audit.Custom.v1",
+        "event": {
+          "kind": "Custom",
+          "schema_version": "v1",
+          "time": "2026-03-04T05:06:07.89Z",
+          "tenant_id": "acme",
+          "actor_id": "alice",
+          "impersonator_id": "support",
+          "source_ips": [
+            "10.0.0.1"
+          ],
+          "app_id": "bot",
+          "session_id": "s-1",
+          "context": {
+            "ticket": "OPS-7"
+          },
+          "name": "invoice.sent",
+          "payload": {
+            "n": 2,
+            "to": "bob"
+          }
+        }
+      }
+    ],
+    "key": "0123456789abcdef",
+    "hashes": {
+      "": "hmac-sha256:496dc93fa2d26eae500ec0bc37a122706b88f8963cebf0899d0245fae313e241",
+      "{\"q\":\"đá\"}": "hmac-sha256:7701a0ede3063a44de7aa7fe73ad0942b803a32095e425803680d992188963c0"
+    },
+    "records": [
+      {
+        "stream": "stream-1",
+        "sequence": 1,
+        "event_id": "event-0",
+        "event_name": "gopheragent.audit.Custom.v1",
+        "body": "{\"kind\":\"Custom\",\"n\":1}",
+        "signature": "hmac-sha256:6ddf8c9899211f0ca6cb0c548693fdc6bbfa6980f70683c112a42ca0b7dd7f6a"
+      },
+      {
+        "stream": "stream-1",
+        "sequence": 2,
+        "event_id": "event-1",
+        "event_name": "gopheragent.audit.Custom.v1",
+        "body": "{\"kind\":\"Custom\",\"t\":\"đá\"}",
+        "signature": "hmac-sha256:c3dbd88b9b51460581facef6ffdb71b501cf4066a5923467f5356ca00f34d3a9"
+      }
+    ]
+  }
+}

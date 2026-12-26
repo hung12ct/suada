@@ -41,6 +41,8 @@ func scenarios() []scenario {
 		{Dir: "tools", Name: "task_list", Kind: "tools.task_list", Run: toolsTaskList},
 		{Dir: "agent", Name: "generate_json", Kind: "agent.generate_json", Run: agentGenerateJSON},
 		{Dir: "mcp", Name: "adapter", Kind: "mcp.adapter", Run: mcpAdapter},
+		{Dir: "telemetry", Name: "spans", Kind: "telemetry.spans", Run: telemetrySpans},
+		{Dir: "auditlog", Name: "events", Kind: "auditlog.events", Run: auditEvents},
 	}
 }
 

@@ -39,7 +39,9 @@ mod wire;
 
 use std::fmt;
 
-use suada_core::{BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider};
+use suada_core::{
+    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, ModelTarget,
+};
 use suada_llm::call::Endpoint;
 
 pub use config::{
@@ -152,6 +154,25 @@ impl LlmProvider for OpenAi {
                 .with_structured_output(self.settings.json_mode != JsonMode::Unsupported),
         )
     }
+
+    fn target<'a>(&'a self, _: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        // An Azure resource is set up by its base URL alone, so the adapter
+        // still calls itself `openai`.
+        let provider = match self.settings.provider.as_ref() {
+            "openai" if is_azure(&self.endpoint.url) => "azure.ai.openai",
+            name => name,
+        };
+        Some(ModelTarget::new(provider, &self.settings.model))
+    }
+}
+
+/// Whether `url` is on an Azure host, of the public or a national cloud.
+fn is_azure(url: &str) -> bool {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = after_scheme.split(['/', ':']).next().unwrap_or_default();
+    [".azure.com", ".azure.us", ".azure.cn"]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
 }
 
 fn encode(settings: &Settings, body: &impl serde::Serialize) -> Result<Vec<u8>, LlmError> {
@@ -161,6 +182,35 @@ fn encode(settings: &Settings, body: &impl serde::Serialize) -> Result<Vec<u8>, 
 
 #[cfg(test)]
 mod tests {
+    use suada_core::{GenerateRequest, LlmProvider as _, ModelTarget};
+
+    use crate::OpenAi;
+
+    #[test]
+    fn traces_name_the_service_that_answers() {
+        for (builder, provider) in [
+            (OpenAi::builder(), "openai"),
+            (
+                OpenAi::builder().base_url("https://acme.openai.azure.com/openai/v1"),
+                "azure.ai.openai",
+            ),
+            (
+                OpenAi::builder().base_url("https://acme.openai.azure.us/openai/v1"),
+                "azure.ai.openai",
+            ),
+            (
+                OpenAi::compat("groq", "https://api.groq.com/openai/v1"),
+                "groq",
+            ),
+        ] {
+            let llm = builder.api_key("k").model("m").build().unwrap();
+            assert_eq!(
+                llm.target(&GenerateRequest::new(&[])),
+                Some(ModelTarget::new(provider, "m"))
+            );
+        }
+    }
+
     #[test]
     fn providers_are_send_sync() {
         fn check<T: Send + Sync>() {}

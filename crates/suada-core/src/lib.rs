@@ -21,8 +21,8 @@ mod wire;
 
 pub use llm::{
     BoxFuture, BoxStream, Delta, Embedder, GenerateRequest, IncompleteKind, LlmCapabilities,
-    LlmError, LlmProvider, LlmResult, MediaAnalyzer, StructuredOutput, ToolChoice, ToolSpec,
-    is_transient_status,
+    LlmError, LlmProvider, LlmResult, MediaAnalyzer, ModelTarget, StructuredOutput, ToolChoice,
+    ToolSpec, is_transient_status,
 };
 pub use message::{
     Compaction, ContentPart, ImagePart, ImageSource, Message, ProviderState, Role, ToolCall,

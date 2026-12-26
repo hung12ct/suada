@@ -9,8 +9,12 @@
 //! provider-neutral LLM plumbing (router, SSE) as [`llm`], each provider
 //! behind its cargo feature (`anthropic`, `openai`, `gemini`), and tools of Model
 //! Context Protocol servers as `mcp` (features `mcp`, `mcp-stdio` and
-//! `mcp-http`). The types most programs name are in [`prelude`]. See `PLAN.md` in the repository for the roadmap,
-//! and `examples/` for runnable programs.
+//! `mcp-http`). OpenTelemetry export is `telemetry` (features `telemetry`,
+//! `telemetry-http`, `telemetry-grpc`), and a signed audit trail `auditlog`
+//! (features `auditlog`, `auditlog-http`, `auditlog-grpc`).
+//!
+//! The types most programs name are in [`prelude`]. See `PLAN.md` in the
+//! repository for the roadmap, and `examples/` for runnable programs.
 //!
 #![cfg_attr(feature = "fake", doc = "```")]
 #![cfg_attr(not(feature = "fake"), doc = "```ignore")]
@@ -43,12 +47,16 @@ pub use suada_tools as tools;
 
 #[cfg(feature = "anthropic")]
 pub use suada_anthropic as anthropic;
+#[cfg(feature = "auditlog")]
+pub use suada_auditlog as auditlog;
 #[cfg(feature = "gemini")]
 pub use suada_gemini as gemini;
 #[cfg(feature = "mcp")]
 pub use suada_mcp as mcp;
 #[cfg(feature = "openai")]
 pub use suada_openai as openai;
+#[cfg(feature = "telemetry")]
+pub use suada_telemetry as telemetry;
 
 /// The types most programs name: `use suada::prelude::*;`.
 ///

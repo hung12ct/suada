@@ -10,6 +10,7 @@ use std::time::Duration;
 use suada_core::event::ErrorEvent;
 use suada_core::memory::NoteStore;
 use suada_core::{LlmProvider, Message, Role, SessionManager};
+use suada_tools::middleware::Middleware;
 use suada_tools::{Registry, Selector};
 use tracing::{Instrument as _, Span};
 
@@ -17,6 +18,7 @@ use crate::anti_loop::LoopPolicy;
 use crate::approval::{ApprovalRequest, Approver, Decision, PlanApprover};
 use crate::budget::{BudgetLimit, BudgetTracker};
 use crate::compaction::Compactor;
+use crate::content::ContentCapture;
 use crate::context::{DEFAULT_COMPACTION_WINDOW, Policy, PromptCache, tool_tokens};
 use crate::cost::ModelPricing;
 use crate::dynamic::DynamicContext;
@@ -36,6 +38,7 @@ use crate::retry::RetryPolicy;
 use crate::session_lock::SessionLocks;
 use crate::sink::{AnswerSink, Observed, Queue, RunStream, Sink, StreamSink};
 use crate::turn::{Start, Turn};
+use crate::verdict::VerdictHook;
 
 /// Iterations a run may take when the builder does not set a cap.
 const DEFAULT_MAX_ITERS: NonZeroU32 = NonZeroU32::MIN.saturating_add(14);
@@ -79,6 +82,7 @@ pub struct Agent {
 
 /// Everything a run reads. Immutable once built.
 pub(crate) struct Inner {
+    /// What traces call the agent.
     pub(crate) llm: Arc<dyn LlmProvider>,
     pub(crate) sessions: Arc<dyn SessionManager>,
     pub(crate) tools: Registry,
@@ -161,6 +165,8 @@ impl Agent {
             llm,
             sessions,
             tools: Registry::default(),
+            tool_layers: Vec::new(),
+            outer_tool_layers: Vec::new(),
             max_iters: DEFAULT_MAX_ITERS,
             limits: ToolLimits::default(),
             retry: None,
@@ -448,6 +454,7 @@ impl fmt::Debug for Agent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Hand-written: the provider and store are trait objects.
         f.debug_struct("Agent")
+            .field("name", &self.inner.settings.name)
             .field("tools", &self.inner.tools)
             .field("max_iters", &self.inner.max_iters)
             .field("limits", &self.inner.limits)
@@ -478,6 +485,8 @@ pub struct AgentBuilder {
     llm: Arc<dyn LlmProvider>,
     sessions: Arc<dyn SessionManager>,
     tools: Registry,
+    tool_layers: Vec<Box<dyn Middleware>>,
+    outer_tool_layers: Vec<Arc<dyn Middleware>>,
     max_iters: NonZeroU32,
     limits: ToolLimits,
     retry: Option<RetryPolicy>,
@@ -747,6 +756,26 @@ impl AgentBuilder {
         self
     }
 
+    /// Names the agent in traces and metrics (`gen_ai.agent.name`): a
+    /// fixed name such as `support`, not one made per user or per run.
+    /// Without one, a worker goes by its worker name and other agents by
+    /// none.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.settings.name = Some(name.into());
+        self
+    }
+
+    /// Records what is said on the spans of the agent's runs, its
+    /// compactor's calls and its workers' runs included: system
+    /// instructions, messages, replies, tool arguments and results. Off by
+    /// default: it is personal data in most products, and traces are
+    /// widely read. `None` keeps it off, so
+    /// [`ContentCapture::from_env`] can be passed as is.
+    pub fn capture_content(mut self, capture: impl Into<Option<ContentCapture>>) -> Self {
+        self.settings.capture = capture.into();
+        self
+    }
+
     /// Records every model call's spend in `tracker`, under the run's
     /// session key, and stops the session's runs once it reaches the
     /// tracker's limit; see [`BudgetTracker`]. Dollars are resolved as for
@@ -901,6 +930,52 @@ impl AgentBuilder {
         self
     }
 
+    /// Reports to `hook` each decision on whether something may happen in
+    /// the agent's runs and those of the workers they call: permission
+    /// rulings, approvals, hook rejections. May be called more than once.
+    /// See [`VerdictHook`].
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use suada_agent::{Agent, Verdict};
+    /// # use suada_history::InMemorySessions;
+    /// # use suada_llm::fake::ScriptedProvider;
+    /// # let llm = Arc::new(ScriptedProvider::new([]));
+    /// # let sessions = Arc::new(InMemorySessions::new());
+    /// let agent = Agent::builder(llm, sessions)
+    ///     .on_verdict(Arc::new(|v: &Verdict<'_>| println!("{v:?}")))
+    ///     .build();
+    /// ```
+    pub fn on_verdict(mut self, hook: Arc<dyn VerdictHook>) -> Self {
+        self.settings.verdicts.add(hook);
+        self
+    }
+
+    /// Wraps every tool of the agent with `middleware` when it is built,
+    /// whatever order the builder's methods are called in, a
+    /// [`tool_selector`](Self::tool_selector)'s tools included. May be
+    /// called more than once: the last is outermost, as for
+    /// [`RegistryBuilder::layer`](suada_tools::RegistryBuilder::layer). A
+    /// worker's own tools are its own agent's to wrap.
+    pub fn tool_layer(mut self, middleware: impl Middleware + 'static) -> Self {
+        self.tool_layers.push(Box::new(middleware));
+        self
+    }
+
+    /// Wraps every tool outside all of its [`tool_layer`](Self::tool_layer)s,
+    /// also those set later, so `middleware` sees each call of the model
+    /// once, whatever the others retry or refuse: what an audit needs. A
+    /// layer set twice wraps once. May be called more than once; the last
+    /// is outermost.
+    pub fn outer_tool_layer(mut self, middleware: Arc<dyn Middleware>) -> Self {
+        let same =
+            |m: &Arc<dyn Middleware>| std::ptr::addr_eq(Arc::as_ptr(m), Arc::as_ptr(&middleware));
+        if !self.outer_tool_layers.iter().any(same) {
+            self.outer_tool_layers.push(middleware);
+        }
+        self
+    }
+
     /// Gives runs memory across sessions: at the start of each run, the
     /// notes of its [scope](Self::memory_scope) are read from `store`
     /// (the most recent first, within `config`'s count and token budget)
@@ -991,6 +1066,12 @@ impl AgentBuilder {
             }
             self.tools = selector.registry().clone();
         }
+        for layer in &self.tool_layers {
+            self.tools = self.tools.layered(layer.as_ref());
+        }
+        for layer in &self.outer_tool_layers {
+            self.tools = self.tools.layered(layer.as_ref());
+        }
         if self.settings.pricing.is_none()
             && let Some(BudgetLimit::Usd(_)) = self.settings.budgets.iter().find_map(|b| b.limit())
         {
@@ -1051,7 +1132,10 @@ impl AgentBuilder {
 impl fmt::Debug for AgentBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AgentBuilder")
+            .field("name", &self.settings.name)
             .field("tools", &self.tools)
+            .field("tool_layers", &self.tool_layers.len())
+            .field("outer_tool_layers", &self.outer_tool_layers.len())
             .field("max_iters", &self.max_iters)
             .field("limits", &self.limits)
             .field("retry", &self.retry)

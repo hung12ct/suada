@@ -10,10 +10,10 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use suada_core::{Delta, GenerateRequest, LlmProvider, Message, StructuredOutput, TokenUsage};
 use suada_tools::ToolSchema;
-use tracing::Instrument as _;
+use tracing::{Instrument as _, Span};
 
 use crate::error::AgentError;
-use crate::spans;
+use crate::spans::{Failure, ModelCall};
 
 /// A JSON reply from [`generate_json`].
 #[derive(Debug, Clone, PartialEq)]
@@ -78,11 +78,16 @@ async fn json_call<T>(
     attempt: u32,
     read: fn(String) -> Result<T, AgentError>,
 ) -> (Result<T, AgentError>, TokenUsage) {
-    let span = spans::structured_call(attempt);
-    let (text, usage) = ask(llm, request, output).instrument(span.clone()).await;
+    let request = request.with_structured_output(output);
+    let call = ModelCall {
+        attempt,
+        ..ModelCall::default()
+    };
+    let span = call.open(&Span::current(), llm, &request);
+    let (text, usage) = ask(llm, &request).instrument(span.clone()).await;
     let result = text.and_then(read);
-    let error = result.as_ref().err().map(|e| || spans::describe(e));
-    spans::end_llm_call(&span, usage, error);
+    let error = result.as_ref().err().map(|e| || Failure::of_run(e));
+    call.end(span, usage, error);
     (result, usage)
 }
 
@@ -94,11 +99,9 @@ fn decode<T: DeserializeOwned>(raw: String) -> Result<T, AgentError> {
 /// The reply's text, or why there is none, and the call's usage either way.
 async fn ask(
     llm: &dyn LlmProvider,
-    request: GenerateRequest<'_>,
-    output: &StructuredOutput,
+    request: &GenerateRequest<'_>,
 ) -> (Result<String, AgentError>, TokenUsage) {
-    let request = request.with_structured_output(output);
-    let mut stream = llm.stream(&request);
+    let mut stream = llm.stream(request);
     let mut text = String::new();
     let mut usage = TokenUsage::default();
     let mut tool_calls = 0;

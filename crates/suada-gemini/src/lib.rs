@@ -33,7 +33,9 @@ mod transcribe;
 
 use std::fmt;
 
-use suada_core::{BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider};
+use suada_core::{
+    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, ModelTarget,
+};
 use suada_llm::call::Endpoint;
 
 #[cfg(feature = "adc")]
@@ -125,6 +127,14 @@ impl LlmProvider for Gemini {
                 .with_structured_output(true),
         )
     }
+
+    fn target<'a>(&'a self, _: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        let provider = match provider_name(&self.endpoint) {
+            "vertex" => "gcp.vertex_ai",
+            _ => "gcp.gemini",
+        };
+        Some(ModelTarget::new(provider, &self.settings.model))
+    }
 }
 
 /// The adapter name errors carry: `gemini` or `vertex`.
@@ -167,7 +177,23 @@ pub(crate) mod ids {
 
 #[cfg(test)]
 mod tests {
-    use super::ids;
+    use suada_core::{GenerateRequest, LlmProvider as _, ModelTarget};
+
+    use super::{Gemini, ids};
+
+    #[test]
+    fn traces_name_the_service_that_answers() {
+        for (builder, provider) in [
+            (Gemini::builder().api_key("k"), "gcp.gemini"),
+            (Gemini::vertex().api_key("k"), "gcp.vertex_ai"),
+        ] {
+            let llm = builder.model("gemini-3.8-flash").build().unwrap();
+            assert_eq!(
+                llm.target(&GenerateRequest::new(&[])),
+                Some(ModelTarget::new(provider, "gemini-3.8-flash"))
+            );
+        }
+    }
 
     #[test]
     fn provider_is_send_sync() {

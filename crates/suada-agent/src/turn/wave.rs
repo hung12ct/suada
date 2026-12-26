@@ -48,12 +48,13 @@ use super::Turn;
 use super::chain;
 use super::gate::{Ask, Prompt, Screened};
 use crate::anti_loop::Verdict;
+use crate::content::ContentCapture;
 use crate::error::AgentError;
 use crate::hint::ToolErrorContext;
 use crate::hooks::ToolCallInfo;
 use crate::permission::Permission;
 use crate::sink::{Hold, Sink};
-use crate::spans;
+use crate::spans::{self, OpenSpan};
 use crate::text;
 
 /// How one call ended.
@@ -84,6 +85,9 @@ enum Slot {
     Speculated {
         tool: String,
         correlation_id: String,
+        /// The ruling it started under, reported once it is announced: a
+        /// policy that counts or changes would rule anew.
+        permission: Permission,
         outcome: Option<Outcome>,
         /// What it emits until then, if anyone listens.
         hold: Option<Hold>,
@@ -158,9 +162,13 @@ impl<'a> Dispatch<'a> {
         tool: &'a Arc<dyn Tool>,
         args: Result<Box<RawValue>, ToolError>,
         cx: ToolCx,
-        span: Span,
+        (span, capture): (Span, Option<ContentCapture>),
     ) {
-        let traced = span.clone();
+        if let (Some(capture), Ok(args), false) = (capture, &args, span.is_disabled()) {
+            capture.arguments(&span, args);
+        }
+        // Made here, so a call dropped before its first poll says so too.
+        let traced = OpenSpan::new(span.clone());
         self.running.push(Box::pin(
             async move {
                 let outcome = match args {
@@ -177,7 +185,7 @@ impl<'a> Dispatch<'a> {
                         .unwrap_or_else(|panic| Err(panicked(&*panic))),
                     Err(err) => Err(err),
                 };
-                spans::end_tool_call(&traced, &outcome);
+                spans::end_tool_call(traced, &outcome, capture);
                 (index, outcome)
             }
             .instrument(span),
@@ -193,12 +201,14 @@ impl<'a> Dispatch<'a> {
             Slot::Speculated {
                 tool,
                 correlation_id,
+                permission,
                 hold,
                 ..
             } => {
                 *slot = Slot::Speculated {
                     tool,
                     correlation_id,
+                    permission,
                     outcome: Some(outcome),
                     hold,
                 };
@@ -270,12 +280,15 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Some(hold) = &hold {
             cx = cx.with_events(hold.events());
         }
-        let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, true);
-        dispatch.start(index, tool, parse_arguments(&call.arguments), cx, span);
+        let span = spans::tool_call(&self.span, self.actor(), self.iteration, call, true);
+        let args = parse_arguments(&call.arguments);
+        let capture = self.lineage.settings.capture;
+        dispatch.start(index, tool, args, cx, (span, capture));
         if let Some(slot) = dispatch.slot_mut(index) {
             *slot = Slot::Speculated {
                 tool: call.name.clone(),
                 correlation_id,
+                permission,
                 outcome: None,
                 hold,
             };
@@ -654,7 +667,10 @@ impl<'a, S: Sink> Turn<'a, S> {
         };
         match prompt.take() {
             Some(asked) => {
-                spans::end_approval(&asked.span, decision);
+                spans::end_approval(asked.span, decision);
+                if let Some(verdict) = asked.verdict {
+                    verdict.answered(decision);
+                }
                 Arrival::Decided(asked.index, asked.ask, decision)
             }
             None => Arrival::Done,
@@ -789,11 +805,13 @@ impl<'a, S: Sink> Turn<'a, S> {
         };
         if let Slot::Speculated {
             correlation_id,
+            permission,
             outcome,
             hold,
             ..
         } = mem::take(slot)
         {
+            self.report_policy(call, &call.arguments, permission);
             // A speculated call has no references: its arguments are final.
             self.announce(call, &call.arguments, &correlation_id, true)
                 .await;
@@ -835,8 +853,9 @@ impl<'a, S: Sink> Turn<'a, S> {
         if let Some(events) = self.sink.events() {
             cx = cx.with_events(events);
         }
-        let span = spans::tool_call(&self.span, self.iteration, &call.name, &call.id, false);
-        dispatch.start(index, tool, args, cx, span);
+        let span = spans::tool_call(&self.span, self.actor(), self.iteration, call, false);
+        let capture = self.lineage.settings.capture;
+        dispatch.start(index, tool, args, cx, (span, capture));
         dispatch.set_slot(index, Slot::Started { correlation_id });
         Begun::Running
     }
@@ -844,6 +863,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// The context of one dispatch of `call`, without an event sink yet.
     fn tool_cx(&self, call: &ToolCall, correlation_id: &str) -> ToolCx {
         ToolCx::new(correlation_id)
+            .with_model_call_id(call.id.as_str())
             .with_tool(call.name.as_str())
             .with_session(Arc::clone(&self.lineage.owner))
             .with_host(Arc::clone(self.lineage) as Arc<dyn Any + Send + Sync>)

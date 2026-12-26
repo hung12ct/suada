@@ -5,7 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use suada_core::{
-    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, Message, Role,
+    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, Message,
+    ModelTarget, Role,
 };
 
 /// Decides from the conversation whether a route handles the request.
@@ -113,6 +114,10 @@ impl LlmProvider for Router {
             acc.intersect(of(&*r.provider))
         }))
     }
+
+    fn target<'a>(&'a self, req: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        self.select(req.messages).target(req)
+    }
 }
 
 /// Matches when the estimated token count is below `threshold`, at four
@@ -191,6 +196,19 @@ mod tests {
         assert!(!cond.matches(&msgs));
         assert!(cond.matches(&msgs[..2]));
         assert!(!cond.matches(&[]));
+    }
+
+    #[test]
+    fn a_router_answers_for_the_member_it_picks() {
+        let member = |model: &str| {
+            Arc::new(crate::fake::ScriptedProvider::new([]).with_target("anthropic", model))
+        };
+        let router = Router::new(member("big")).route(tokens_under(10), member("small"));
+        for (text, model) in [("hi".to_owned(), "small"), ("x".repeat(100), "big")] {
+            let messages = [Message::user(text)];
+            let request = GenerateRequest::new(&messages);
+            assert_eq!(router.target(&request).unwrap().model, model);
+        }
     }
 
     #[test]

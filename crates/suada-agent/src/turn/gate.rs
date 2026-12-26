@@ -17,7 +17,7 @@ use suada_core::event::{
 };
 use suada_core::{BoxFuture, Message, Role, ToolCall, patch_dangling_tool_calls, safe_prefix_len};
 use suada_tools::Tool;
-use tracing::{Instrument as _, Span};
+use tracing::Instrument as _;
 
 use super::Turn;
 use super::chain;
@@ -29,8 +29,9 @@ use crate::error::AgentError;
 use crate::hooks::RunKind;
 use crate::permission::Permission;
 use crate::sink::Sink;
-use crate::spans;
+use crate::spans::{self, OpenSpan};
 use crate::text;
+use crate::verdict::{ApprovalOutcome, Asking, JudgedCall, VerdictKind};
 
 /// What waits on a human.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,9 @@ pub(super) struct Prompt<'a> {
     /// `None` when the approval timeout passed first.
     pub(super) answer: BoxFuture<'a, Option<Decision>>,
     /// Open as long as the prompt is.
-    pub(super) span: Span,
+    pub(super) span: OpenSpan,
+    /// The verdict owed to the hooks, if any listen.
+    pub(super) verdict: Option<Asking<'a>>,
 }
 
 /// How the gate left a call.
@@ -74,7 +77,9 @@ impl<'a, S: Sink> Turn<'a, S> {
             return Screened::Stop(Begun::Refused(result));
         };
         let confirm = tool.descriptor().requires_confirmation;
-        match inner.gate.permission(&call.name, arguments) {
+        let permission = inner.gate.permission(&call.name, arguments);
+        self.report_policy(call, arguments, permission);
+        match permission {
             Permission::Deny => {
                 let message = text::permission_denied_notice(&call.name);
                 self.sink.emit(ThoughtEvent { message }.into()).await;
@@ -93,7 +98,14 @@ impl<'a, S: Sink> Turn<'a, S> {
             Permission::Prompt if confirm => {}
             Permission::Prompt => return Screened::Run(tool),
         }
-        match self.decisions.get(&call.id) {
+        let decided = self.decisions.get(&call.id).copied();
+        if let Some(decision) = decided {
+            self.verdicts().report(VerdictKind::Approval {
+                call: judged(call, arguments),
+                outcome: decision.into(),
+            });
+        }
+        match decided {
             Some(Decision::Approve) => {
                 let message = text::APPROVED_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
@@ -115,15 +127,37 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
     }
 
+    /// Reports the policy's ruling on `call`, if it made one.
+    pub(super) fn report_policy(&self, call: &ToolCall, arguments: &str, permission: Permission) {
+        if permission != Permission::Prompt {
+            self.verdicts().report(VerdictKind::Policy {
+                call: judged(call, arguments),
+                permission,
+            });
+        }
+    }
+
+    /// Reports that `call` needed an approval nobody is there to give.
+    fn report_unasked(&self, call: &ToolCall, arguments: &str) {
+        self.verdicts().report(VerdictKind::Approval {
+            call: judged(call, arguments),
+            outcome: ApprovalOutcome::NoApprover,
+        });
+    }
+
     /// Plan mode: only `exit_plan_mode` passes, to the plan approver.
     async fn plan_gate(&mut self, call: &ToolCall, arguments: &str) -> Begun {
         if call.name != text::EXIT_PLAN_MODE {
+            self.verdicts().report(VerdictKind::PlanMode {
+                call: judged(call, arguments),
+            });
             let result = Message::tool_error(call.id.clone(), text::plan_mode_blocked(&call.name));
             return Begun::Refused(result);
         }
         if self.inner.gate.plan_approver.is_some() {
             return Begun::Asking(Ask::Plan);
         }
+        self.report_unasked(call, arguments);
         let message = text::PLAN_PROPOSED_NOTICE.to_owned();
         self.sink.emit(ThoughtEvent { message }.into()).await;
         self.require_action(None, text::EXIT_PLAN_MODE, &plan_text(arguments))
@@ -143,6 +177,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     ) -> Option<Prompt<'a>> {
         let call = call_at(history, request, index)?;
         let (id, tool) = (call.id.clone(), call.name.clone());
+        let verdict = self.verdicts().asking(&id, &tool, &arguments);
         let span;
         let answer: BoxFuture<'a, Option<Decision>> = match ask {
             Ask::Tool => {
@@ -150,7 +185,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 let approver = settings.approver.as_deref()?;
                 let message = text::CONFIRMATION_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
-                span = spans::approval(&self.span, self.iteration, &tool, &id);
+                span = spans::approval(&self.span, self.actor(), self.iteration, &tool, &id);
                 let mut request = ApprovalRequest::new(id, tool, arguments);
                 request.source.clone_from(&self.lineage.source);
                 let pending = span.in_scope(|| approver.approve(request));
@@ -169,7 +204,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 let approver = self.inner.gate.plan_approver.as_deref()?;
                 let message = text::PLAN_PROPOSED_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
-                span = spans::approval(&self.span, self.iteration, &tool, &id);
+                span = spans::approval(&self.span, self.actor(), self.iteration, &tool, &id);
                 let plan = PlanProposal::new(plan_text(&arguments), arguments);
                 let pending = span.in_scope(|| approver.review(plan));
                 Box::pin(async move { Some(pending.await) }.instrument(span.clone()))
@@ -180,6 +215,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             ask,
             answer,
             span,
+            verdict,
         })
     }
 
@@ -261,6 +297,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 "agent: a tool requires confirmation but no approval handler is configured; denying every such call"
             );
         }
+        self.report_unasked(call, arguments);
         let message = text::CONFIRMATION_NOTICE.to_owned();
         self.sink.emit(ThoughtEvent { message }.into()).await;
         self.require_action(Some(&call.id), &call.name, arguments)
@@ -494,6 +531,14 @@ pub(crate) fn awaiting_approval(inner: &Inner, history: &[Message]) -> Vec<Appro
         ));
     }
     out
+}
+
+fn judged<'c>(call: &'c ToolCall, arguments: &'c str) -> JudgedCall<'c> {
+    JudgedCall {
+        id: &call.id,
+        tool: &call.name,
+        arguments,
+    }
 }
 
 /// Whether a call of `tool` with `arguments` stops at the approval gate.

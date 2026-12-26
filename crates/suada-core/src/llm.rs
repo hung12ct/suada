@@ -133,6 +133,42 @@ pub trait LlmProvider: Send + Sync {
     fn capabilities(&self) -> Option<LlmCapabilities> {
         None
     }
+
+    /// Which provider and model would answer `req`, for traces and
+    /// metrics; `None` when not known. Asked only while a request is
+    /// traced.
+    ///
+    /// Wrappers must forward it; a router answers for the member it would
+    /// send `req` to.
+    fn target<'a>(&'a self, req: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        let _ = req;
+        None
+    }
+}
+
+/// Who answers a request, as traces and metrics name it.
+///
+/// ```
+/// use suada_core::ModelTarget;
+///
+/// let target = ModelTarget::new("anthropic", "claude-opus-5-6");
+/// assert_eq!(target.provider, "anthropic");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ModelTarget<'a> {
+    /// The provider by its OpenTelemetry name (`gen_ai.provider.name`):
+    /// `anthropic`, `openai`, `gcp.gemini`, `gcp.vertex_ai`, `groq`, …
+    pub provider: &'a str,
+    /// The model as the request names it.
+    pub model: &'a str,
+}
+
+impl<'a> ModelTarget<'a> {
+    /// `model` at `provider`.
+    pub const fn new(provider: &'a str, model: &'a str) -> Self {
+        Self { provider, model }
+    }
 }
 
 impl<P: LlmProvider + ?Sized> LlmProvider for Arc<P> {
@@ -146,6 +182,10 @@ impl<P: LlmProvider + ?Sized> LlmProvider for Arc<P> {
     fn capabilities(&self) -> Option<LlmCapabilities> {
         (**self).capabilities()
     }
+
+    fn target<'a>(&'a self, req: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        (**self).target(req)
+    }
 }
 
 impl<P: LlmProvider + ?Sized> LlmProvider for Box<P> {
@@ -158,6 +198,10 @@ impl<P: LlmProvider + ?Sized> LlmProvider for Box<P> {
 
     fn capabilities(&self) -> Option<LlmCapabilities> {
         (**self).capabilities()
+    }
+
+    fn target<'a>(&'a self, req: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        (**self).target(req)
     }
 }
 

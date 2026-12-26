@@ -10,10 +10,10 @@ context management. It ports the features of the Go library
 high-performance Rust; its observable behavior is checked against the Go
 implementation with recorded fixtures.
 
-**Status:** early development, not yet published. The agent loop, two
+**Status:** early development, not yet published. The agent loop, three
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
-complete, and so are the MCP client, sub-agents and background tasks;
-more providers are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+complete, and so are the MCP client, sub-agents, background tasks, telemetry and
+the audit trail; skills, caching and evaluation are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -36,10 +36,15 @@ more providers are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/ma
   the model keeps for the UI.
 - **MCP.** Tools of Model Context Protocol servers (feature `mcp`), over stdio or
   streamable HTTP, with approval by default and bounds on what a server can send.
+- **Observability.** `tracing` spans with the OpenTelemetry GenAI attributes for runs,
+  model calls, tool calls, approvals, consolidations and background tasks; prompts and
+  answers on them only when asked for. Traces and metrics to any OTLP collector (feature
+  `telemetry`), and token counters for a Prometheus scrape.
+- **Audit.** Every tool call, approval, policy ruling and rejected request as a numbered,
+  signed record (feature `auditlog`), to a file or an OTLP collector, with a check that
+  finds changed and missing records, and a fail-closed mode: no record, no action.
 - **Extras.** Run, model-call, event, tool-result and retry hooks; long-term memory
-  notes with background consolidation; structured output (`generate_typed::<T>()`);
-  `tracing` spans for runs, model calls, tool calls, approvals, consolidations and
-  background tasks.
+  notes with background consolidation; structured output (`generate_typed::<T>()`).
 - **Providers.** Anthropic Claude (feature `anthropic`); OpenAI and Azure (feature
   `openai`) through the Responses API, and any endpoint that speaks Chat Completions:
   Ollama, vLLM, Groq, OpenRouter, DeepSeek; Google Gemini on the Gemini API or Vertex AI
@@ -98,6 +103,8 @@ cargo run -p suada-examples --example hooks_memory
 cargo run -p suada-examples --example openai_compat
 cargo run -p suada-examples --example gemini
 cargo run -p suada-examples --example mcp
+cargo run -p suada-examples --example telemetry
+cargo run -p suada-examples --example auditlog
 ```
 
 ## Crates
@@ -115,6 +122,8 @@ cargo run -p suada-examples --example mcp
 | `suada-gemini` | The Gemini provider, on the Gemini API or Vertex AI, its embedder and transcriber |
 | `suada-history` | Session stores: in memory, files, MySQL, Postgres, SQLite |
 | `suada-memory` | Memory-note stores |
+| `suada-telemetry` | OpenTelemetry export and metrics |
+| `suada-auditlog` | The audit trail, its sinks and its verification |
 
 The minimum supported Rust version is 1.94.
 

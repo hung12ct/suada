@@ -26,7 +26,9 @@ mod state;
 
 use std::fmt;
 
-use suada_core::{BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider};
+use suada_core::{
+    BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, ModelTarget,
+};
 use suada_llm::call::Endpoint;
 
 pub use config::{
@@ -111,6 +113,10 @@ impl LlmProvider for Anthropic {
                 .with_image_input(true)
                 .with_structured_output(true),
         )
+    }
+
+    fn target<'a>(&'a self, _: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
+        Some(ModelTarget::new(PROVIDER, &self.settings.model))
     }
 }
 

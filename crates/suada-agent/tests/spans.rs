@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use suada_agent::{
-    Agent, AgentError, ApprovalRequest, Compactor, Consolidator, Decision, HookError, Reflection,
-    RetryPolicy, TypedRequest, generate_typed,
+    Agent, AgentError, ApprovalRequest, Compactor, Consolidator, ContentCapture, Decision,
+    HookError, Reflection, RetryPolicy, TypedRequest, generate_typed,
 };
 use suada_core::{LlmError, Message, TokenUsage, ToolCall};
 use suada_history::InMemorySessions;
@@ -195,31 +195,33 @@ async fn a_run_traces_its_model_and_tool_calls() {
     let runs = recorder.named("agent.run");
     assert_eq!(runs.len(), 1);
     let (run_id, run) = &runs[0];
-    assert_eq!(field(run, "session_key"), "s1");
-    assert_eq!(field(run, "kind"), "input");
-    assert_eq!(field(run, "outcome"), "done");
-    assert_eq!(field(run, "last_iteration"), "1");
+    assert_eq!(field(run, "gen_ai.conversation.id"), "s1");
+    assert_eq!(field(run, "suada.run.kind"), "input");
+    assert_eq!(field(run, "suada.outcome"), "done");
+    assert_eq!(field(run, "suada.run.last_iteration"), "1");
 
     let calls = recorder.named("agent.llm_call");
     assert_eq!(calls.len(), 2);
     for (i, (_, call)) in calls.iter().enumerate() {
         assert_eq!(call.parent, Some(*run_id));
-        assert_eq!(field(call, "iteration"), i.to_string());
-        assert_eq!(field(call, "attempt"), "0");
-        assert_eq!(field(call, "outcome"), "ok");
+        assert_eq!(field(call, "suada.iteration"), i.to_string());
+        assert_eq!(field(call, "suada.attempt"), "0");
+        assert_eq!(field(call, "suada.outcome"), "ok");
     }
-    assert_eq!(field(&calls[0].1, "input_tokens"), "100");
-    assert_eq!(field(&calls[1].1, "output_tokens"), "5");
+    assert_eq!(field(&calls[0].1, "gen_ai.usage.input_tokens"), "100");
+    assert_eq!(field(&calls[1].1, "gen_ai.usage.output_tokens"), "5");
 
     let tools = recorder.named("agent.tool_call");
-    let by_tool: BTreeMap<&str, &Recorded> =
-        tools.iter().map(|(_, s)| (field(s, "tool"), s)).collect();
+    let by_tool: BTreeMap<&str, &Recorded> = tools
+        .iter()
+        .map(|(_, s)| (field(s, "gen_ai.tool.name"), s))
+        .collect();
     assert_eq!(by_tool.len(), 2);
     assert!(tools.iter().all(|(_, s)| s.parent == Some(*run_id)));
-    assert_eq!(field(by_tool["lookup"], "outcome"), "ok");
-    assert_eq!(field(by_tool["lookup"], "call_id"), "c1");
-    assert_eq!(field(by_tool["broken"], "outcome"), "error");
-    assert_eq!(field(by_tool["broken"], "error"), "boom");
+    assert_eq!(field(by_tool["lookup"], "suada.outcome"), "ok");
+    assert_eq!(field(by_tool["lookup"], "gen_ai.tool.call.id"), "c1");
+    assert_eq!(field(by_tool["broken"], "suada.outcome"), "error");
+    assert_eq!(field(by_tool["broken"], "otel.status_description"), "boom");
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -238,16 +240,24 @@ async fn a_failed_attempt_and_a_failed_run_say_why() {
     assert!(agent.answer("s1", Message::user("hi")).await.is_err());
 
     let calls = recorder.named("agent.llm_call");
-    let attempts: Vec<&str> = calls.iter().map(|(_, c)| field(c, "attempt")).collect();
+    let attempts: Vec<&str> = calls
+        .iter()
+        .map(|(_, c)| field(c, "suada.attempt"))
+        .collect();
     assert_eq!(attempts, ["0", "1"]);
     assert!(
-        calls.iter().all(|(_, c)| field(c, "outcome") == "error"),
+        calls
+            .iter()
+            .all(|(_, c)| field(c, "suada.outcome") == "error"),
         "{calls:?}"
     );
-    assert!(field(&calls[0].1, "error").ends_with("connection reset"));
+    assert!(field(&calls[0].1, "otel.status_description").ends_with("connection reset"));
     let (_, run) = &recorder.named("agent.run")[0];
-    assert_eq!(field(run, "outcome"), "llm_error");
-    assert!(field(run, "error").ends_with("connection reset"), "{run:?}");
+    assert_eq!(field(run, "suada.outcome"), "llm_error");
+    assert!(
+        field(run, "otel.status_description").ends_with("connection reset"),
+        "{run:?}"
+    );
     // The first attempt failed at once: its span does not cover the backoff.
     let closed: Vec<Instant> = calls.iter().map(|(_, c)| c.closed.unwrap()).collect();
     assert_eq!(closed[0], started);
@@ -281,25 +291,33 @@ async fn speculated_calls_and_critique_rounds_hang_under_the_run() {
     let tools = recorder.named("agent.tool_call");
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].1.parent, Some(run));
-    assert_eq!(field(&tools[0].1, "speculative"), "true");
-    assert_eq!(field(&tools[0].1, "outcome"), "ok");
+    assert_eq!(field(&tools[0].1, "suada.tool.speculative"), "true");
+    assert_eq!(field(&tools[0].1, "suada.outcome"), "ok");
     let calls = recorder.named("agent.llm_call");
-    let sources: Vec<&str> = calls.iter().map(|(_, c)| field(c, "source")).collect();
+    let sources: Vec<&str> = calls
+        .iter()
+        .map(|(_, c)| field(c, "suada.source"))
+        .collect();
     assert_eq!(sources, ["", "", "reflect:1"]);
     assert!(calls.iter().all(|(_, c)| c.parent == Some(run)));
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_dropped_run_leaves_its_outcome_empty() {
+async fn a_dropped_run_and_its_open_call_are_cancelled() {
     let recorder = Arc::new(Recorder::default());
     let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
     let llm = Arc::new(ScriptedProvider::new([Turn::text("Hi.")]));
     let agent = Agent::builder(llm, Arc::new(InMemorySessions::new())).build();
     let mut run = agent.run("s1", Message::user("hi"));
-    run.next().await.unwrap();
+    while recorder.named("agent.llm_call").is_empty() {
+        run.next().await.unwrap();
+    }
     drop(run);
-    let (_, span) = &recorder.named("agent.run")[0];
-    assert!(!span.fields.contains_key("outcome"), "{span:?}");
+    for name in ["agent.run", "agent.llm_call"] {
+        let (_, span) = &recorder.named(name)[0];
+        assert_eq!(field(span, "suada.outcome"), "cancelled", "{name}");
+        assert!(!span.fields.contains_key("error.type"));
+    }
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -320,8 +338,11 @@ async fn a_run_waiting_on_approval_is_not_an_error() {
     let result = agent.answer("s1", Message::user("pay")).await;
     assert!(matches!(result, Err(AgentError::ApprovalPending { .. })));
     let (_, run) = &recorder.named("agent.run")[0];
-    assert_eq!(field(run, "outcome"), "approval_pending");
-    assert!(!run.fields.contains_key("error"), "{run:?}");
+    assert_eq!(field(run, "suada.outcome"), "approval_pending");
+    assert!(
+        !run.fields.contains_key("otel.status_description"),
+        "{run:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -347,16 +368,16 @@ async fn a_compaction_is_a_model_call_of_its_run() {
         .named("agent.llm_call")
         .into_iter()
         .map(|(_, c)| c)
-        .filter(|c| field(c, "source") == "compaction")
+        .filter(|c| field(c, "suada.source") == "compaction")
         .collect();
     assert_eq!(compactions.len(), 2);
     assert_eq!(compactions[0].parent, Some(runs[2].0));
-    assert_eq!(field(&compactions[0], "outcome"), "error");
-    assert!(field(&compactions[0], "error").ends_with("empty summary"));
-    assert_eq!(field(&compactions[0], "input_tokens"), "40");
+    assert_eq!(field(&compactions[0], "suada.outcome"), "error");
+    assert!(field(&compactions[0], "otel.status_description").ends_with("empty summary"));
+    assert_eq!(field(&compactions[0], "gen_ai.usage.input_tokens"), "40");
     assert_eq!(compactions[1].parent, Some(runs[3].0));
-    assert_eq!(field(&compactions[1], "outcome"), "ok");
-    assert_eq!(field(&compactions[1], "output_tokens"), "4");
+    assert_eq!(field(&compactions[1], "suada.outcome"), "ok");
+    assert_eq!(field(&compactions[1], "gen_ai.usage.output_tokens"), "4");
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -383,9 +404,15 @@ async fn a_consolidation_follows_from_its_run_and_holds_its_model_calls() {
     let run = recorder.named("agent.run")[0].0;
     let (id, done) = recorder.named("agent.consolidation").remove(0);
     assert_eq!((done.parent, &*done.follows), (None, &[run][..]));
-    assert_eq!(field(&done, "session_key"), "s1");
-    assert_eq!(field(&done, "outcome"), "ok");
-    assert_eq!((field(&done, "before"), field(&done, "after")), ("0", "1"));
+    assert_eq!(field(&done, "gen_ai.conversation.id"), "s1");
+    assert_eq!(field(&done, "suada.outcome"), "ok");
+    assert_eq!(
+        (
+            field(&done, "suada.memory.notes_before"),
+            field(&done, "suada.memory.notes_after")
+        ),
+        ("0", "1")
+    );
     // The reply that did not decode was billed too, as its own attempt.
     let calls: Vec<Recorded> = recorder
         .named("agent.llm_call")
@@ -395,7 +422,12 @@ async fn a_consolidation_follows_from_its_run_and_holds_its_model_calls() {
         .collect();
     let seen: Vec<(&str, &str)> = calls
         .iter()
-        .map(|c| (field(c, "attempt"), field(c, "input_tokens")))
+        .map(|c| {
+            (
+                field(c, "suada.attempt"),
+                field(c, "gen_ai.usage.input_tokens"),
+            )
+        })
         .collect();
     assert_eq!(seen, [("0", "30"), ("1", "60")]);
 }
@@ -416,9 +448,9 @@ async fn a_consolidation_says_when_it_was_skipped_or_failed() {
     consolidator.consolidate("u", &said).await.unwrap_err();
 
     let spans = recorder.named("agent.consolidation");
-    assert_eq!(field(&spans[0].1, "outcome"), "skipped");
-    assert_eq!(field(&spans[1].1, "outcome"), "error");
-    assert!(field(&spans[1].1, "error").ends_with("connection reset"));
+    assert_eq!(field(&spans[0].1, "suada.outcome"), "skipped");
+    assert_eq!(field(&spans[1].1, "suada.outcome"), "error");
+    assert!(field(&spans[1].1, "otel.status_description").ends_with("connection reset"));
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -435,8 +467,8 @@ async fn a_consumer_that_stops_at_done_still_sees_the_run_succeed() {
     }
     drop(run);
     let (_, span) = &recorder.named("agent.run")[0];
-    assert_eq!(field(span, "outcome"), "done");
-    assert_eq!(field(span, "last_iteration"), "0");
+    assert_eq!(field(span, "suada.outcome"), "done");
+    assert_eq!(field(span, "suada.run.last_iteration"), "0");
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -451,8 +483,11 @@ async fn a_run_stopped_before_any_model_call_has_no_last_iteration() {
     .build();
     agent.answer("s1", Message::user("hi")).await.unwrap_err();
     let (_, run) = &recorder.named("agent.run")[0];
-    assert_eq!(field(run, "outcome"), "hook_rejected");
-    assert!(!run.fields.contains_key("last_iteration"), "{run:?}");
+    assert_eq!(field(run, "suada.outcome"), "hook_rejected");
+    assert!(
+        !run.fields.contains_key("suada.run.last_iteration"),
+        "{run:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -502,10 +537,13 @@ async fn time_waiting_on_a_person_has_its_own_span() {
         let (_, asked) = recorder.named("agent.approval").remove(0);
         assert_eq!(asked.parent, Some(run));
         assert_eq!(
-            (field(&asked, "tool"), field(&asked, "call_id")),
+            (
+                field(&asked, "gen_ai.tool.name"),
+                field(&asked, "gen_ai.tool.call.id")
+            ),
             ("pay", "c1")
         );
-        assert_eq!(field(&asked, "outcome"), outcome);
+        assert_eq!(field(&asked, "suada.outcome"), outcome);
         let waited = asked.closed.unwrap() - started;
         assert_eq!(waited, waits.min(minute * 2), "{outcome}");
         // Only an approved call runs.
@@ -529,11 +567,19 @@ async fn a_rejected_reply_is_an_error_that_does_not_quote_it() {
     let request = TypedRequest::new(&messages).with_retries(0);
     generate_typed::<Place>(&llm, request).await.unwrap_err();
     let (_, call) = &recorder.named("agent.llm_call")[0];
-    assert_eq!(field(call, "outcome"), "error");
-    assert!(field(call, "error").contains("does not decode: Data error at line 1"));
-    assert!(!field(call, "error").contains("private"), "{call:?}");
+    assert_eq!(field(call, "suada.outcome"), "error");
+    assert!(
+        field(call, "otel.status_description").contains("does not decode: Data error at line 1")
+    );
+    assert!(
+        !field(call, "otel.status_description").contains("private"),
+        "{call:?}"
+    );
     // The fake reported no usage: absent, not zero.
-    assert!(!call.fields.contains_key("input_tokens"), "{call:?}");
+    assert!(
+        !call.fields.contains_key("gen_ai.usage.input_tokens"),
+        "{call:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -551,7 +597,10 @@ async fn a_failed_background_consolidation_logs_inside_its_span() {
     agent.shutdown().await;
     let (id, span) = recorder.named("agent.consolidation").remove(0);
     assert_eq!(
-        (field(&span, "outcome"), field(&span, "before")),
+        (
+            field(&span, "suada.outcome"),
+            field(&span, "suada.memory.notes_before")
+        ),
         ("error", "0")
     );
     let events = recorder.events.lock().unwrap();
@@ -564,5 +613,103 @@ async fn a_failed_background_consolidation_logs_inside_its_span() {
         .unwrap();
     assert_eq!(*within, Some(id));
     assert_eq!(warning["session_key"], "s1");
-    assert!(!warning["error"].contains("private") && !field(&span, "error").contains("private"));
+    assert!(
+        !warning["error"].contains("private")
+            && !field(&span, "otel.status_description").contains("private")
+    );
+}
+
+/// A run of one tool call and an answer, by an agent called `support` on
+/// a named model.
+async fn support_run(capture: Option<ContentCapture>) -> Arc<Recorder> {
+    let recorder = Arc::new(Recorder::default());
+    let _guard = tracing::subscriber::set_default(Shared(Arc::clone(&recorder)));
+    let llm = ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("c1", "lookup", r#"{"q":"x"}"#),
+            ToolCall::new("c2", "broken", "{}"),
+        ])
+        .with_usage(TokenUsage::new(100, 7).with_cache(60, 30)),
+        Turn::text("It is 42.").with_usage(TokenUsage::new(120, 5)),
+    ])
+    .with_target("anthropic", "claude-opus-5-6");
+    let mut tools = Registry::builder();
+    tools
+        .register(FakeTool::new("lookup").with_result("42"))
+        .unwrap();
+    tools
+        .register(FakeTool::new("broken").with_error(|| ToolError::transient("boom")))
+        .unwrap();
+    let agent = Agent::builder(Arc::new(llm), Arc::new(InMemorySessions::new()))
+        .name("support")
+        .capture_content(capture)
+        .tools(tools.build().unwrap())
+        .build();
+    let question = Message::user("what is x?");
+    agent.answer("s1", question).await.unwrap();
+    recorder
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn spans_follow_the_genai_conventions() {
+    let recorder = support_run(None).await;
+    let run = &recorder.named("agent.run")[0].1;
+    for (name, value) in [
+        ("otel.name", "invoke_agent support"),
+        ("gen_ai.operation.name", "invoke_agent"),
+        ("gen_ai.agent.name", "support"),
+        ("gen_ai.agent.invocation.root", "true"),
+        ("gen_ai.usage.input_tokens", "220"),
+        ("gen_ai.usage.output_tokens", "12"),
+        ("error.type", ""),
+    ] {
+        assert_eq!(field(run, name), value, "{name}");
+    }
+    let call = &recorder.named("agent.llm_call")[0].1;
+    for (name, value) in [
+        ("otel.name", "chat claude-opus-5-6"),
+        ("otel.kind", "client"),
+        ("gen_ai.operation.name", "chat"),
+        ("gen_ai.provider.name", "anthropic"),
+        ("gen_ai.request.model", "claude-opus-5-6"),
+        ("gen_ai.conversation.id", "s1"),
+        ("gen_ai.usage.cache_read.input_tokens", "60"),
+        ("gen_ai.usage.cache_write.input_tokens", "30"),
+    ] {
+        assert_eq!(field(call, name), value, "{name}");
+    }
+    let tools = recorder.named("agent.tool_call");
+    assert_eq!(field(&tools[0].1, "otel.name"), "execute_tool lookup");
+    assert_eq!(field(&tools[1].1, "error.type"), "transient");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_said_is_recorded_unless_asked_for() {
+    let content = [
+        "gen_ai.system_instructions",
+        "gen_ai.input.messages",
+        "gen_ai.output.messages",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.tool.call.result",
+    ];
+    let quiet = support_run(None).await;
+    for span in quiet.spans.lock().unwrap().values() {
+        assert!(content.iter().all(|c| field(span, c).is_empty()));
+    }
+
+    let open = support_run(Some(ContentCapture::new())).await;
+    let calls = open.named("agent.llm_call");
+    let input = field(&calls[0].1, "gen_ai.input.messages");
+    assert!(input.contains("what is x?"), "{input}");
+    assert_eq!(
+        field(&calls[1].1, "gen_ai.output.messages"),
+        r#"[{"role":"assistant","parts":[{"type":"text","content":"It is 42."}],"finish_reason":"stop"}]"#
+    );
+    let tools = open.named("agent.tool_call");
+    assert_eq!(
+        field(&tools[0].1, "gen_ai.tool.call.arguments"),
+        r#"{"q":"x"}"#
+    );
+    assert_eq!(field(&tools[0].1, "gen_ai.tool.call.result"), "42");
+    assert_eq!(field(&tools[1].1, "gen_ai.tool.call.result"), "boom");
 }

@@ -40,14 +40,15 @@ use crate::compaction;
 use crate::context::{Policy, PromptCache, Report, Request, estimate_tokens};
 use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
-use crate::hooks::{LlmCall, RetryAttempt, RunKind, RunStart};
+use crate::hooks::{HookError, LlmCall, RetryAttempt, RunKind, RunStart};
 use crate::inbox::Inbox;
 use crate::lineage::Lineage;
 use crate::memory::Job;
 use crate::profile;
 use crate::sink::Sink;
-use crate::spans;
+use crate::spans::{self, Actor, Failure, ModelCall, OpenSpan, RunEnd};
 use crate::text;
+use crate::verdict::{Reporter, VerdictKind};
 pub(crate) use gate::awaiting_approval;
 use wave::Dispatch;
 
@@ -119,9 +120,18 @@ pub(crate) struct Turn<'a, S> {
     /// The run's `tracing` span, parent of its call spans; disabled until
     /// the run starts, and without a subscriber.
     pub(super) span: Span,
+    /// Whether `span` says how the run ended.
+    ended: bool,
 }
 
 impl<S> Turn<'_, S> {
+    /// Records how the run ended on its span, once.
+    fn end_span(&mut self, end: RunEnd<'_>) {
+        if !std::mem::replace(&mut self.ended, true) {
+            spans::end_run(&self.span, self.last_call, &self.spent, end);
+        }
+    }
+
     /// Starts the consolidation of this run's session, once, if the run
     /// started and a consolidator is set: just before the run's last
     /// event, since a consumer may drop the stream as soon as it has it.
@@ -157,9 +167,11 @@ impl<S> Turn<'_, S> {
 
 /// A run dropped mid-way (its stream dropped, a client gone) still
 /// consolidates what it stored, as Go does after a cancelled run; a run
-/// that ended has fired already, or had nothing to fire.
+/// that ended has fired already, or had nothing to fire. Its span says it
+/// was cancelled.
 impl<S> Drop for Turn<'_, S> {
     fn drop(&mut self) {
+        self.end_span(RunEnd::Cancelled);
         self.consolidate_later();
     }
 }
@@ -204,6 +216,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             offered: None,
             started: false,
             span: Span::none(),
+            ended: false,
         }
     }
 
@@ -217,12 +230,12 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// answer's `done`, or the error) a run reports what half-succeeded,
     /// then what it cost.
     pub(crate) async fn run(&mut self, start: Start) -> Result<(), AgentError> {
-        self.span = spans::run(self.key, start.kind());
+        self.span = spans::run(self.actor(), !self.lineage.is_worker(), start.kind());
         let span = self.span.clone();
         let result = self.run_steps(start).instrument(span).await;
         // A success was recorded before its `done` went out (`finish`).
         if let Err(err) = &result {
-            spans::end_run(&self.span, self.last_call, Some(err));
+            self.end_span(RunEnd::Failed(err));
         }
         result
     }
@@ -284,7 +297,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         for hook in &self.inner.hooks.before_run {
             hook.before_run(run)
                 .await
-                .map_err(AgentError::HookRejected)?;
+                .map_err(|error| self.rejected(error))?;
         }
         Ok(())
     }
@@ -395,16 +408,58 @@ impl<'a, S: Sink> Turn<'a, S> {
         }
     }
 
+    /// The agent model's name, if priced.
+    fn priced_model(&self) -> Option<&'a str> {
+        let pricing = self.lineage.settings.pricing.as_ref();
+        pricing.map(|(model, _)| model.as_str())
+    }
+
+    /// Whose spans the run's are.
+    pub(super) fn actor(&self) -> Actor<'a> {
+        Actor {
+            session: &self.lineage.owner,
+            agent: self.lineage.agent_name(),
+        }
+    }
+
+    /// Reports the run's verdicts to the hooks that listen.
+    pub(super) fn verdicts(&self) -> Reporter<'a> {
+        let Actor { session, agent } = self.actor();
+        Reporter {
+            hooks: &self.lineage.settings.verdicts,
+            session_key: session,
+            agent,
+        }
+    }
+
+    /// A hook refused: reported, and the error that ends the run.
+    fn rejected(&self, error: HookError) -> AgentError {
+        self.verdicts()
+            .report(VerdictKind::HookRejected { error: &error });
+        AgentError::HookRejected(error)
+    }
+
+    /// A model call of the run's current step, for its span.
+    fn model_call(&self) -> ModelCall<'a> {
+        let settings = &self.lineage.settings;
+        ModelCall {
+            actor: Some(self.actor()),
+            iteration: Some(self.iteration),
+            capture: settings.capture,
+            ..ModelCall::default()
+        }
+    }
+
     /// The agent model's rates, if set.
     fn pricing(&self) -> Option<&'a ModelPricing> {
         self.lineage.settings.pricing.as_ref().map(|(_, p)| p)
     }
 
-    /// Emits what the run cost, once, if it used anything and either a
+    /// Emits what the run cost, just before its last event, if it used anything and either a
     /// price was set or a provider billed something: without either, the
     /// usage events already say it all.
     async fn report_cost(&mut self) {
-        let spent = std::mem::take(&mut self.spent);
+        let spent = self.spent;
         let model = self.lineage.settings.pricing.as_ref().map(|(m, _)| m);
         if spent.is_empty() || (model.is_none() && spent.usd == 0.0) {
             return;
@@ -520,16 +575,13 @@ impl<'a, S: Sink> Turn<'a, S> {
             .previous
             .and_then(|r| history.get(r))
             .map(|m| m.content.as_str());
-        let (summary, usage) = {
-            // No model: the summarizer's is not known by name.
-            let traced = spans::llm_call(&self.span, self.iteration, 0, Some("compaction"), None);
-            let call = compactor.summarize(previous, span);
-            let (summary, usage) = call.instrument(traced.clone()).await;
-            let error = summary.as_ref().err().map(|e| || e.message());
-            spans::end_llm_call(&traced, usage, error);
-            (summary, usage)
-        };
         let pricing = compactor.pricing.as_ref().or_else(|| self.pricing());
+        let call = ModelCall {
+            source: Some("compaction"),
+            pricing,
+            ..self.model_call()
+        };
+        let (summary, usage) = compactor.summarize(previous, span, &self.span, call).await;
         self.charge(usage, pricing);
         let summarized = span.len();
         let mut event = CompactedEvent {
@@ -831,20 +883,19 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.check_budget()?;
         self.before_llm(messages, attempt, source).await?;
         loop {
-            let model = self
-                .lineage
-                .settings
-                .pricing
-                .as_ref()
-                .map(|(m, _)| m.as_str());
             // In a block, so the attempt's span closes with it and not
             // after the backoff below.
             let result = {
-                let source_name = source.map(|s| &**s);
-                let span = spans::llm_call(&self.span, self.iteration, attempt, source_name, model);
+                let call = ModelCall {
+                    attempt,
+                    source: source.map(|s| &**s),
+                    model: self.priced_model(),
+                    pricing: self.pricing(),
+                    ..self.model_call()
+                };
                 self.last_call = Some(self.iteration);
-                let reply = self.stream_reply(messages, choice, dispatch, source, &span);
-                reply.instrument(span.clone()).await
+                self.stream_reply(messages, choice, dispatch, source, call)
+                    .await
             };
             let failed = match result {
                 Ok(reply) => return Ok(reply),
@@ -908,7 +959,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         for hook in hooks {
             hook.before_llm(call)
                 .await
-                .map_err(AgentError::HookRejected)?;
+                .map_err(|error| self.rejected(error))?;
         }
         Ok(())
     }
@@ -924,7 +975,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         choice: ToolChoice<'_>,
         dispatch: &mut Dispatch<'a>,
         source: Option<&Arc<str>>,
-        span: &Span,
+        call: ModelCall<'_>,
     ) -> Result<LlmResult, Failed> {
         let inner = self.inner;
         // Shared, so the borrow outlives no `&mut self` below.
@@ -942,7 +993,22 @@ impl<'a, S: Sink> Turn<'a, S> {
             .with_tools(tools)
             .with_tool_choice(choice);
         req.thinking_budget = inner.thinking_budget;
-        let mut stream = inner.llm.stream(&req);
+        let span = call.open(&self.span, &*inner.llm, &req);
+        let traced = span.clone();
+        self.read_reply(&req, dispatch, source, (call, span))
+            .instrument(traced)
+            .await
+    }
+
+    /// Sends `req` and reads the reply, recording it on `span`.
+    async fn read_reply(
+        &mut self,
+        req: &GenerateRequest<'_>,
+        dispatch: &mut Dispatch<'a>,
+        source: Option<&Arc<str>>,
+        (call, span): (ModelCall<'_>, OpenSpan),
+    ) -> Result<LlmResult, Failed> {
+        let mut stream = self.inner.llm.stream(req);
         let mut reply = LlmResult::default();
         let mut failure = None;
         // Whether the consumer has seen part of this reply, which a retry
@@ -958,19 +1024,19 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Ok(Delta::Thought(message)) => {
                     self.emit_as(source, ThoughtEvent { message }.into()).await;
                 }
-                Ok(Delta::ToolCall(call)) if choice == ToolChoice::None => {
-                    reply.tool_calls.push(call);
+                Ok(Delta::ToolCall(called)) if req.tool_choice == ToolChoice::None => {
+                    reply.tool_calls.push(called);
                 }
-                Ok(Delta::ToolCall(call)) => {
+                Ok(Delta::ToolCall(called)) => {
                     streamed = true;
                     let ready = ToolCallReadyEvent {
-                        id: call.id.clone(),
-                        name: call.name.clone(),
-                        args: call.arguments.clone(),
+                        id: called.id.clone(),
+                        name: called.name.clone(),
+                        args: called.arguments.clone(),
                     };
                     self.sink.emit(ready.into()).await;
-                    self.speculate(dispatch, reply.tool_calls.len(), &call);
-                    reply.tool_calls.push(call);
+                    self.speculate(dispatch, reply.tool_calls.len(), &called);
+                    reply.tool_calls.push(called);
                 }
                 Ok(delta) => reply.extend([delta]),
                 Err(err) => {
@@ -980,8 +1046,9 @@ impl<'a, S: Sink> Turn<'a, S> {
             }
         }
         drop(stream);
-        let error = failure.as_ref().map(|e| || ErrorEvent::message_for(e));
-        spans::end_llm_call(span, reply.usage, error);
+        call.reply(&span, &reply.content, &reply.tool_calls, failure.is_some());
+        let error = failure.as_ref().map(|e| || Failure::of_call(e));
+        call.end(span, reply.usage, error);
         self.report_usage(reply.usage).await;
         match failure {
             Some(error) => Err(Failed {
@@ -1021,7 +1088,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.consolidate_later();
         // Recorded first: a consumer may drop the stream at `done`, and
         // nothing after this emit would run.
-        spans::end_run(&self.span, self.last_call, None);
+        self.end_span(RunEnd::Done);
         self.sink.emit(DoneEvent {}.into()).await;
         Ok(())
     }

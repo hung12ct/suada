@@ -1,0 +1,61 @@
+[package]
+name = "suada-telemetry"
+description = "OpenTelemetry for suada agents: OTLP export of their spans, and GenAI metrics read from them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# OTLP over HTTP (protobuf).
+http = [
+    "dep:opentelemetry-otlp",
+    "opentelemetry-otlp/gzip-http",
+    "opentelemetry-otlp/http-proto",
+    "opentelemetry-otlp/reqwest-blocking-client",
+    "opentelemetry-otlp/reqwest-rustls",
+]
+# OTLP over gRPC.
+grpc = [
+    "dep:opentelemetry-otlp",
+    "opentelemetry-otlp/grpc-tonic",
+    "opentelemetry-otlp/gzip-tonic",
+    "opentelemetry-otlp/tls-aws-lc",
+    "opentelemetry-otlp/tls-roots",
+]
+
+[dependencies]
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+opentelemetry-otlp = { workspace = true, optional = true, features = ["metrics", "trace"] }
+opentelemetry_sdk = { workspace = true, features = ["metrics", "trace"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "http2", "tokio"] }
+futures-executor.workspace = true
+opentelemetry-proto = { workspace = true, features = ["gen-tonic", "metrics", "trace"] }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost.workspace = true
+serde_json.workspace = true
+suada-agent.workspace = true
+suada-core.workspace = true
+suada-history.workspace = true
+suada-llm = { workspace = true, features = ["fake"] }
+suada-tools = { workspace = true, features = ["fake"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
+tonic = { workspace = true, features = ["router"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

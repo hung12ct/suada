@@ -13,12 +13,13 @@ use std::time::Duration;
 use futures_util::{FutureExt as _, StreamExt as _};
 use suada_core::{
     BehaviorProfile, Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, Role,
-    SessionError, SessionManager,
+    SessionError, SessionManager, TokenUsage,
 };
 use tracing::{Instrument as _, Span};
 
 use crate::memory::Background;
-use crate::{spans, text};
+use crate::spans::{self, Failure, ModelCall};
+use crate::text;
 
 /// The most characters of one message a summary reads (Go: 300 bytes).
 const MESSAGE_CHARS: usize = 300;
@@ -167,11 +168,36 @@ impl ProfileSummarizer {
         let prompt = self.prompt.as_deref().unwrap_or(text::PROFILE_PROMPT);
         let messages = [Message::system(prompt), Message::user(user)];
         let request = GenerateRequest::new(&messages).with_max_tokens(self.max_tokens);
-        let mut stream = self.llm.stream(&request);
+        let call = ModelCall {
+            source: Some("profile"),
+            ..ModelCall::default()
+        };
+        let span = call.open(&Span::current(), &*self.llm, &request);
+        let mut usage = TokenUsage::default();
+        let work = self.write(&request, &mut usage).instrument(span.clone());
+        let reply = work.await;
+        call.end(
+            span,
+            usage,
+            reply.as_ref().err().map(|e| || Failure::of_call(e)),
+        );
+        let reply = reply?;
+        let reply = reply.trim();
+        Ok((!reply.is_empty()).then(|| reply.to_owned()))
+    }
+
+    /// The text `request` asks for, adding what it uses to `usage`.
+    async fn write(
+        &self,
+        request: &GenerateRequest<'_>,
+        usage: &mut TokenUsage,
+    ) -> Result<String, LlmError> {
+        let mut stream = self.llm.stream(request);
         let mut reply = String::new();
         while let Some(item) = stream.next().await {
             match item {
                 Ok(Delta::Text(text)) => reply.push_str(&text),
+                Ok(Delta::Usage(u)) => *usage += u,
                 Ok(_) => {}
                 // Cut by the cap: kept, as in Go.
                 Err(LlmError::Incomplete {
@@ -181,8 +207,7 @@ impl ProfileSummarizer {
                 Err(err) => return Err(err),
             }
         }
-        let reply = reply.trim();
-        Ok((!reply.is_empty()).then(|| reply.to_owned()))
+        Ok(reply)
     }
 
     /// Claims the summary of `key`, if none runs.

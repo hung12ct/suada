@@ -297,7 +297,8 @@ type asyncCase struct {
 	Seed   map[string]history.AsyncTask `json:"seed,omitempty"`
 	Script []turnSpec                   `json:"script"`
 	Steps  []taskStep                   `json:"steps"`
-	// Opening is the worker's first request.
+	// Opening is the worker's first request; absent from a case that cancels
+	// a running worker, which may or may not have sent one by then.
 	Opening []history.Message `json:"opening,omitempty"`
 }
 
@@ -430,7 +431,10 @@ func runAsyncCase(c *asyncCase) error {
 		}
 		step.Result, step.Error = label(step.Result), label(step.Error)
 	}
-	if sent := model.take(); len(sent) > 0 {
+	raced := slices.ContainsFunc(c.Steps, func(s taskStep) bool {
+		return strings.HasSuffix(s.Result, "has been cancelled.")
+	})
+	if sent := model.take(); len(sent) > 0 && !raced {
 		c.Opening = sent[0]
 	}
 	return nil

@@ -106,6 +106,21 @@ impl Registry {
         Self::from_sorted(tools, specs)
     }
 
+    /// These tools, each wrapped with `middleware`: as
+    /// [`RegistryBuilder::layer`], for a registry already built. Every tool
+    /// keeps its name and definition, whatever the wrapper's descriptor
+    /// says.
+    #[must_use]
+    pub fn layered(&self, middleware: &dyn Middleware) -> Self {
+        let wrap = |tool: &Arc<dyn Tool>| middleware.wrap(Arc::clone(tool));
+        Self {
+            inner: Arc::new(Inner {
+                tools: self.inner.tools.iter().map(wrap).collect(),
+                specs: self.inner.specs.clone(),
+            }),
+        }
+    }
+
     fn from_sorted(tools: Vec<Arc<dyn Tool>>, specs: Vec<ToolSpec>) -> Self {
         Self {
             inner: Arc::new(Inner {

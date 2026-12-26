@@ -25,6 +25,16 @@ gemini-adc = ["gemini", "suada-gemini/adc"]
 mcp = ["dep:suada-mcp"]
 mcp-stdio = ["mcp", "suada-mcp/stdio"]
 mcp-http = ["mcp", "suada-mcp/http"]
+# OpenTelemetry traces and metrics of agents, as `suada::telemetry`. Its OTLP
+# export: HTTP (`telemetry-http`), gRPC (`telemetry-grpc`).
+telemetry = ["dep:suada-telemetry"]
+telemetry-http = ["telemetry", "suada-telemetry/http"]
+telemetry-grpc = ["telemetry", "suada-telemetry/grpc"]
+# A signed audit trail of what agents do, as `suada::auditlog`. Its OTLP
+# export: HTTP (`auditlog-http`), gRPC (`auditlog-grpc`).
+auditlog = ["dep:suada-auditlog"]
+auditlog-http = ["auditlog", "suada-auditlog/http"]
+auditlog-grpc = ["auditlog", "suada-auditlog/grpc"]
 # Sessions as JSON files in a directory: `suada::history::FileSessions`.
 file = ["suada-history/file"]
 # Sessions in MySQL through `sqlx`: `suada::history::MySqlSessions`.
@@ -44,9 +54,11 @@ suada-llm.workspace = true
 suada-memory.workspace = true
 suada-tools.workspace = true
 suada-anthropic = { workspace = true, optional = true }
+suada-auditlog = { workspace = true, optional = true }
 suada-gemini = { workspace = true, optional = true }
 suada-mcp = { workspace = true, optional = true }
 suada-openai = { workspace = true, optional = true }
+suada-telemetry = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-executor.workspace = true

@@ -1,0 +1,71 @@
+[package]
+name = "suada-auditlog"
+description = "Audit trail for suada agents: typed events, numbered and signed, written to an OTLP collector or a file."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Writes to an OTLP collector over HTTP (protobuf, rustls).
+http = ["_otlp", "dep:bytes", "dep:flate2", "dep:httpdate", "dep:reqwest", "reqwest/rustls"]
+# Writes to an OTLP collector over gRPC (rustls, platform roots).
+grpc = [
+    "_otlp",
+    "dep:tonic",
+    "opentelemetry-proto/gen-tonic",
+    "tonic/gzip",
+    "tonic/tls-aws-lc",
+    "tonic/tls-native-roots",
+]
+# What both share; not for direct use.
+_otlp = ["dep:opentelemetry-proto", "dep:percent-encoding", "dep:prost"]
+
+[dependencies]
+suada-agent.workspace = true
+suada-core.workspace = true
+suada-tools.workspace = true
+bytes = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+hmac.workspace = true
+httpdate = { workspace = true, optional = true }
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+opentelemetry-proto = { workspace = true, optional = true, features = ["gen-tonic-messages", "logs"] }
+percent-encoding = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tonic = { workspace = true, optional = true }
+tracing.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "http2", "tokio"] }
+flate2.workspace = true
+opentelemetry-proto = { workspace = true, features = ["gen-tonic", "logs"] }
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }
+prost.workspace = true
+schemars.workspace = true
+suada-history.workspace = true
+suada-llm = { workspace = true, features = ["fake"] }
+suada-tools = { workspace = true, features = ["fake"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+tonic = { workspace = true, features = ["router", "server"] }
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

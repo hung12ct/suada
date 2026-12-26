@@ -59,6 +59,13 @@ jobs:
           cargo clippy -p suada-mcp --all-targets
           cargo clippy -p suada-mcp --features stdio --all-targets
           cargo clippy -p suada-mcp --features http --all-targets
+      - name: Check the OTLP transports alone
+        run: |
+          for crate in suada-telemetry suada-auditlog; do
+            cargo clippy -p "$crate" --all-targets
+            cargo clippy -p "$crate" --features http --all-targets
+            cargo clippy -p "$crate" --features grpc --all-targets
+          done
       - run: cargo nextest run --workspace --all-features
       - run: cargo test --workspace --doc --all-features
       # Every example drives a scripted model, so each runs offline.

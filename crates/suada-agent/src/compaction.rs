@@ -12,9 +12,11 @@ use suada_core::event::ErrorEvent;
 use suada_core::{
     Delta, GenerateRequest, IncompleteKind, LlmError, LlmProvider, Message, Role, TokenUsage,
 };
+use tracing::{Instrument as _, Span};
 
 use crate::context::{Layout, snap_in_turn, snap_to_user};
 use crate::cost::ModelPricing;
+use crate::spans::{Failure, ModelCall};
 use crate::text;
 
 /// The summary cap when none is set: about 1.5k tokens. The summary rides
@@ -116,12 +118,15 @@ impl Compactor {
         self
     }
 
-    /// Merges `span` into `previous`, returning the new summary or why
+    /// Merges `span` into `previous`, in a span of `call` under `parent`,
+    /// returning the new summary or why
     /// there is none, and the call's usage either way.
     pub(crate) async fn summarize(
         &self,
         previous: Option<&str>,
         span: &[Message],
+        parent: &Span,
+        call: ModelCall<'_>,
     ) -> (Result<String, SummaryError>, TokenUsage) {
         let limit = self.max_summary_chars.get();
         let prompt = self
@@ -138,7 +143,24 @@ impl Compactor {
         // stops a runaway one before it is paid for.
         let cap = NonZeroU32::try_from(self.max_summary_chars).unwrap_or(NonZeroU32::MAX);
         let request = GenerateRequest::new(&messages).with_max_tokens(cap);
-        let mut stream = self.llm.stream(&request);
+        let traced = call.open(parent, &*self.llm, &request);
+        let work = self.write(&request, limit).instrument(traced.clone());
+        let (summary, usage) = work.await;
+        if let Ok(text) = &summary {
+            call.reply(&traced, text, &[], false);
+        }
+        let error = summary.as_ref().err().map(|e| || e.failure());
+        call.end(traced, usage, error);
+        (summary, usage)
+    }
+
+    /// The summary `request` asks for, capped at `limit` characters.
+    async fn write(
+        &self,
+        request: &GenerateRequest<'_>,
+        limit: usize,
+    ) -> (Result<String, SummaryError>, TokenUsage) {
+        let mut stream = self.llm.stream(request);
         let mut summary = String::new();
         let mut usage = TokenUsage::default();
         while let Some(item) = stream.next().await {
@@ -195,6 +217,14 @@ impl SummaryError {
         match self {
             Self::Empty => text::EMPTY_SUMMARY.to_owned(),
             Self::Provider(err) => text::compaction_failed(&ErrorEvent::message_for(err)),
+        }
+    }
+
+    /// The failure its span records.
+    fn failure(&self) -> Failure {
+        match self {
+            Self::Empty => Failure::new("empty_reply", text::EMPTY_SUMMARY),
+            Self::Provider(err) => Failure::of_call(err),
         }
     }
 }

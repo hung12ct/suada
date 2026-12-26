@@ -1,0 +1,334 @@
+{
+  "name": "spans",
+  "kind": "telemetry.spans",
+  "reference": "gopheragent@v0.48.0",
+  "payload": [
+    {
+      "name": "tool_round",
+      "capture": false,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Let me look.",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 7,
+            "total_tokens": 107
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 5,
+            "total_tokens": 125
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "input": "weather?",
+      "spans": [
+        {
+          "name": "invoke_agent helper",
+          "kind": "internal",
+          "failed": false,
+          "parent": "",
+          "attrs": {
+            "gen_ai.agent.name": "helper",
+            "gen_ai.conversation.id": "s-1",
+            "gen_ai.operation.name": "invoke_agent"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.usage.input_tokens": 100,
+            "gen_ai.usage.output_tokens": 7
+          }
+        },
+        {
+          "name": "execute_tool lookup",
+          "kind": "internal",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.tool.name": "lookup"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.usage.input_tokens": 120,
+            "gen_ai.usage.output_tokens": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool_round_with_content",
+      "capture": true,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "content": "Let me look.",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "lookup",
+              "args": "{\"q\":\"x\"}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 7,
+            "total_tokens": 107
+          }
+        },
+        {
+          "content": "Sunny.",
+          "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 5,
+            "total_tokens": 125
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "lookup",
+          "result": "sunny"
+        }
+      ],
+      "input": "weather?",
+      "spans": [
+        {
+          "name": "invoke_agent helper",
+          "kind": "internal",
+          "failed": false,
+          "parent": "",
+          "attrs": {
+            "gen_ai.agent.name": "helper",
+            "gen_ai.conversation.id": "s-1",
+            "gen_ai.operation.name": "invoke_agent"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"weather?\"}]}]",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Let me look.\"},{\"type\":\"tool_call\",\"id\":\"c1\",\"name\":\"lookup\",\"arguments\":{\"q\":\"x\"}}],\"finish_reason\":\"tool_call\"}]",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"You are terse.\"}]",
+            "gen_ai.usage.input_tokens": 100,
+            "gen_ai.usage.output_tokens": 7
+          }
+        },
+        {
+          "name": "execute_tool lookup",
+          "kind": "internal",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.tool.call.arguments": "{\"q\":\"x\"}",
+            "gen_ai.tool.call.result": "sunny",
+            "gen_ai.tool.name": "lookup"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"weather?\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Let me look.\"},{\"type\":\"tool_call\",\"id\":\"c1\",\"name\":\"lookup\",\"arguments\":{\"q\":\"x\"}}]},{\"role\":\"tool\",\"parts\":[{\"type\":\"tool_call_response\",\"id\":\"c1\",\"response\":\"sunny\"}]}]",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Sunny.\"}],\"finish_reason\":\"stop\"}]",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"You are terse.\"}]",
+            "gen_ai.usage.input_tokens": 120,
+            "gen_ai.usage.output_tokens": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool_error",
+      "capture": true,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "broken",
+              "args": "{}"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12
+          }
+        },
+        {
+          "content": "Sorry.",
+          "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 3,
+            "total_tokens": 23
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "broken",
+          "error": "boom"
+        }
+      ],
+      "input": "go",
+      "spans": [
+        {
+          "name": "invoke_agent helper",
+          "kind": "internal",
+          "failed": false,
+          "parent": "",
+          "attrs": {
+            "gen_ai.agent.name": "helper",
+            "gen_ai.conversation.id": "s-1",
+            "gen_ai.operation.name": "invoke_agent"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"go\"}]}]",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c1\",\"name\":\"broken\",\"arguments\":{}}],\"finish_reason\":\"tool_call\"}]",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"You are terse.\"}]",
+            "gen_ai.usage.input_tokens": 10,
+            "gen_ai.usage.output_tokens": 2
+          }
+        },
+        {
+          "name": "execute_tool broken",
+          "kind": "internal",
+          "failed": true,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.tool.call.arguments": "{}",
+            "gen_ai.tool.name": "broken"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": false,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"go\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c1\",\"name\":\"broken\",\"arguments\":{}}]},{\"role\":\"tool\",\"parts\":[{\"type\":\"tool_call_response\",\"id\":\"c1\",\"response\":\"[TOOL_ERROR] The tool `broken` failed:\\nboom\\n\\nThis was a tool-side failure, not a model error. Analyze the error message, correct the arguments, and retry. If the error indicates the request is impossible or the tool is unavailable, stop calling this tool and report the limitation to the user.\"}]}]",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Sorry.\"}],\"finish_reason\":\"stop\"}]",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"You are terse.\"}]",
+            "gen_ai.usage.input_tokens": 20,
+            "gen_ai.usage.output_tokens": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "llm_error",
+      "capture": false,
+      "seed": [
+        {
+          "role": "system",
+          "content": "You are terse."
+        }
+      ],
+      "script": [
+        {
+          "error": "bad key"
+        }
+      ],
+      "tools": null,
+      "input": "hi",
+      "spans": [
+        {
+          "name": "invoke_agent helper",
+          "kind": "internal",
+          "failed": true,
+          "parent": "",
+          "attrs": {
+            "gen_ai.agent.name": "helper",
+            "gen_ai.conversation.id": "s-1",
+            "gen_ai.operation.name": "invoke_agent"
+          }
+        },
+        {
+          "name": "chat claude-test",
+          "kind": "client",
+          "failed": true,
+          "parent": "invoke_agent helper",
+          "attrs": {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": "anthropic",
+            "gen_ai.request.model": "claude-test",
+            "gen_ai.usage.input_tokens": 0,
+            "gen_ai.usage.output_tokens": 0
+          }
+        }
+      ]
+    }
+  ]
+}

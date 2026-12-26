@@ -297,6 +297,9 @@ pub struct ToolCx {
     /// provider reuses call IDs. Live events and the persisted tool message
     /// carry the same ID.
     pub call_id: Arc<str>,
+    /// The ID the model gave the call, by which approvals, verdicts and
+    /// traces know it. A provider may give one twice; empty outside a loop.
+    pub model_call_id: Arc<str>,
     /// The name the tool was called by.
     pub tool: Arc<str>,
     /// The session the user is on; empty outside a loop. In a sub-agent it
@@ -314,6 +317,13 @@ impl ToolCx {
             call_id: call_id.into(),
             ..Self::default()
         }
+    }
+
+    /// Sets the [`model_call_id`](Self::model_call_id).
+    #[must_use]
+    pub fn with_model_call_id(mut self, id: impl Into<Arc<str>>) -> Self {
+        self.model_call_id = id.into();
+        self
     }
 
     /// Names the tool being called, for its progress events.
@@ -401,6 +411,7 @@ impl fmt::Debug for ToolCx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolCx")
             .field("call_id", &self.call_id)
+            .field("model_call_id", &self.model_call_id)
             .field("tool", &self.tool)
             .field("session_key", &self.session_key)
             .field("events", &self.events.is_some())

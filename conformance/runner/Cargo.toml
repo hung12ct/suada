@@ -22,11 +22,15 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 [dev-dependencies]
 axum = { workspace = true, features = ["http1", "tokio"] }
 rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
+opentelemetry = { workspace = true, features = ["trace"] }
+opentelemetry_sdk = { workspace = true, features = ["testing", "trace"] }
 suada-agent.workspace = true
+suada-auditlog.workspace = true
 suada-core.workspace = true
 suada-history = { workspace = true, features = ["file", "mysql"] }
 suada-mcp = { workspace = true, features = ["http", "stdio"] }
 suada-memory.workspace = true
+suada-telemetry.workspace = true
 suada-tools = { workspace = true, features = ["fake"] }
 suada-llm = { workspace = true, features = ["fake"] }
 suada-anthropic.workspace = true
@@ -39,6 +43,8 @@ futures-util.workspace = true
 reqwest.workspace = true
 sqlx = { workspace = true, features = ["mysql", "runtime-tokio"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util", "sync", "time", "test-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
