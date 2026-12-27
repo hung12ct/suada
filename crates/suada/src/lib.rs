@@ -40,9 +40,8 @@
 //! # }).unwrap();
 //! ```
 
-// The README's example compiles as a doctest, so it tracks the API; it
-// drives the scripted model.
-#[cfg(all(doctest, feature = "fake"))]
+// The README's example compiles as a doctest, so it tracks the API.
+#[cfg(all(doctest, feature = "anthropic"))]
 #[doc = include_str!("../../../README.md")]
 struct ReadmeDoctests;
 

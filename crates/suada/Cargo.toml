@@ -1,6 +1,6 @@
 [package]
 name = "suada"
-description = "Deterministic, production-grade LLM agent loops: tools, streaming, HITL, context budgeting."
+description = "LLM agents that call tools, ask before they act, and show their work: Claude, OpenAI, Gemini and compatible endpoints."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
