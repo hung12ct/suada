@@ -294,12 +294,11 @@ impl Agent {
     /// runs started in the background (see
     /// [`AgentBuilder::memory_consolidator`] and
     /// [`AgentBuilder::profile_summarizer`]) have finished, those started
-    /// meanwhile included (Go's `Shutdown`). Call
-    /// it before the process exits, after new runs have stopped: the tokio
-    /// runtime drops background work when it shuts down, and dropping the
-    /// agent cancels it. It stops nothing and the agent stays usable;
-    /// bound the wait with `tokio::time::timeout` when a consolidation's
-    /// model or store may hang.
+    /// meanwhile included. Call it before the process exits, after new runs
+    /// have stopped: the tokio runtime drops background work when it shuts
+    /// down, and dropping the agent cancels it. It stops nothing and the
+    /// agent stays usable; bound the wait with `tokio::time::timeout` when
+    /// a consolidation's model or store may hang.
     pub async fn shutdown(&self) {
         self.inner.memory.background.idle().await;
     }
@@ -616,8 +615,7 @@ impl AgentBuilder {
     /// confirmation, and the call is within the per-turn and parallel caps.
     /// A response that then fails cancels them, but a started call may
     /// already have run, which is why side-effecting tools never start
-    /// early. Off by default. (Go speculates every tool without
-    /// confirmation.)
+    /// early. Off by default.
     pub const fn speculative_tools(mut self, enable: bool) -> Self {
         self.limits.speculative = enable;
         self
@@ -847,7 +845,7 @@ impl AgentBuilder {
     /// [`HitlTimedOutEvent`](suada_core::event::HitlTimedOutEvent) reports
     /// it, and the model reads that the prompt expired (not that the user
     /// refused). No limit by default. The
-    /// [`plan_approver`](Self::plan_approver) is not timed, as in Go.
+    /// [`plan_approver`](Self::plan_approver) is not timed.
     pub const fn approval_timeout(mut self, timeout: Duration) -> Self {
         self.settings.approval_timeout = Some(timeout);
         self
@@ -1028,17 +1026,16 @@ impl AgentBuilder {
 
     /// Keeps a [behavior profile](suada_core::BehaviorProfile) of each
     /// session's user: each run reads the session's profile once and adds
-    /// it to the system prompt of every request it sends (after the
-    /// markers the agent looks for there, so a profile quoting one changes
+    /// it to the system prompt of every request it sends (after the markers
+    /// the agent looks for there, so a profile quoting one changes
     /// nothing), never to the stored history; a run that saved enough new
     /// messages starts a summary that updates it, in the background as for
-    /// a [consolidation](Self::memory_consolidator). The session store
-    /// must keep profiles (`SessionManager::profile` and `save_profile`):
-    /// both stores of `suada-history` do; with one that does not, a
-    /// warning says so once and nothing else happens. A profile that
-    /// cannot be read or written is logged and the run goes on. Profiles
-    /// are read only with a summarizer set, those Go wrote included. Off
-    /// by default.
+    /// a [consolidation](Self::memory_consolidator). The session store must
+    /// keep profiles (`SessionManager::profile` and `save_profile`): every
+    /// store of `suada-history` does; with one that does not, a warning
+    /// says so once and nothing else happens. A profile that cannot be read
+    /// or written is logged and the run goes on. Profiles are read only
+    /// with a summarizer set. Off by default.
     pub fn profile_summarizer(mut self, summarizer: ProfileSummarizer) -> Self {
         self.memory.profiles = Some(Arc::new(summarizer));
         self

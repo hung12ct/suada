@@ -135,7 +135,7 @@ pub enum AgentError {
     },
     /// A [`RunHook`](crate::RunHook) or [`LlmCallHook`](crate::LlmCallHook)
     /// stopped the run. A run hook stops it before anything is stored; a
-    /// model-call hook before the call goes out. Go's message.
+    /// model-call hook before the call goes out.
     #[error("agent: policy hook rejected request")]
     HookRejected(#[source] crate::HookError),
     /// A [`generate_json`](crate::generate_json) reply had no text: the

@@ -345,8 +345,7 @@ impl std::fmt::Display for InvalidKeyReason {
 
 /// A session and its full message history, as storage backends persist it.
 ///
-/// `async_tasks` is a [`BTreeMap`] so the encoding is byte-stable: Go's
-/// `encoding/json` also writes map keys in sorted order.
+/// `async_tasks` is a [`BTreeMap`] so the encoding is byte-stable.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Session {

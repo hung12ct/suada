@@ -109,7 +109,7 @@ forward_session_catalog!(Box<S>);
 
 /// One session as [`SessionCatalog::query`] lists it.
 ///
-/// JSON as Go's `history.SessionMeta`.
+/// The JSON is what gopheragent's session listings return.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SessionMeta {

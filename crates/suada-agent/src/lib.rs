@@ -7,8 +7,8 @@
 //! The tool calls of one model turn run concurrently, up to
 //! [`AgentBuilder::max_parallel_tool_calls`] at a time, inside the run's own
 //! future: a run spawns nothing, so dropping it cancels its calls (only a
-//! configured memory consolidator and tasks started on purpose, see
-//! [`AsyncTasks`], work in the background after it). Results
+//! configured memory consolidator or profile summarizer, and tasks started
+//! on purpose, see [`AsyncTasks`], work in the background after it). Results
 //! are stored in call order as each one finishes. With
 //! [`AgentBuilder::speculative_tools`], safe calls start while the model is
 //! still streaming. A call may take another call's output as an argument
@@ -63,7 +63,9 @@
 //! Long-term memory notes from a [`NoteStore`](suada_core::memory::NoteStore)
 //! join the system prompt ([`AgentBuilder::memory`]), and a
 //! [`Consolidator`] curates them after a run in the background
-//! ([`Agent::shutdown`] waits for it). A tool
+//! ([`Agent::shutdown`] waits for it). A [`ProfileSummarizer`] keeps, the
+//! same way, a behavior profile of each session's user
+//! ([`AgentBuilder::profile_summarizer`]). A tool
 //! [`Selector`](suada_tools::Selector) offers each run only the tools that
 //! fit its question. [`generate_json`] and [`generate_typed`] ask a model
 //! for structured output, the latter decoded into a Rust type.

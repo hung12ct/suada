@@ -4,7 +4,7 @@
 //! are the OpenTelemetry `GenAI` attributes (see the `suada-agent` crate).
 //! This crate gets them out of the process:
 //!
-//! - [`Telemetry`] (features `http`, `grpc`) sends traces and metrics to an
+//! - `Telemetry` (features `http`, `grpc`) sends traces and metrics to an
 //!   OTLP collector, configured by the standard `OTEL_*` variables, and
 //!   stays off when none names one;
 //! - [`trace_layer`] and [`MetricsLayer`] are its two halves, for a program
@@ -48,7 +48,7 @@ pub use metrics::MetricsLayer;
 #[cfg(any(feature = "http", feature = "grpc"))]
 pub use setup::{Error, Protocol, Telemetry, TelemetryBuilder};
 
-/// The instrumentation scope of what [`Telemetry`] exports.
+/// The instrumentation scope of what `Telemetry` exports.
 pub const SCOPE: &str = "suada";
 
 /// The [`tracing_opentelemetry`] layer that exports spans through `tracer`,

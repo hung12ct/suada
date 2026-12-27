@@ -90,10 +90,10 @@ pub struct ErrorEvent {
 
 impl ErrorEvent {
     /// An event carrying `error`. The message is the error's display text
-    /// followed by each source's, joined by `": "`, the way Go's wrapped
-    /// errors read: a consumer across the wire cannot walk the chain. A
-    /// cause whose text the message already ends with is not repeated, for
-    /// errors that print their source themselves.
+    /// followed by each source's, joined by `": "`: a consumer across the
+    /// wire cannot walk the chain. A cause whose text the message already
+    /// ends with is not repeated, for errors that print their source
+    /// themselves.
     pub fn new(error: impl StdError + Send + Sync + 'static) -> Self {
         Self {
             message: Self::message_for(&error),
@@ -138,7 +138,7 @@ impl PartialEq for ErrorEvent {
 
 /// End of the stream after a final answer.
 ///
-/// A braced empty struct, so it encodes as `{}` like Go's `DoneEvent{}`.
+/// A braced empty struct, so it encodes as `{}`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoneEvent {}
 

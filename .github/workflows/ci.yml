@@ -84,6 +84,12 @@ jobs:
             [ "$name" = lib ] || cargo run -p suada-examples --example "$name"
           done
       - run: cargo doc --workspace --no-deps --all-features
+      # A link to an item behind a feature breaks only when it is off.
+      - name: Check each crate's docs with its default features
+        run: |
+          for crate in crates/*/; do
+            cargo doc -p "$(basename "$crate")" --no-deps
+          done
       - run: cargo deny check
 
   msrv:

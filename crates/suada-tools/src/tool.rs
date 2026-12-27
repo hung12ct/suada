@@ -162,9 +162,8 @@ impl ToolDescriptor {
 
 /// UI-facing metadata for rendering tool calls. Empty fields mean "fall
 /// back to whatever the client prefers". [`ToolDescriptor::new`] fills the
-/// label and description from the tool's name and model-facing
-/// description, as Go's `DefaultDisplay` does; set
-/// [`display`](ToolDescriptor::display) to `ToolDisplay::default()` to
+/// label and description from the tool's name and model-facing description;
+/// set [`display`](ToolDescriptor::display) to `ToolDisplay::default()` to
 /// leave them to the client.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolDisplay {

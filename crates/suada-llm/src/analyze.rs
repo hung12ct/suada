@@ -11,9 +11,6 @@ use suada_core::{
 /// A [`MediaAnalyzer`] on any [`LlmProvider`] that takes images: one user
 /// message with the media, then the prompt, and the answer trimmed.
 ///
-/// One analyzer for every provider, where the Go reference has one per
-/// provider (`OpenAI`'s and Gemini's), each with its own defaults.
-///
 #[cfg_attr(feature = "fake", doc = "```")]
 #[cfg_attr(not(feature = "fake"), doc = "```ignore")]
 /// # futures_executor::block_on(async {

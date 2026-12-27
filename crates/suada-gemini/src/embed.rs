@@ -10,8 +10,7 @@ use suada_llm::http;
 
 /// Google's latest embedding model. Its vectors and those of
 /// `gemini-embedding-001` live in different spaces: re-embed everything
-/// when switching. The Go reference's `text-embedding-004` was shut down
-/// in January 2026.
+/// when switching.
 pub const DEFAULT_EMBEDDING_MODEL: &str = "gemini-embedding-2";
 
 /// Inputs sent in one request, within what the API takes in a batch.

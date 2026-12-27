@@ -30,13 +30,13 @@ const BACKEND: &str = "file";
 const LOCK_STRIPES: usize = 64;
 
 /// Sessions as JSON files in a directory, `<key>.json` each, in the format
-/// of Go's `FileSessionManager`: either library reads the sessions the
-/// other saved, and this one reads legacy bare-`Session` files too. A file
-/// this store makes for a title or tasks before the first save holds no
-/// history (`"messages": null`); Go lists such a file with no messages.
-/// The [behavior profile](BehaviorProfile) is Go's `behavior` field, so
-/// either library reads the other's; forks copy it. It is also a
-/// [`SessionCatalog`].
+/// of `FileSessionManager` in gopheragent, the Go library ("Go" below):
+/// either library reads the sessions the other saved, and this one reads
+/// legacy bare-`Session` files too. A file this store makes for a title or
+/// tasks before the first save holds no history (`"messages": null`); Go
+/// lists such a file with no messages. The [behavior
+/// profile](BehaviorProfile) is Go's `behavior` field, so either library
+/// reads the other's; forks copy it. It is also a [`SessionCatalog`].
 ///
 /// Every call reads the file, so several of these stores, in one process
 /// or several, can share the directory and see each other's writes (Go's

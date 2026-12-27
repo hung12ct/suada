@@ -121,8 +121,8 @@ impl LlmProvider for Router {
 }
 
 /// Matches when the estimated token count is below `threshold`, at four
-/// bytes per token over message text and tool-call arguments (each
-/// rounded down, as the Go reference counts).
+/// bytes per token over message text and tool-call arguments (each rounded
+/// down).
 pub fn tokens_under(threshold: usize) -> impl RouteCondition {
     move |messages: &[Message]| {
         let total: usize = messages

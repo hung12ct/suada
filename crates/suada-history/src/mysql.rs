@@ -31,9 +31,10 @@ const MAX_KEY_CHARS: usize = 255;
 const ER_DUP_FIELDNAME: u16 = 1060;
 const ER_DUP_KEYNAME: u16 = 1061;
 
-/// Sessions in MySQL 8.0.19 or later, in the tables of Go's
-/// `MySQLSessionManager`: either library reads the sessions the other
-/// saved. It is also a [`SessionCatalog`].
+/// Sessions in MySQL 8.0.19 or later, in the tables of
+/// `MySQLSessionManager` in gopheragent, the Go library ("Go" below):
+/// either library reads the sessions the other saved. It is also a
+/// [`SessionCatalog`].
 ///
 /// By default a session is one row of `agent_sessions`, its history a JSON
 /// column rewritten by each save. [`with_message_rows`](Self::with_message_rows)
@@ -111,9 +112,9 @@ pub struct MySqlSessions {
 }
 
 impl MySqlSessions {
-    /// Go's default sessions table.
+    /// The default sessions table, gopheragent's too.
     pub const DEFAULT_TABLE: &str = "agent_sessions";
-    /// Go's default message table, for
+    /// The default message table, gopheragent's too, for
     /// [`with_message_rows`](Self::with_message_rows).
     pub const DEFAULT_MESSAGE_TABLE: &str = "agent_messages";
 
@@ -130,16 +131,15 @@ impl MySqlSessions {
         }
     }
 
-    /// Keeps the sessions in `table` (Go's `WithMySQLTableName`), so
-    /// agents sharing a database each have their own.
+    /// Keeps the sessions in `table`, so agents sharing a database each
+    /// have their own.
     #[must_use]
     pub fn with_table(mut self, table: TableName) -> Self {
         self.sql = Arc::new(Statements::new(table, self.sql.messages.clone()));
         self
     }
 
-    /// Keeps each message in its own row of `agent_messages` (Go's
-    /// `MySQLAppendOnlyMessageStore`), as
+    /// Keeps each message in its own row of `agent_messages`, as
     /// [`with_message_table`](Self::with_message_table).
     #[must_use]
     pub fn with_message_rows(self) -> Self {
@@ -176,8 +176,8 @@ impl MySqlSessions {
     }
 
     /// Creates the tables if they do not exist, and adds what this store
-    /// needs to tables an older version or Go made. Safe to run every
-    /// start, by several processes at once; it changes no row.
+    /// needs to tables an older version or gopheragent made. Safe to run
+    /// every start, by several processes at once; it changes no row.
     ///
     /// # Errors
     ///

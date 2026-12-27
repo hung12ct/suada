@@ -23,7 +23,8 @@ pub fn serialize<S: Serializer>(at: &Option<SystemTime>, ser: S) -> Result<S::Ok
     }
 }
 
-/// Reads a time as Go marshals one; `null` and Go's zero time are `None`.
+/// Reads an RFC 3339 time; `null` and `0001-01-01T00:00:00Z`, Go's zero
+/// time, are `None`.
 ///
 /// # Errors
 ///

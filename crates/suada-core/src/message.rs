@@ -303,9 +303,9 @@ impl ContentPart {
 
 /// An image part: a MIME type and exactly one source.
 ///
-/// Decoding accepts history that carries both `url` and `data` (Go's
-/// `MediaPart` can): the bytes win, as every Go provider prefers them, and
-/// an empty field counts as absent.
+/// Decoding accepts history that carries both `url` and `data`, as
+/// gopheragent can write: the bytes win, and an empty field counts as
+/// absent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "ImageWire")]
 #[non_exhaustive]

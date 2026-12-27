@@ -94,7 +94,7 @@ pub type SqliteSessions = SqlSessions<sqlx::Sqlite>;
 /// Sessions in a SQL database, by its alias: `PostgresSessions` (feature
 /// `postgres`) or `SqliteSessions` (feature `sqlite`). It is also a
 /// [`SessionCatalog`]. (MySQL has a store of its own, `MySqlSessions`, on
-/// the tables of the Go library.)
+/// the tables of the Go library gopheragent.)
 ///
 /// A session is a row of `agent_sessions`, and each of its messages a row
 /// of `agent_messages`. A save sends and writes only the messages that

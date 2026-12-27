@@ -43,7 +43,7 @@ impl RetryPolicy {
     }
 
     /// Whether the backoff is jittered (default on). Off gives exact,
-    /// reproducible waits, as the Go reference uses.
+    /// reproducible waits.
     #[must_use]
     pub const fn with_jitter(mut self, jitter: bool) -> Self {
         self.jitter = jitter;

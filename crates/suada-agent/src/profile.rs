@@ -71,9 +71,9 @@ pub struct ProfileSummarizer {
 }
 
 impl ProfileSummarizer {
-    /// A summarizer on `llm` with Go's schedule (20 messages, then every
-    /// 10), prompt and 200-token reply; a summary reads the newest 100
-    /// messages at most and gets 60 seconds.
+    /// A summarizer on `llm` with the default schedule (20 messages, then
+    /// every 10), prompt and 200-token reply; a summary reads the newest
+    /// 100 messages at most and gets 60 seconds.
     pub fn new(llm: Arc<dyn LlmProvider>) -> Self {
         Self {
             llm,
@@ -107,9 +107,9 @@ impl ProfileSummarizer {
     }
 
     /// Caps the messages one summary reads to the newest `max`, so a long
-    /// session met for the first time (an agent given a summarizer later,
-    /// a profile Go wrote, which records nothing read) stays one short
-    /// call. Go reads them all.
+    /// session met for the first time (an agent given a summarizer later, a
+    /// profile gopheragent wrote, which records nothing read) stays one
+    /// short call.
     #[must_use]
     pub const fn with_max_messages(mut self, max: NonZeroUsize) -> Self {
         self.max_messages = max;
@@ -136,10 +136,10 @@ impl ProfileSummarizer {
     /// not read, the newest [`max_messages`](Self::with_max_messages) at
     /// most.
     ///
-    /// A history cut below what the profile read (a regenerate) waits
-    /// until it holds `every` more than that again, as in Go. A store that
-    /// trims its oldest messages to a fixed length never grows past what
-    /// was read, so its sessions get no summary after the first.
+    /// A history cut below what the profile read (a regenerate) waits until
+    /// it holds `every` more than that again. A store that trims its oldest
+    /// messages to a fixed length never grows past what was read, so its
+    /// sessions get no summary after the first.
     #[must_use]
     pub fn pending(&self, len: usize, covered: usize) -> Option<Range<usize>> {
         let due = len >= self.first_at.get()

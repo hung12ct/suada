@@ -19,7 +19,7 @@
 //! ```
 //!
 //! Vertex AI takes credentials that expire, asked for before each call: an
-//! implementation of [`Credentials`], or [`AdcCredentials`] with the `adc`
+//! implementation of [`Credentials`], or `AdcCredentials` with the `adc`
 //! feature. With an API key instead, Vertex AI runs in express mode.
 
 #[cfg(feature = "adc")]
@@ -58,15 +58,15 @@ pub(crate) const PROVIDER: &str = "gemini";
 /// Gemini, through the Gemini API or Vertex AI.
 ///
 /// Every call streams. Before each response it yields one
-/// [`Delta::Thought`] (`Analyzing with Gemini...`), as the Go reference
-/// does, then thought summaries as more thoughts when thinking was asked
-/// for, answer text, each tool call as it arrives, and the usage. A call
-/// keeps its thought signature in
+/// [`Delta::Thought`] (`Analyzing with Gemini...`), then thought summaries
+/// as more thoughts when thinking was asked for, answer text, each tool
+/// call as it arrives, and the usage. A call keeps its thought signature in
 /// [`provider_meta`](suada_core::ToolCall::provider_meta), and a reply
 /// without calls its text's signature in a [`Delta::ProviderState`]; both
 /// go back with the conversation, as Gemini 3 and later require within a
 /// tool loop. A response cut by the token cap, blocked, or stopped for
-/// another reason ends in [`LlmError::Incomplete`] after the partial output.
+/// another reason ends in [`LlmError::Incomplete`] after the partial
+/// output.
 ///
 /// Requests that fail before streaming are retried per the
 /// [`RetryPolicy`]; see [`GeminiBuilder::retry`].

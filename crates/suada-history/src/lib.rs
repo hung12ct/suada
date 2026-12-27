@@ -5,11 +5,10 @@
 //! - [`InMemorySessions`]: a process-local store, for tests, demos and
 //!   short-lived agents.
 //! - `FileSessions` (feature `file`): one JSON file per session in a
-//!   directory, the format of Go's `FileSessionManager`, so either library
+//!   directory, the format of the Go library gopheragent, so either library
 //!   reads what the other wrote.
 //! - `MySqlSessions` (feature `mysql`): sessions in MySQL, in the tables of
-//!   Go's `MySQLSessionManager`, histories in a JSON column or a row per
-//!   message.
+//!   the same library, histories in a JSON column or a row per message.
 //! - `PostgresSessions` (feature `postgres`) and `SqliteSessions` (feature
 //!   `sqlite`): the same in those databases, a row per message.
 //!

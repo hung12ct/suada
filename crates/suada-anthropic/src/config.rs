@@ -18,9 +18,9 @@ pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 /// Output-token cap per call when none is set.
 ///
-/// Higher than the Go reference's 8192: current models think by default
-/// and thinking counts against this cap, and streaming has no request
-/// timeout to protect. Lower it for models with a smaller output limit.
+/// High on purpose: current models think by default and thinking counts
+/// against this cap, and streaming has no request timeout to protect. Lower
+/// it for models with a smaller output limit.
 pub const DEFAULT_MAX_TOKENS: u32 = 64_000;
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";

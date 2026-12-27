@@ -338,8 +338,8 @@ impl GeminiBuilder {
     }
 
     /// Credentials asked for each call's `authorization` header, such as an
-    /// OAuth token source ([`AdcCredentials`](crate::AdcCredentials) with
-    /// the `adc` feature). Taken over an API key.
+    /// OAuth token source (`AdcCredentials` with the `adc` feature). Taken
+    /// over an API key.
     pub fn credentials(mut self, credentials: Arc<dyn Credentials>) -> Self {
         self.credentials = Some(credentials);
         self

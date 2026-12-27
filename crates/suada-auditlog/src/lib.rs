@@ -4,11 +4,13 @@
 //! - An [`Event`] is one thing that happened. An [`Audit`] makes them for
 //!   an agent; make your own for what your program does ([`DataAccess`],
 //!   [`ConfigurationChange`], [`Custom`]).
-//! - An [`AuditLog`] numbers and signs events and writes them, in order, to
-//!   a [`Sink`]: an OTLP collector (`OtlpSink`, features `http` and
-//!   `grpc`), a file ([`JsonLines`]), or several ([`Fanout`]).
+//! - An [`AuditLog`] numbers events, signs them when given a
+//!   [`SigningKey`], and writes them, in order, to a [`Sink`]: an OTLP
+//!   collector (`OtlpSink`, features `http` and `grpc`), a file
+//!   ([`JsonLines`]), or several ([`Fanout`]).
 //! - [`verify`] checks records read back: every signature, and that none
-//!   is missing.
+//!   is missing between them. Records cut off the end show only against
+//!   the last number you know of ([`StreamRange::last`]).
 //!
 //! Traces are for finding out why a run was slow, and may be sampled or
 //! dropped. An audit trail may not: a record that cannot be written is an
@@ -16,11 +18,14 @@
 //! it is about does not happen.
 //!
 //! ```
-//! use suada_auditlog::{Actor, AuditLog, DataAccess, Event, JsonLines};
+//! use suada_auditlog::{Actor, AuditLog, DataAccess, Event, JsonLines, SigningKey};
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> Result<(), suada_auditlog::Error> {
-//! let log = AuditLog::builder(JsonLines::new(std::io::stderr())).build()?;
+//! let key = SigningKey::new("an example, not a real secret")?;
+//! let log = AuditLog::builder(JsonLines::new(std::io::stderr()))
+//!     .signing_key(key)
+//!     .build()?;
 //! let who = Actor::tenant("acme").with_actor("alice");
 //! log.record(&Event::new(who, DataAccess::new("invoice", "inv-42"))).await?;
 //! log.close().await?;

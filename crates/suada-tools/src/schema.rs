@@ -44,11 +44,11 @@ impl ToolSchema {
         Self::from_json_unchecked(r#"{"type":"object"}"#)
     }
 
-    /// Derives the schema of `T`'s fields, in the shape the Go reference's
-    /// `SchemaFor` emits: subschemas inlined, `Option<T>` fields optional
-    /// with the plain type of `T` (no `null` union), no `$schema`/`title`,
-    /// no numeric `format`. Doc comments become descriptions; unit-variant
-    /// enums become `enum` lists.
+    /// Derives the schema of `T`'s fields, in a plain shape: subschemas
+    /// inlined, `Option<T>` fields optional with the plain type of `T` (no
+    /// `null` union), no `$schema`/`title`, no numeric `format`. Doc
+    /// comments become descriptions; unit-variant enums become `enum`
+    /// lists.
     ///
     /// # Errors
     ///

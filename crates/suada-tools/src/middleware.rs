@@ -132,11 +132,10 @@ impl Tool for TimeoutTool {
 /// dropped. Each [`wrap`](Middleware::wrap) gets its own limiter, so layering
 /// a registry limits each tool separately.
 ///
-/// Waiting calls queue in arrival order, so a parallel burst is spaced too
-/// (the Go reference lets a burst through at once; logged in its backlog).
+/// Waiting calls queue in arrival order, so a parallel burst is spaced too.
 /// A call takes its slot only when it starts: one cancelled while waiting
-/// (a timeout, a stopped run) leaves the slot to the next. A rate below
-/// one call a year is treated as one a year.
+/// (a timeout, a stopped run) leaves the slot to the next. A rate below one
+/// call a year is treated as one a year.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimit {
     interval: Option<Duration>,

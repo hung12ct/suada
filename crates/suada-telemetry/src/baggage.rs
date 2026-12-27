@@ -14,9 +14,8 @@ use opentelemetry_sdk::trace::{Span, SpanData, SpanProcessor};
 ///
 /// Only listed keys are copied: inbound baggage is whatever the caller
 /// sent. An attribute the span was started with is never replaced.
-/// [`TelemetryBuilder::baggage_keys`](crate::TelemetryBuilder::baggage_keys)
-/// installs it; add it to a tracer provider of your own before the
-/// exporting processor.
+/// `TelemetryBuilder::baggage_keys` installs it; add it to a tracer
+/// provider of your own before the exporting processor.
 #[derive(Debug, Clone)]
 pub struct BaggageAttributes {
     keys: Box<[Key]>,

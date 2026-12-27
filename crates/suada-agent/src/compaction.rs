@@ -92,8 +92,7 @@ impl Compactor {
     }
 
     /// Replaces the summarizer's instruction; an empty one keeps the
-    /// default. `{MAX_RUNES}` in it becomes the summary cap in characters
-    /// (the name is Go's, so prompts carry over).
+    /// default. `{MAX_RUNES}` in it becomes the summary cap in characters.
     #[must_use]
     pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
         let prompt = prompt.into();

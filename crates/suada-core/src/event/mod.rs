@@ -1,7 +1,7 @@
 //! Events streamed by an agent run.
 //!
 //! An [`Event`] is a typed [`EventKind`] plus sub-agent provenance. On the
-//! wire it is the Go reference's tagged envelope:
+//! wire it is a tagged envelope, the one gopheragent sends:
 //!
 //! ```json
 //! {"type":"content","source":"subagent:a","parent_id":"s-1","payload":{"text":"hi"}}

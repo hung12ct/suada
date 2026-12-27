@@ -2,22 +2,27 @@
 //! parallel tool execution, typed event streaming, human-in-the-loop
 //! approvals, and token-budget-aware context management.
 //!
-//! This facade crate re-exports the workspace crates: the core types at the
-//! root, the loop as [`agent`], session stores as [`history`] (the file
-//! and SQL stores behind the `file`, `mysql`, `postgres` and `sqlite`
-//! features), memory-note stores as [`notes`], the tool layer as [`tools`],
-//! provider-neutral LLM plumbing (router, SSE) as [`llm`], each provider
-//! behind its cargo feature (`anthropic`, `openai`, `gemini`), and tools of Model
-//! Context Protocol servers as `mcp` (features `mcp`, `mcp-stdio` and
-//! `mcp-http`). OpenTelemetry export is `telemetry` (features `telemetry`,
-//! `telemetry-http`, `telemetry-grpc`), and a signed audit trail `auditlog`
-//! (features `auditlog`, `auditlog-http`, `auditlog-grpc`). Instructions a
-//! model loads on demand are `skills` (feature `skills`), and test suites
-//! for agents `eval` (features `eval`, `eval-yaml`). Ready-made tools are
-//! `builtin` (features `http-request`, `read-url`, `file-read`, `web-search`).
+//! This facade crate re-exports the workspace crates. Always there are the
+//! core types at the root, the loop as [`agent`], session stores as
+//! [`history`], memory-note stores as [`notes`], the tool layer as
+//! [`tools`], and provider-neutral LLM plumbing as [`llm`]. The rest is
+//! behind cargo features, all off by default:
 //!
-//! The types most programs name are in [`prelude`]. See `PLAN.md` in the
-//! repository for the roadmap, and `examples/` for runnable programs.
+//! | Feature | What it adds |
+//! |---|---|
+//! | `anthropic`, `openai`, `gemini` | A model provider, as the module of that name |
+//! | `gemini-adc` | Application Default Credentials for Vertex AI |
+//! | `file`, `mysql`, `postgres`, `sqlite` | A session store in `history` |
+//! | `mcp-stdio`, `mcp-http` | Tools of Model Context Protocol servers over that transport, as `mcp`; `mcp` alone has neither |
+//! | `http-request`, `read-url`, `file-read`, `web-search` | A ready-made tool, in `builtin` |
+//! | `skills` | Instructions a model loads on demand, as `skills` |
+//! | `eval` | Test suites for agents, as `eval`; `eval-yaml` reads them from YAML |
+//! | `telemetry-http`, `telemetry-grpc` | OpenTelemetry export over OTLP, as `telemetry`; `telemetry` alone has the layers without the exporter |
+//! | `auditlog` | An audit trail, signed when given a key, as `auditlog`; `auditlog-http` and `auditlog-grpc` send it to an OTLP collector |
+//! | `fake` | Scripted models and tools for tests: `llm::fake`, `tools::fake` |
+//!
+//! The types most programs name are in [`prelude`]; `examples/`
+//! in the repository has runnable programs.
 //!
 #![cfg_attr(feature = "fake", doc = "```")]
 #![cfg_attr(not(feature = "fake"), doc = "```ignore")]

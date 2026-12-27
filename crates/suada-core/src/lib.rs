@@ -4,9 +4,10 @@
 //! speech to text, and the [`memory::NoteStore`] contract for
 //! long-term memory backends.
 //!
-//! The JSON encodings of [`Message`], [`Session`] and [`event::Event`] match
-//! the Go reference implementation (gopheragent), so stored history and SSE
-//! streams are interchangeable between the two.
+//! [`Message`], [`Session`] and [`event::Event`] use the JSON of the Go
+//! library gopheragent, so either reads the other's stored history and SSE
+//! streams. Only [`Message::provider_state`] is suada's own: the reasoning
+//! state in it does not carry over.
 
 pub mod audio;
 pub mod event;

@@ -25,10 +25,8 @@ const BACKEND: &str = "memory";
 /// over the cap keeps the notes listed first.
 ///
 /// Notes list in the order they were stored, the latest first, and
-/// `replace_all` stores its notes so that they list in the order given:
-/// a consolidator's ranking is the order the next run reads. (Go orders
-/// by wall-clock stamp, so notes stored in one tick, every note of a
-/// `ReplaceAll` included, fall back to key order.)
+/// `replace_all` stores its notes so that they list in the order given: a
+/// consolidator's ranking is the order the next run reads.
 ///
 /// ```
 /// # futures_executor::block_on(async {

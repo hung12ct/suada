@@ -41,7 +41,7 @@ pub struct MemoryConfig {
 }
 
 impl MemoryConfig {
-    /// Go's defaults: 50 notes, 500 tokens.
+    /// The defaults: 50 notes, 500 tokens.
     pub const fn new() -> Self {
         Self {
             max_notes: NonZeroUsize::MIN.saturating_add(49),
@@ -209,7 +209,7 @@ pub enum FirePolicy {
 }
 
 impl Default for FirePolicy {
-    /// Go's default: at most every 10 minutes per scope.
+    /// At most every 10 minutes per scope.
     fn default() -> Self {
         Self::Throttled {
             min_interval: Duration::from_secs(600),
@@ -345,7 +345,7 @@ where
 impl Consolidator {
     /// A consolidator that asks `llm` and stores into `store` (the store
     /// the agent's [memory](crate::AgentBuilder::memory) reads, in
-    /// practice), with Go's prompt and defaults: at most 30 notes, a
+    /// practice), with the default prompt and limits: at most 30 notes, a
     /// transcript of at least 6 messages besides system ones, and
     /// [`FirePolicy::default`].
     pub fn new(llm: Arc<dyn LlmProvider>, store: Arc<dyn NoteStore>) -> Self {
