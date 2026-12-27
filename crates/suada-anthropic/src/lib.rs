@@ -51,18 +51,20 @@ pub(crate) const PROVIDER: &str = "anthropic";
 /// Claude, through the Anthropic Messages API.
 ///
 /// Every call streams. Before each response it yields one
-/// [`Delta::Thought`] naming the model, as the Go reference does, then
-/// thinking text as more thoughts, answer text, tool calls as each
-/// finishes, the usage, and, when the model thought, a
-/// [`Delta::ProviderState`] with the signed thinking blocks. Store that on
-/// the assistant message ([`LlmResult::into_message`](suada_core::LlmResult::into_message)
-/// does) and the next request sends the thinking back in place, as current
-/// models expect within a tool loop. From Claude Opus 5.5 and Sonnet 5.5
-/// on, models refuse thinking whose conversation changed since, so when
-/// anything before it did (the system prompt, a tool, a trimmed message)
-/// the turn goes back without it. If the API refuses some all the same (an
-/// image URL now serves other bytes), the call is sent once more without
-/// any; send such images as bytes to spare each call the detour.
+/// [`Delta::Thought`] naming the model, then thinking text as more
+/// thoughts, answer text, tool calls as each finishes, the usage, and, when
+/// the model thought, a [`Delta::ProviderState`] with the signed thinking
+/// blocks. Store that on the assistant message
+/// ([`LlmResult::into_message`](suada_core::LlmResult::into_message) does)
+/// and the next request sends the thinking back in place, as current models
+/// expect within a tool loop. Models from Claude Opus 5.5, Sonnet 5.5,
+/// Haiku 5.5 and Fable 5.1 on refuse thinking whose conversation changed
+/// since, so when anything before it did (the system prompt, a tool, a
+/// trimmed message) the turn goes back without it. If the API refuses some
+/// all the same (an image URL now serves other bytes, another service
+/// signed it), the call is sent once more without any, and the thinking up
+/// to there stays out of later calls. Send changing images as bytes to
+/// spare each change the detour.
 ///
 /// A response cut by `max_tokens`, refused, or stopped for another reason
 /// ends in [`LlmError::Incomplete`] after the partial output.
@@ -185,7 +187,7 @@ impl Decode for Answer<'_> {
         }
         self.replay = Replay::Never;
         let (body, prefix) = encode(self.settings, self.req, self.replay).ok()?;
-        self.response = Accumulator::new(self.settings.max_tokens_for(self.req), prefix);
+        self.response = Accumulator::restarted(self.settings.max_tokens_for(self.req), prefix);
         Some(body)
     }
 }

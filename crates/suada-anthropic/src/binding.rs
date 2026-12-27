@@ -74,11 +74,13 @@ impl Serialize for Fingerprint {
     }
 }
 
-/// Whether the API refused a request because thinking in it belongs to
-/// another conversation. It has no error code of its own.
+/// Whether the API refused a request over the thinking in it: written in
+/// another conversation, signed by another service, or altered. There is no
+/// error code to tell by. A match too many costs one more request.
 pub(crate) fn is_refusal(err: &LlmError) -> bool {
     matches!(err, LlmError::Status { status: 400, message, .. }
-        if message.contains("bound to a different conversation"))
+        if message.contains("thinking")
+            && (message.contains("`signature`") || message.contains("cannot be modified")))
 }
 
 struct Sink<'a>(&'a mut Sha256);

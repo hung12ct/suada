@@ -180,6 +180,8 @@ pub(crate) struct Accumulator {
     max_tokens: u32,
     /// The request's, kept with the thinking it produced.
     prefix: Fingerprint,
+    /// The request was resent without the thinking the API refused.
+    restart: bool,
     blocks: Vec<Block>,
     usage: WireUsage,
     stop_reason: Option<String>,
@@ -262,6 +264,7 @@ impl Accumulator {
         Self {
             max_tokens,
             prefix,
+            restart: false,
             blocks: Vec::new(),
             usage: WireUsage {
                 input_tokens: None,
@@ -272,6 +275,13 @@ impl Accumulator {
             stop_reason: None,
             finished: false,
         }
+    }
+
+    /// For a request resent without the thinking the API refused.
+    pub(crate) const fn restarted(max_tokens: u32, prefix: Fingerprint) -> Self {
+        let mut this = Self::new(max_tokens, prefix);
+        this.restart = true;
+        this
     }
 
     fn start_block(&mut self, index: usize, start: BlockStart<'_>, out: &mut Queue) {
@@ -381,7 +391,8 @@ impl Accumulator {
         );
         let prefix = Recorded::Prefix { data: self.prefix };
         let blocks = self.blocks.iter().filter_map(|b| b.recorded(cut));
-        let recorded: Vec<_> = blocks.chain([prefix]).collect();
+        let restart = self.restart.then_some(Recorded::Restart);
+        let recorded: Vec<_> = restart.into_iter().chain(blocks).chain([prefix]).collect();
         let state = state::encode(&recorded);
         drop(recorded);
         let mut partial_tool_call = false;

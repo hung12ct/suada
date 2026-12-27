@@ -375,7 +375,11 @@ pub(crate) fn build<'a>(
         })
         .collect();
     let mut convert = Converter::new(req.messages.len(), PrefixHasher::new(&tools), replay);
-    for msg in req.messages {
+    // Thinking the API refused once stays out, or every request would be
+    // refused again. Dropped up to a point, never from the middle.
+    let restart = req.messages.iter().rposition(state::restarts).unwrap_or(0);
+    for (at, msg) in req.messages.iter().enumerate() {
+        convert.replay = if at < restart { Replay::Never } else { replay };
         convert.message(msg)?;
     }
     convert.flush_dangling();
@@ -707,6 +711,10 @@ fn replay<'a>(
         return None;
     }
     let mut stored = state::decode(msg)?;
+    stored.retain(|b| b.kind != "restart");
+    if stored.is_empty() {
+        return None;
+    }
     let written = stored.pop_if(|b| b.kind == "prefix").and_then(|b| b.data);
     if mode == Replay::Bound && written? != prefix.fingerprint().to_string() {
         return None;

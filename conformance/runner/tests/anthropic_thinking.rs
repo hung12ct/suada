@@ -174,59 +174,132 @@ async fn text_added_to_one_request_takes_the_thinking_after_it_along() {
     assert_eq!(counts, [0; 7]);
 }
 
+const BOUND: &str = "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
+
+fn refusal(message: &str) -> Value {
+    let error =
+        json!({"type": "error", "error": {"type": "invalid_request_error", "message": message}});
+    json!({"status": 400, "headers": {"content-type": "application/json"}, "body": error.to_string()})
+}
+
+/// Which signatures each request sent back.
+fn signatures(log: &[Captured]) -> Vec<Vec<String>> {
+    let of = |c: &Captured| {
+        let (_, blocks) = blocks(c);
+        let signed = blocks.iter().filter_map(|(_, b)| b["signature"].as_str());
+        signed.map(str::to_owned).collect()
+    };
+    log.iter().map(of).collect()
+}
+
 /// What the adapter cannot see, such as an image URL that serves other
 /// bytes now, it learns from the refusal: the call goes out once more
 /// without thinking, unannounced, and any other refusal ends it.
 #[tokio::test]
 async fn a_refused_block_is_left_out_and_the_call_sent_again() {
-    let refusal = |message: &str| {
-        let error = json!({"type": "error", "error": {"type": "invalid_request_error", "message": message}});
-        json!({"status": 400, "headers": {"content-type": "application/json"}, "body": error.to_string()})
-    };
-    let bound = "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
-    let replies = vec![
-        reply(0, false),
-        refusal(bound),
-        reply(1, false),
-        refusal(bound),
-        refusal(bound),
-        refusal("messages: too long"),
-    ];
-    let (url, log) = stub(replies).await;
-    let llm = Anthropic::builder()
-        .api_key("k")
-        .base_url(url)
-        .build()
-        .unwrap();
-    let mut history = vec![Message::user("q0")];
-    let ask = async |history: &[Message]| {
-        let req = GenerateRequest::new(history);
-        llm.stream(&req).collect::<Vec<_>>().await
-    };
-    let first: Result<Vec<Delta>, _> = ask(&history).await.into_iter().collect();
-    let state = first.unwrap().into_iter().find_map(|d| match d {
-        Delta::ProviderState(state) => Some(state),
-        _ => None,
-    });
-    history.push(Message::assistant("answer 0").with_provider_state(state));
-    history.push(Message::user("q1"));
+    for (message, resent) in [
+        (BOUND, true),
+        // Signed by another service.
+        (
+            "messages.1.content.0: Invalid `signature` in `thinking` block",
+            true,
+        ),
+        (
+            "messages.1.content.0: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified.",
+            true,
+        ),
+        ("messages: too long", false),
+    ] {
+        let replies = vec![reply(0, false), refusal(message), refusal(message)];
+        let (url, log) = stub(replies).await;
+        let llm = Anthropic::builder()
+            .api_key("k")
+            .base_url(url)
+            .build()
+            .unwrap();
+        let mut history = vec![Message::user("q0")];
+        let ask = async |history: &[Message]| {
+            let req = GenerateRequest::new(history);
+            llm.stream(&req).collect::<Vec<_>>().await
+        };
+        let first: Result<Vec<Delta>, _> = ask(&history).await.into_iter().collect();
+        let state = first.unwrap().into_iter().find_map(|d| match d {
+            Delta::ProviderState(state) => Some(state),
+            _ => None,
+        });
+        history.push(Message::assistant("answer 0").with_provider_state(state));
+        history.push(Message::user("q1"));
 
-    let again: Result<Vec<Delta>, _> = ask(&history).await.into_iter().collect();
-    let again = again.unwrap();
-    let narrated = again.iter().filter(|d| matches!(d, Delta::Thought(_)));
-    assert_eq!(narrated.count(), 1);
-    assert!(again.contains(&Delta::Text("answer 1".into())));
-    for _ in 0..2 {
-        // Refused twice, then refused for another reason: one error each.
+        // One narration and one error, however often it was sent.
         let failed = ask(&history).await;
-        assert!(matches!(
-            failed.as_slice(),
-            [Ok(_), Err(LlmError::Status { status: 400, .. })]
-        ));
+        assert!(
+            matches!(
+                failed.as_slice(),
+                [
+                    Ok(Delta::Thought(_)),
+                    Err(LlmError::Status { status: 400, .. })
+                ]
+            ),
+            "{message}: {failed:?}"
+        );
+        let sent = signatures(&log.lock().unwrap());
+        let mut expected = vec![vec![], vec!["sig_0".to_owned()]];
+        expected.extend(resent.then(Vec::new));
+        assert_eq!(sent, expected, "{message}");
     }
+}
 
-    let log = log.lock().unwrap();
-    let thinking = |c: &Captured| c.body["messages"].to_string().contains("signature");
-    let sent: Vec<bool> = log.iter().map(thinking).collect();
-    assert_eq!(sent, [false, true, false, true, false, true]);
+/// One refusal, then the session goes on: the refused thinking stays out
+/// and what the model thinks afterwards goes back.
+#[tokio::test]
+async fn a_session_is_refused_once_and_keeps_its_later_thinking() {
+    // Whether the resent call's reply thinks: the restart is recorded
+    // either way.
+    for thinks in [true, false] {
+        let mut resent = reply(1, true);
+        if !thinks {
+            let body = resent["body"].as_str().unwrap();
+            let bare = body.replace("signature_delta", "ignored_delta");
+            resent["body"] = bare.into();
+        }
+        let mut replies = vec![reply(0, false), refusal(BOUND), resent];
+        replies.extend([reply(2, true), reply(3, false), reply(4, false)]);
+        let (url, log) = stub(replies).await;
+        let llm = Anthropic::builder()
+            .api_key("k")
+            .base_url(url)
+            .build()
+            .unwrap();
+        let mut tools = Registry::builder();
+        tools
+            .register(FakeTool::new("dump").with_result("r"))
+            .unwrap();
+        let agent = Agent::builder(Arc::new(llm), Arc::new(InMemorySessions::new()))
+            .tools(tools.build().unwrap())
+            .build();
+        for (question, answer) in [("q0", "answer 0"), ("q1", "answer 3"), ("q2", "answer 4")] {
+            assert_eq!(
+                agent.answer("s", Message::user(question)).await.unwrap(),
+                answer
+            );
+        }
+        let mut expected: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["sig_0"],
+            vec![],
+            vec!["sig_1"],
+            vec!["sig_1", "sig_2"],
+            vec!["sig_1", "sig_2", "sig_3"],
+        ];
+        if !thinks {
+            for sent in &mut expected {
+                sent.retain(|s| *s != "sig_1");
+            }
+        }
+        assert_eq!(
+            signatures(&log.lock().unwrap()),
+            expected,
+            "thinks: {thinks}"
+        );
+    }
 }

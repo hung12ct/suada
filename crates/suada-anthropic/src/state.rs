@@ -14,7 +14,8 @@
 //!   {"type":"text","text":"…"}, {"type":"tool_use","id":"toolu_…"},
 //!   {"type":"prefix","data":"…"}]`, the last being the
 //! [`Fingerprint`](crate::binding::Fingerprint) of the request that was
-//! answered.
+//! answered. A `{"type":"restart"}` in front says that the API refused the
+//! thinking before this reply: none of it goes back again.
 
 use std::borrow::Cow;
 
@@ -28,6 +29,8 @@ use crate::binding::Fingerprint;
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Recorded<'a> {
+    /// The reply answered a request resent without thinking.
+    Restart,
     Thinking {
         thinking: &'a str,
         signature: &'a str,
@@ -47,8 +50,20 @@ pub(crate) enum Recorded<'a> {
     },
 }
 
+/// How the data of a reply with [`Recorded::Restart`] begins.
+const RESTART: &[u8] = br#"[{"type":"restart"}"#;
+
+/// Whether the API refused the thinking before `msg`. Without decoding it:
+/// a request asks this of every message.
+pub(crate) fn restarts(msg: &Message) -> bool {
+    msg.provider_state
+        .as_ref()
+        .is_some_and(|s| s.provider == PROVIDER && s.data.starts_with(RESTART))
+}
+
 /// Encodes `blocks` as state, or `None` when they hold no thinking: the
-/// message alone then says everything the API needs back.
+/// message alone then says everything the API needs back. A restart is kept
+/// all the same.
 pub(crate) fn encode(blocks: &[Recorded<'_>]) -> Option<ProviderState> {
     let thinks = blocks.iter().any(|b| {
         matches!(
@@ -56,9 +71,11 @@ pub(crate) fn encode(blocks: &[Recorded<'_>]) -> Option<ProviderState> {
             Recorded::Thinking { .. } | Recorded::RedactedThinking { .. }
         )
     });
-    if !thinks {
-        return None;
-    }
+    let blocks = match blocks {
+        _ if thinks => blocks,
+        [restart @ Recorded::Restart, ..] => std::slice::from_ref(restart),
+        _ => return None,
+    };
     // Serializing borrowed strings into a Vec cannot fail.
     let data = serde_json::to_vec(blocks).ok()?;
     Some(ProviderState::new(PROVIDER, data))
