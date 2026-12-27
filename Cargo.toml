@@ -97,3 +97,12 @@ print_stderr = "warn"
 
 [profile.bench]
 debug = true
+
+# Full debug info made `target` grow by gigabytes per feature set. Line
+# tables keep file and line in backtraces of the workspace's crates, and
+# dependencies have none; `CARGO_PROFILE_DEV_DEBUG=full` brings the former back.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
