@@ -24,6 +24,9 @@ const RETAIN_TAIL_CHARS: usize = 1500;
 /// around 12k tokens, usually a raw dump nobody meant to send.
 const OUTLIER_CHARS: usize = 50_000;
 
+/// Bytes a depth-pruning step inside a run must save: around 16k tokens.
+const STEP_BYTES: usize = 64_000;
+
 /// Characters of a tool result kept under budget pressure.
 const TRUNCATE_CHARS: usize = 500;
 
@@ -49,7 +52,7 @@ const BUDGET_WARN_RATIO: f64 = 0.85;
 /// in Go: the emergency, or else the truncation.
 pub(super) fn apply_budget(view: &View<'_>, budget: Option<NonZeroU64>, out: &mut Derivation) {
     let Some(budget) = budget.map(NonZeroU64::get) else {
-        prune(view, PROTECTED_ENDS, out);
+        prune(view, stepped(view, out.settled.len), out);
         return;
     };
     let estimate = view.estimate(&[]);
@@ -59,17 +62,24 @@ pub(super) fn apply_budget(view: &View<'_>, budget: Option<NonZeroU64>, out: &mu
         truncate_tool_results(view, out);
         out.policy = ContextPolicy::BudgetWarn;
     }
-    let mut depth = PROTECTED_ENDS;
     let after = view.estimate(&out.rewrites);
     // One notice: the emergency, or the truncation that sufficed.
     if after > budget {
         out.notices.push(text::budget_exceeded(after));
-        depth = EMERGENCY_PROTECTED_ENDS;
         out.policy = ContextPolicy::BudgetEmergency;
-    } else if truncating {
-        out.notices.push(text::budget_warning(estimate, warn_at));
+        prune(
+            view,
+            view.len().saturating_sub(EMERGENCY_PROTECTED_ENDS),
+            out,
+        );
+        return;
     }
-    prune(view, depth, out);
+    if truncating {
+        out.notices.push(text::budget_warning(estimate, warn_at));
+        prune(view, depth_boundary(view), out);
+        return;
+    }
+    prune(view, stepped(view, out.settled.len), out);
 }
 
 /// [`BUDGET_WARN_RATIO`] of `budget`, rounded down as Go's float
@@ -96,14 +106,72 @@ fn current_round(view: &View<'_>) -> usize {
         .unwrap_or(0)
 }
 
-/// Cuts the middle out of long tool and assistant messages, and discards
-/// outliers, except in the last `protected` messages and, unless only the
-/// last message is protected (an emergency), the current round.
-fn prune(view: &View<'_>, protected: usize, out: &mut Derivation) {
-    let mut protect_from = view.len().saturating_sub(protected);
-    if protected > EMERGENCY_PROTECTED_ENDS {
-        protect_from = protect_from.min(current_round(view));
+/// Where depth pruning stops without an emergency: the last
+/// [`PROTECTED_ENDS`] messages and the current round are left whole.
+fn depth_boundary(view: &View<'_>) -> usize {
+    boundary_at(view, view.len())
+}
+
+/// [`depth_boundary`] when `view` held only its first `len` messages.
+fn boundary_at(view: &View<'_>, len: usize) -> usize {
+    let round = view
+        .messages()
+        .take(len)
+        .enumerate()
+        .filter(|(_, (_, m))| m.role != Role::Tool)
+        .last()
+        .map_or(0, |(i, _)| i + 1);
+    len.saturating_sub(PROTECTED_ENDS).min(round)
+}
+
+/// [`depth_boundary`], held still inside a run: the first `settled` stored
+/// messages are pruned as the request that settled them pruned them, and
+/// later ones only once pruning them saves [`STEP_BYTES`], a step at a
+/// time.
+///
+/// Rewriting a message already sent makes the provider read everything
+/// after it again instead of from its prompt cache, and voids the signed
+/// thinking that followed it, so moving the boundary at every iteration,
+/// as Go does, costs a tool loop more than it saves. The steps depend only
+/// on the messages before the boundary, so it stays put as the run grows.
+fn stepped(view: &View<'_>, settled: usize) -> usize {
+    let limit = depth_boundary(view);
+    let began = view.messages().take_while(|&(at, _)| at < settled).count();
+    let mut boundary = boundary_at(view, began);
+    let mut saving = 0;
+    let own = view.messages().enumerate().take(limit);
+    for (i, (_, message)) in own.skip(boundary.max(view.layout.kept_head())) {
+        if matches!(message.role, Role::Tool | Role::Assistant) {
+            saving += trim_saving(&message.content);
+        }
+        if saving >= STEP_BYTES {
+            boundary = i + 1;
+            saving = 0;
+        }
     }
+    boundary
+}
+
+/// The bytes [`prune`] takes out of `content`, its short notes aside.
+fn trim_saving(content: &str) -> usize {
+    // A string of at most N bytes has at most N characters.
+    if content.len() <= SOFT_TRIM_CHARS {
+        return 0;
+    }
+    let chars = content.chars().count();
+    if chars > OUTLIER_CHARS {
+        content.len()
+    } else if chars > SOFT_TRIM_CHARS {
+        let (head_end, tail_start) = ends(content);
+        tail_start - head_end
+    } else {
+        0
+    }
+}
+
+/// Cuts the middle out of long tool and assistant messages, and discards
+/// outliers, in the request's first `protect_from` messages.
+fn prune(view: &View<'_>, protect_from: usize, out: &mut Derivation) {
     // The head is the system prompt, or the summary standing in for one.
     let head = view.layout.kept_head();
     let kept = view
@@ -180,6 +248,16 @@ fn truncate_tool_results(view: &View<'_>, out: &mut Derivation) {
 /// were left out. The tail is found from the end, so the middle is never
 /// walked.
 fn soft_trim(content: &str, chars: usize) -> String {
+    let (head_end, tail_start) = ends(content);
+    let omitted = chars.saturating_sub(RETAIN_HEAD_CHARS + RETAIN_TAIL_CHARS);
+    let head = content.get(..head_end).unwrap_or_default();
+    let tail = content.get(tail_start..).unwrap_or_default();
+    text::soft_trimmed(head, omitted, tail)
+}
+
+/// Where the head a soft trim keeps ends, and where the tail starts, in
+/// content of more than [`SOFT_TRIM_CHARS`] characters.
+fn ends(content: &str) -> (usize, usize) {
     let head_end = content
         .char_indices()
         .nth(RETAIN_HEAD_CHARS)
@@ -188,10 +266,7 @@ fn soft_trim(content: &str, chars: usize) -> String {
         .char_indices()
         .nth_back(RETAIN_TAIL_CHARS - 1)
         .map_or(0, |(i, _)| i);
-    let omitted = chars.saturating_sub(RETAIN_HEAD_CHARS + RETAIN_TAIL_CHARS);
-    let head = content.get(..head_end).unwrap_or_default();
-    let tail = content.get(tail_start..).unwrap_or_default();
-    text::soft_trimmed(head, omitted, tail)
+    (head_end, tail_start)
 }
 
 /// The rewritten content of stored message `at`, if a pass rewrote it.

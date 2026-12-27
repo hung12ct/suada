@@ -6,7 +6,7 @@ use std::ops::Deref;
 use suada_core::event::ContextTraceEvent;
 use suada_core::{Message, Role};
 
-use super::{Derivation, Layout, Policy, Rewrite, derive};
+use super::{Derivation, Layout, Policy, Rewrite, Settled, derive};
 use crate::text;
 
 /// The history as one request sends it. Building it derives the request
@@ -46,6 +46,8 @@ pub(crate) struct Request<'h> {
 pub(crate) struct Report {
     pub(crate) notices: Vec<String>,
     pub(crate) trace: Option<ContextTraceEvent>,
+    /// For the policy of the run's next request.
+    pub(crate) settled: Option<Settled>,
 }
 
 /// How the compaction summary went into the request.
@@ -110,6 +112,7 @@ impl<'h> Request<'h> {
         let report = Report {
             notices: std::mem::take(&mut derivation.notices),
             trace: derivation.take_trace(history, iteration),
+            settled: Some(derivation.settled),
         };
         (Self::lay_out(history, derivation), report)
     }

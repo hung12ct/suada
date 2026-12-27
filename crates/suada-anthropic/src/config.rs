@@ -40,6 +40,37 @@ const BUDGET_THINKING_PREFIXES: &[&str] = &[
     "claude-haiku-4-5",
 ];
 
+/// Adaptive-thinking models that do not bind thinking to the conversation.
+/// Closed: every later model does.
+const UNBOUND_THINKING: &[&str] = &[
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-sonnet-4-6",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-fable-5",
+    "claude-mythos-5",
+];
+
+/// Whether `model` refuses thinking whose conversation changed since.
+/// `claude-opus-5` does not, `claude-opus-5-5` does: after the family only
+/// a date or a platform's version may follow.
+fn binds_thinking(model: &str) -> bool {
+    let unbound = UNBOUND_THINKING.iter().any(|family| {
+        model
+            .strip_prefix(family)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('@') || rest.starts_with("-20"))
+    });
+    !unbound && !is_budget_thinking(model)
+}
+
+fn is_budget_thinking(model: &str) -> bool {
+    BUDGET_THINKING_PREFIXES
+        .iter()
+        .any(|p| model.starts_with(p))
+}
+
 /// Smallest thinking budget the budget-only models accept.
 const MIN_THINKING_BUDGET: u32 = 1024;
 
@@ -154,6 +185,8 @@ pub(crate) struct Settings {
     pub(crate) top_p: Option<f64>,
     pub(crate) display: Option<ThinkingDisplay>,
     pub(crate) budget_thinking: bool,
+    /// The model refuses thinking whose conversation changed since.
+    pub(crate) binds_thinking: bool,
     /// Fields sent in every body as given.
     pub(crate) extra_body: serde_json::Map<String, serde_json::Value>,
 }
@@ -405,9 +438,8 @@ impl AnthropicBuilder {
             .or_else(|| std::env::var("ANTHROPIC_BASE_URL").ok())
             .filter(|u| !u.is_empty())
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
-        let budget_thinking = BUDGET_THINKING_PREFIXES
-            .iter()
-            .any(|p| self.model.starts_with(p));
+        let budget_thinking = is_budget_thinking(&self.model);
+        let binds_thinking = binds_thinking(&self.model);
         Ok(Anthropic {
             endpoint: Endpoint::new(
                 PROVIDER.into(),
@@ -425,6 +457,7 @@ impl AnthropicBuilder {
                 top_p: self.top_p,
                 display: self.display,
                 budget_thinking,
+                binds_thinking,
                 extra_body: self.extra_body,
             },
         })
@@ -437,6 +470,7 @@ mod tests {
 
     fn settings(model: &str, max_tokens: u32, effort: Option<Effort>) -> Settings {
         Settings {
+            binds_thinking: true,
             model: model.to_owned(),
             max_tokens,
             effort,
@@ -529,5 +563,29 @@ mod tests {
     fn debug_redacts_the_api_key() {
         let b = Anthropic::builder().api_key("sk-secret");
         assert!(!format!("{b:?}").contains("sk-secret"));
+    }
+
+    #[test]
+    fn a_model_binds_thinking_unless_it_is_known_not_to() {
+        for model in [
+            "claude-opus-5",
+            "claude-opus-5@20260101",
+            "claude-sonnet-5-20260101",
+            "claude-opus-4-8",
+            "claude-haiku-4-5",
+        ] {
+            assert!(!binds_thinking(model), "{model}");
+        }
+        for model in [
+            "claude-opus-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-1",
+            "claude-opus-6",
+            "my-gateway-model",
+        ] {
+            assert!(binds_thinking(model), "{model}");
+        }
     }
 }

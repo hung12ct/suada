@@ -323,6 +323,149 @@ fn trimming_counts_characters_and_spares_the_last_three() {
 }
 
 #[test]
+fn a_tool_loop_leaves_what_it_sent_alone_until_a_step_pays() {
+    let result = "r".repeat(10_000);
+    // The turn before the run ends in a long answer, trimmed as usual.
+    let mut history = vec![
+        Message::system("s"),
+        Message::user("u0"),
+        Message::assistant(result.clone()),
+        Message::user("u1"),
+        Message::assistant("a1"),
+        Message::user("u2"),
+    ];
+    let policy = Policy {
+        settled: Some(Settled {
+            start: 1,
+            len: history.len(),
+        }),
+        ..Policy::default()
+    };
+    let first = sent(&mut history, policy);
+    assert!(first[2].content.len() < 4000);
+
+    let mut last = first;
+    let mut edits = Vec::new();
+    for round in 0..24 {
+        let id = format!("c{round}");
+        let call = ToolCall::new(&id, "t", "{}");
+        history.push(Message::assistant_tool_calls("", vec![call]));
+        history.push(Message::tool_result(id, result.clone()));
+        let now = sent(&mut history, policy);
+        if now[..last.len()] != last[..] {
+            edits.push(round);
+        }
+        last = now;
+    }
+    // Each trimmed result saves 7000 bytes, so ten make a step, taken once
+    // the tenth is out of the last three messages.
+    assert_eq!(edits, [11, 21]);
+    let whole = last.iter().filter(|m| m.content == result).count();
+    assert_eq!(whole, 4, "two steps trimmed twenty results");
+}
+
+/// Runs a tool loop over `history` as a turn does, `width` results of
+/// `result(round)` a round, and returns the bytes each edit of an already
+/// sent message saved, by round. A round whose window moved counts as 0.
+fn edits(
+    mut history: Vec<Message>,
+    window: Option<NonZeroUsize>,
+    rounds: usize,
+    result: impl Fn(usize) -> String,
+) -> Vec<(usize, usize)> {
+    let mut policy = Policy {
+        window,
+        ..Policy::default()
+    };
+    let mut last: Option<(usize, Vec<Message>)> = None;
+    let mut out = Vec::new();
+    for round in 0..rounds {
+        let start = derive(&history, policy).layout.start;
+        let (request, report) = Request::derive(&mut history, policy, 0);
+        let now = request.to_vec();
+        drop(request);
+        policy.settled = report.settled;
+        if let Some((was, before)) = &last {
+            let old: usize = before.iter().map(|m| m.content.len()).sum();
+            let new: usize = now.iter().take(before.len()).map(|m| m.content.len()).sum();
+            if *was != start {
+                out.push((round, 0));
+            } else if now[..before.len()] != before[..] {
+                out.push((round, old - new));
+            }
+        }
+        last = Some((start, now));
+        let id = format!("c{round}");
+        let call = ToolCall::new(&id, "t", "{}");
+        history.push(Message::assistant_tool_calls("", vec![call]));
+        history.push(Message::tool_result(id, result(round)));
+    }
+    out
+}
+
+#[test]
+fn a_run_that_starts_on_a_wide_round_keeps_it_whole() {
+    // A resume, or a compaction inside the run.
+    let calls = (0..5).map(|i| ToolCall::new(format!("w{i}"), "t", "{}"));
+    let mut history = vec![
+        Message::user("u"),
+        Message::assistant_tool_calls("", calls.collect()),
+    ];
+    history.extend((0..5).map(|i| Message::tool_result(format!("w{i}"), "r".repeat(10_000))));
+    assert_eq!(edits(history, None, 5, |_| "ok".to_owned()), []);
+}
+
+#[test]
+fn a_step_saves_what_it_promises_whatever_the_script() {
+    // 3900 three-byte characters are never trimmed, so they save nothing.
+    let mixed = |round: usize| match round % 8 {
+        0 => "r".repeat(10_000),
+        _ => "日".repeat(3900),
+    };
+    assert_eq!(edits(vec![Message::user("u")], None, 60, mixed), []);
+    let steps = edits(vec![Message::user("u")], None, 60, |_| "日".repeat(8000));
+    assert!(steps.len() > 2, "{steps:?}");
+    assert!(steps.iter().all(|&(_, saved)| saved > 60_000), "{steps:?}");
+}
+
+#[test]
+fn a_window_that_moves_inside_a_run_is_the_only_edit_then() {
+    let history = vec![Message::system("s"), Message::user("u")];
+    let edits = edits(history, window(40), 60, |_| "r".repeat(10_000));
+    let slides: Vec<usize> = edits.iter().filter(|e| e.1 == 0).map(|e| e.0).collect();
+    assert!(slides.len() >= 3, "{edits:?}");
+    // No second edit right after a slide: the slide trimmed already.
+    for &(round, saved) in edits.iter().filter(|e| e.1 > 0) {
+        assert!(
+            saved > 60_000 && !slides.contains(&(round - 1)),
+            "{edits:?}"
+        );
+    }
+}
+
+#[test]
+fn budget_pressure_inside_a_run_does_not_wait_for_a_step() {
+    let mut history = vec![Message::user("u")];
+    let policy = Policy {
+        token_budget: NonZeroU64::new(3000),
+        settled: Some(Settled { start: 0, len: 1 }),
+        ..Policy::default()
+    };
+    for i in 0..3 {
+        let id = format!("c{i}");
+        history.push(Message::assistant_tool_calls(
+            "x".repeat(4100),
+            vec![ToolCall::new(&id, "t", "{}")],
+        ));
+        history.push(Message::tool_result(id, "r".repeat(600)));
+    }
+    let derivation = derive(&history, policy);
+    assert_ne!(derivation.policy, ContextPolicy::Default);
+    let trims = |c: &&ContextRef| c.reason == ContextChangeReason::SoftTrim;
+    assert!(derivation.changes.iter().filter(trims).count() > 0);
+}
+
+#[test]
 fn a_request_over_budget_truncates_tool_results_too() {
     // Over budget outright (~1127 > 200), and truncation alone brings it
     // under. Go skips the truncation once the estimate is over the budget
@@ -682,6 +825,10 @@ fn random_histories_send_their_derivation_and_come_back_whole() {
             window: NonZeroUsize::new(rng.below(9)),
             token_budget: NonZeroU64::new([0, 40, 400, 4000][rng.below(4)]),
             one_turn: false,
+            settled: (rng.below(2) == 0).then(|| Settled {
+                start: rng.below(3),
+                len: rng.below(stored.len() + 1),
+            }),
         };
         let want = copied(&stored, &derive(&stored, policy));
         let ops: Vec<usize> = (0..rng.below(5)).map(|_| rng.below(4)).collect();
@@ -826,6 +973,7 @@ async fn every_request_is_the_derivation_of_the_history_it_was_built_from() {
         window: window(6),
         token_budget: NonZeroU64::new(20_000),
         one_turn: false,
+        settled: None,
     };
     let agent = Agent::builder(llm, sessions)
         .tools(tools.build().unwrap())

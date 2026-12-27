@@ -37,7 +37,7 @@ use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::approval::Decision;
 use crate::compaction;
-use crate::context::{Policy, PromptCache, Report, Request, estimate_tokens};
+use crate::context::{Policy, PromptCache, Report, Request, Settled, estimate_tokens};
 use crate::cost::{ModelPricing, Spend};
 use crate::error::AgentError;
 use crate::hooks::{HookError, LlmCall, RetryAttempt, RunKind, RunStart};
@@ -101,6 +101,8 @@ pub(crate) struct Turn<'a, S> {
     /// per request, so its hint and its tool list agree even when plan
     /// mode changes meanwhile.
     plan_mode: bool,
+    /// What the last request settled on, for depth pruning to hold still.
+    settled: Option<Settled>,
     /// The memory scope, resolved once at run start when memory is set.
     scope: Option<String>,
     /// The memory notes every request merges into its system prompt;
@@ -208,6 +210,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             spent: Spend::ZERO,
             decisions: HashMap::new(),
             plan_mode: false,
+            settled: None,
             scope: None,
             notes: String::new(),
             profile_block: String::new(),
@@ -799,9 +802,11 @@ impl<'a, S: Sink> Turn<'a, S> {
     fn open_request<'h>(&mut self, history: &'h mut Vec<Message>) -> (Request<'h>, Report, bool) {
         let policy = Policy {
             one_turn: self.lineage.is_worker(),
+            settled: self.settled,
             ..self.inner.context.policy
         };
         let (mut request, report) = Request::derive(history, policy, self.iteration);
+        self.settled = report.settled;
         self.plan_mode = self.inner.plan_modes.is_on(self.key);
         let chaining = self.inner.chaining_hint && !request.system_mentions(text::CHAINING_MARKER);
         let plan = self.plan_mode && !request.system_mentions(text::PLAN_MODE_SENTINEL);

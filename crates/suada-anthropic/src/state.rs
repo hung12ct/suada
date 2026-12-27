@@ -11,7 +11,10 @@
 //! The data is a JSON array:
 //! `[{"type":"thinking","thinking":"…","signature":"…"},
 //!   {"type":"redacted_thinking","data":"…"},
-//!   {"type":"text","text":"…"}, {"type":"tool_use","id":"toolu_…"}]`.
+//!   {"type":"text","text":"…"}, {"type":"tool_use","id":"toolu_…"},
+//!   {"type":"prefix","data":"…"}]`, the last being the
+//! [`Fingerprint`](crate::binding::Fingerprint) of the request that was
+//! answered.
 
 use std::borrow::Cow;
 
@@ -19,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use suada_core::{Message, ProviderState};
 
 use crate::PROVIDER;
+use crate::binding::Fingerprint;
 
 /// One recorded block, as written.
 #[derive(Debug, Serialize)]
@@ -36,6 +40,10 @@ pub(crate) enum Recorded<'a> {
     },
     ToolUse {
         id: &'a str,
+    },
+    /// The fingerprint of the request the reply answered.
+    Prefix {
+        data: Fingerprint,
     },
 }
 

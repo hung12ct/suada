@@ -10,6 +10,7 @@ use suada_llm::http::status_error;
 use suada_llm::sse::SseEvent;
 
 use crate::PROVIDER;
+use crate::binding::Fingerprint;
 use crate::state::{self, Recorded};
 
 /// Content blocks one response may index. Far past any real response;
@@ -157,6 +158,8 @@ impl Block {
     fn recorded(&self, cut: bool) -> Option<Recorded<'_>> {
         Some(match self {
             Self::Text(text) => Recorded::Text { text },
+            // Cut before its signature came: the API refuses it back.
+            Self::Thinking { signature, .. } if signature.is_empty() => return None,
             Self::Thinking {
                 thinking,
                 signature,
@@ -175,6 +178,8 @@ impl Block {
 /// Accumulates one response.
 pub(crate) struct Accumulator {
     max_tokens: u32,
+    /// The request's, kept with the thinking it produced.
+    prefix: Fingerprint,
     blocks: Vec<Block>,
     usage: WireUsage,
     stop_reason: Option<String>,
@@ -253,9 +258,10 @@ impl Decode for Accumulator {
 }
 
 impl Accumulator {
-    pub(crate) const fn new(max_tokens: u32) -> Self {
+    pub(crate) const fn new(max_tokens: u32, prefix: Fingerprint) -> Self {
         Self {
             max_tokens,
+            prefix,
             blocks: Vec::new(),
             usage: WireUsage {
                 input_tokens: None,
@@ -373,7 +379,9 @@ impl Accumulator {
             kind,
             Some(IncompleteKind::Truncated | IncompleteKind::ContextWindow)
         );
-        let recorded: Vec<_> = self.blocks.iter().filter_map(|b| b.recorded(cut)).collect();
+        let prefix = Recorded::Prefix { data: self.prefix };
+        let blocks = self.blocks.iter().filter_map(|b| b.recorded(cut));
+        let recorded: Vec<_> = blocks.chain([prefix]).collect();
         let state = state::encode(&recorded);
         drop(recorded);
         let mut partial_tool_call = false;
@@ -483,7 +491,10 @@ mod tests {
     use super::*;
 
     fn run(stream: &str) -> Vec<Result<Delta, LlmError>> {
-        let mut acc = Accumulator::new(100);
+        let mut acc = Accumulator::new(
+            100,
+            crate::binding::PrefixHasher::new::<()>(&[]).fingerprint(),
+        );
         let mut dec = SseDecoder::new();
         let mut out = Queue::new();
         dec.push(stream.as_bytes()).unwrap();
@@ -605,7 +616,7 @@ mod tests {
         };
         assert_eq!(
             std::str::from_utf8(&state.data).unwrap(),
-            r#"[{"type":"thinking","thinking":"","signature":"s"}]"#
+            r#"[{"type":"thinking","thinking":"","signature":"s"},{"type":"prefix","data":"c67b627c04675b2d969eaa0a2569e80f"}]"#
         );
         assert!(matches!(
             out.last(),
@@ -614,6 +625,17 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn thinking_cut_before_its_signature_leaves_no_state() {
+        let out = run(concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Let me\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        ));
+        assert!(!out.iter().any(|d| matches!(d, Ok(Delta::ProviderState(_)))));
     }
 
     #[test]

@@ -18,6 +18,7 @@
 //! # Ok(()) }
 //! ```
 
+mod binding;
 mod config;
 mod request;
 mod response;
@@ -29,7 +30,8 @@ use std::fmt;
 use suada_core::{
     BoxStream, Delta, GenerateRequest, LlmCapabilities, LlmError, LlmProvider, ModelTarget,
 };
-use suada_llm::call::Endpoint;
+use suada_llm::call::{Decode, Endpoint, Queue};
+use suada_llm::sse::SseEvent;
 
 pub use config::{
     AnthropicBuilder, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, Effort, Error, ThinkingDisplay,
@@ -38,7 +40,9 @@ pub use config::{
 pub use reqwest::header::{HeaderName, HeaderValue};
 pub use suada_llm::http::RetryPolicy;
 
+use crate::binding::{Fingerprint, is_refusal};
 use crate::config::Settings;
+use crate::request::Replay;
 use crate::response::Accumulator;
 
 /// The adapter name errors and provider state carry.
@@ -53,9 +57,20 @@ pub(crate) const PROVIDER: &str = "anthropic";
 /// [`Delta::ProviderState`] with the signed thinking blocks. Store that on
 /// the assistant message ([`LlmResult::into_message`](suada_core::LlmResult::into_message)
 /// does) and the next request sends the thinking back in place, as current
-/// models expect within a tool loop. A response cut by `max_tokens`, refused, or
-/// stopped for another reason ends in [`LlmError::Incomplete`] after the
-/// partial output.
+/// models expect within a tool loop. From Claude Opus 5.5 and Sonnet 5.5
+/// on, models refuse thinking whose conversation changed since, so when
+/// anything before it did (the system prompt, a tool, a trimmed message)
+/// the turn goes back without it. If the API refuses some all the same (an
+/// image URL now serves other bytes), the call is sent once more without
+/// any; send such images as bytes to spare each call the detour.
+///
+/// A response cut by `max_tokens`, refused, or stopped for another reason
+/// ends in [`LlmError::Incomplete`] after the partial output.
+///
+/// Claude Opus 5.5, Sonnet 5.5 and later refuse a forced tool call
+/// ([`ToolChoice::Required`](suada_core::ToolChoice::Required) and
+/// [`ToolChoice::Tool`](suada_core::ToolChoice::Tool)); ask for the call in
+/// the prompt, or use structured output, there.
 ///
 /// Requests that fail before streaming are retried per the
 /// [`RetryPolicy`]; see [`AnthropicBuilder::retry`].
@@ -98,12 +113,16 @@ impl LlmProvider for Anthropic {
         req: &'a GenerateRequest<'a>,
     ) -> BoxStream<'a, Result<Delta, LlmError>> {
         self.endpoint.stream(&self.narration, move || {
-            let body = request::build(&self.settings, req)?;
-            let body = serde_json::to_vec(&body).map_err(|err| LlmError::InvalidRequest {
-                provider: PROVIDER.into(),
-                detail: format!("serializing the request: {err}"),
-            })?;
-            Ok((body, Accumulator::new(self.settings.max_tokens_for(req))))
+            let replay = Replay::first(&self.settings);
+            let (body, prefix) = encode(&self.settings, req, replay)?;
+            let response = Accumulator::new(self.settings.max_tokens_for(req), prefix);
+            let call = Answer {
+                settings: &self.settings,
+                req,
+                replay,
+                response,
+            };
+            Ok((body, call))
         })
     }
 
@@ -117,6 +136,57 @@ impl LlmProvider for Anthropic {
 
     fn target<'a>(&'a self, _: &GenerateRequest<'_>) -> Option<ModelTarget<'a>> {
         Some(ModelTarget::new(PROVIDER, &self.settings.model))
+    }
+}
+
+/// The JSON body `req` sends, and its fingerprint.
+fn encode(
+    settings: &Settings,
+    req: &GenerateRequest<'_>,
+    replay: Replay,
+) -> Result<(Vec<u8>, Fingerprint), LlmError> {
+    let (body, prefix) = request::build(settings, req, replay)?;
+    let body = serde_json::to_vec(&body).map_err(|err| LlmError::InvalidRequest {
+        provider: PROVIDER.into(),
+        detail: format!("serializing the request: {err}"),
+    })?;
+    Ok((body, prefix))
+}
+
+/// One call's response, and the request to send again without thinking if
+/// the API refuses what was sent back.
+struct Answer<'a> {
+    settings: &'a Settings,
+    req: &'a GenerateRequest<'a>,
+    replay: Replay,
+    response: Accumulator,
+}
+
+impl Decode for Answer<'_> {
+    fn on_event(&mut self, event: SseEvent<'_>, out: &mut Queue) {
+        self.response.on_event(event, out);
+    }
+
+    fn on_eof(&mut self, out: &mut Queue) {
+        self.response.on_eof(out);
+    }
+
+    fn on_error(&mut self, err: LlmError, out: &mut Queue) {
+        self.response.on_error(err, out);
+    }
+
+    fn is_finished(&self) -> bool {
+        self.response.is_finished()
+    }
+
+    fn on_refused(&mut self, err: &LlmError) -> Option<Vec<u8>> {
+        if self.replay == Replay::Never || !is_refusal(err) {
+            return None;
+        }
+        self.replay = Replay::Never;
+        let (body, prefix) = encode(self.settings, self.req, self.replay).ok()?;
+        self.response = Accumulator::new(self.settings.max_tokens_for(self.req), prefix);
+        Some(body)
     }
 }
 

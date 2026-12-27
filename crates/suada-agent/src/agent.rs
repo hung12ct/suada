@@ -697,7 +697,10 @@ impl AgentBuilder {
 
     /// Sets the estimated token ceiling of a request (four bytes per
     /// token). Off by default; long tool and assistant messages outside
-    /// the last three are trimmed either way.
+    /// the last three are trimmed either way. Those a run adds are
+    /// trimmed in steps that each save about 16k tokens, and at once under
+    /// budget pressure: trimming a message already sent makes the provider
+    /// read what follows it again instead of from its prompt cache.
     ///
     /// The estimate counts four bytes of text or tool-call arguments a
     /// token and 1600 tokens an image; the tools' definitions, counted the
@@ -1119,6 +1122,7 @@ impl AgentBuilder {
                             .or_else(|| self.compactor.as_ref().map(|_| DEFAULT_COMPACTION_WINDOW)),
                         token_budget,
                         one_turn: false,
+                        settled: None,
                     },
                     prompt_cache: self.prompt_cache,
                     compactor: self.compactor,

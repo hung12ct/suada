@@ -17,6 +17,7 @@ use suada_core::{
 };
 
 use crate::PROVIDER;
+use crate::binding::{Fingerprint, PrefixHasher};
 use crate::config::{Effort, Settings, ThinkingDisplay};
 use crate::schema::structured_schema;
 use crate::state;
@@ -323,6 +324,30 @@ enum Format {
     JsonSchema { schema: Value },
 }
 
+/// Which stored thinking a request sends back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Replay {
+    /// All of it. Models that do not bind thinking keep what they can use,
+    /// and those with a thinking budget refuse a tool loop whose last
+    /// assistant turn lost its own.
+    Always,
+    /// What is still behind the conversation it was written in.
+    Bound,
+    /// None: the API refused the rest.
+    Never,
+}
+
+impl Replay {
+    /// How a first attempt replays under `settings`.
+    pub(crate) const fn first(settings: &Settings) -> Self {
+        if settings.binds_thinking {
+            Self::Bound
+        } else {
+            Self::Always
+        }
+    }
+}
+
 /// Builds the request body.
 ///
 /// Departures from the Go reference, each a fix logged in its backlog:
@@ -330,16 +355,31 @@ enum Format {
 /// in one user message as the API asks; empty text blocks, which the API
 /// rejects, are left out; `data:` image URIs are sent as base64 sources;
 /// and empty tool-call arguments are sent as `{}`. Assistant turns that
-/// carry this adapter's provider state replay their thinking blocks.
+/// carry this adapter's provider state replay their thinking blocks, while
+/// what precedes them is what it was when they were written.
+///
+/// Also returns the request's fingerprint, to keep with the thinking it
+/// gets back.
 pub(crate) fn build<'a>(
     settings: &'a Settings,
     req: &'a GenerateRequest<'a>,
-) -> Result<Body<'a>, LlmError> {
-    let mut convert = Converter::new(req.messages.len());
+    replay: Replay,
+) -> Result<(Body<'a>, Fingerprint), LlmError> {
+    let tools: Vec<_> = req
+        .tools
+        .iter()
+        .map(|t| WireTool {
+            name: &t.name,
+            description: &t.description,
+            input_schema: &t.parameters,
+        })
+        .collect();
+    let mut convert = Converter::new(req.messages.len(), PrefixHasher::new(&tools), replay);
     for msg in req.messages {
         convert.message(msg)?;
     }
     convert.flush_dangling();
+    let prefix = convert.prefix.fingerprint();
     cap_breakpoints(&mut convert.system, &mut convert.messages);
 
     let max_tokens = settings.max_tokens_for(req);
@@ -367,15 +407,7 @@ pub(crate) fn build<'a>(
         max_tokens,
         messages: convert.messages,
         system: convert.system,
-        tools: req
-            .tools
-            .iter()
-            .map(|t| WireTool {
-                name: &t.name,
-                description: &t.description,
-                input_schema: &t.parameters,
-            })
-            .collect(),
+        tools,
         tool_choice,
         thinking: thinking.config,
         output_config: OutputConfig {
@@ -395,7 +427,7 @@ pub(crate) fn build<'a>(
         body.temperature = settings.temperature;
         body.top_p = settings.top_p;
     }
-    Ok(body)
+    Ok((body, prefix))
 }
 
 /// Breakpoints the API accepts in one request.
@@ -472,16 +504,21 @@ struct Converter<'a> {
     notes: Vec<&'a Message>,
     /// The last tool message answered the last open call.
     answered_last: bool,
+    /// Everything pushed so far.
+    prefix: PrefixHasher,
+    replay: Replay,
 }
 
 impl<'a> Converter<'a> {
-    fn new(len: usize) -> Self {
+    fn new(len: usize, prefix: PrefixHasher, replay: Replay) -> Self {
         Self {
             system: Vec::new(),
             messages: Vec::with_capacity(len),
             pending: Vec::new(),
             notes: Vec::new(),
             answered_last: false,
+            prefix,
+            replay,
         }
     }
 
@@ -512,6 +549,7 @@ impl<'a> Converter<'a> {
             Role::System => {
                 if !msg.content.is_empty() {
                     let mut block = text(&msg.content);
+                    self.prefix.add("system", &block);
                     if msg.cache_hint {
                         block.set_cache_control();
                     }
@@ -529,7 +567,7 @@ impl<'a> Converter<'a> {
             }
             Role::Assistant => {
                 self.flush_dangling();
-                let blocks = match replay(msg) {
+                let blocks = match replay(msg, &self.prefix, self.replay) {
                     Some(blocks) => blocks?,
                     None => assistant_blocks(msg)?,
                 };
@@ -609,6 +647,10 @@ impl<'a> Converter<'a> {
     /// Appends `blocks` as a turn of `role`, merging into the previous turn
     /// when it has the same role. A cache hint marks the last block.
     fn push(&mut self, role: WireRole, mut blocks: Vec<Block<'a>>, cache_hint: bool) {
+        // Before any breakpoint: moving one is not an edit.
+        for block in &blocks {
+            self.prefix.add(role, block);
+        }
         if cache_hint {
             // The last block that takes a breakpoint: a reply may end in
             // thinking.
@@ -651,11 +693,24 @@ fn assistant_blocks(msg: &Message) -> Result<Vec<Block<'_>>, LlmError> {
 /// An assistant turn rebuilt from its recorded blocks, thinking included.
 ///
 /// `None` when the message has no state of ours, or when its text or tool
-/// calls no longer match the record (the host edited the message): the
-/// thinking was signed for the original reply, so the turn goes out
-/// without it rather than with blocks the API would reject.
-fn replay(msg: &Message) -> Option<Result<Vec<Block<'_>>, LlmError>> {
-    let stored = state::decode(msg)?;
+/// calls no longer match the record (the host edited the message), or when
+/// `prefix`, what the request sends before this turn, is not what the
+/// reply answered (checked as `mode` says): the thinking was signed for the
+/// original conversation, so the turn goes out without it rather than with
+/// blocks the API would reject.
+fn replay<'a>(
+    msg: &'a Message,
+    prefix: &PrefixHasher,
+    mode: Replay,
+) -> Option<Result<Vec<Block<'a>>, LlmError>> {
+    if mode == Replay::Never {
+        return None;
+    }
+    let mut stored = state::decode(msg)?;
+    let written = stored.pop_if(|b| b.kind == "prefix").and_then(|b| b.data);
+    if mode == Replay::Bound && written? != prefix.fingerprint().to_string() {
+        return None;
+    }
     let mut blocks = Vec::with_capacity(stored.len());
     let mut text = msg.content.as_str();
     let mut calls = msg.tool_calls.iter();
@@ -663,7 +718,7 @@ fn replay(msg: &Message) -> Option<Result<Vec<Block<'_>>, LlmError>> {
         match block.kind.as_ref() {
             "thinking" => blocks.push(Block::Thinking {
                 thinking: block.thinking.unwrap_or_default(),
-                signature: block.signature?,
+                signature: block.signature.filter(|s| !s.is_empty())?,
             }),
             "redacted_thinking" => blocks.push(Block::RedactedThinking { data: block.data? }),
             "text" => {
@@ -780,16 +835,7 @@ mod tests {
 
     #[test]
     fn tool_choice_none_keeps_the_tools_and_forbids_calling_them() {
-        let settings = Settings {
-            model: "claude-test".into(),
-            max_tokens: 1024,
-            effort: None,
-            temperature: None,
-            top_p: None,
-            display: None,
-            budget_thinking: false,
-            extra_body: serde_json::Map::new(),
-        };
+        let settings = settings(true);
         let msgs = [Message::user("hi")];
         let tools = [suada_core::ToolSpec::new(
             "lookup",
@@ -797,7 +843,7 @@ mod tests {
             RawValue::from_string(r#"{"type":"object"}"#.into()).unwrap(),
         )];
         let body = |req: GenerateRequest<'_>| {
-            serde_json::to_value(build(&settings, &req).unwrap()).unwrap()
+            serde_json::to_value(build(&settings, &req, Replay::Bound).unwrap().0).unwrap()
         };
 
         let auto = body(GenerateRequest::new(&msgs).with_tools(&tools));
@@ -829,16 +875,7 @@ mod tests {
 
     #[test]
     fn system_messages_inside_the_conversation_stay_in_place_after_results() {
-        let settings = Settings {
-            model: "claude-test".into(),
-            max_tokens: 1024,
-            effort: None,
-            temperature: None,
-            top_p: None,
-            display: None,
-            budget_thinking: false,
-            extra_body: serde_json::Map::new(),
-        };
+        let settings = settings(true);
         let msgs = [
             Message::system("s"),
             Message::user("u"),
@@ -848,8 +885,12 @@ mod tests {
             Message::tool_result("a", "r"),
             Message::system("landing"),
         ];
-        let body =
-            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let body = serde_json::to_value(
+            build(&settings, &GenerateRequest::new(&msgs), Replay::Bound)
+                .unwrap()
+                .0,
+        )
+        .unwrap();
         let note = |t: &str| serde_json::json!({"type": "text", "text": format!("<system>\n{t}\n</system>")});
         assert_eq!(
             body["system"],
@@ -868,16 +909,7 @@ mod tests {
 
     #[test]
     fn breakpoints_past_four_drop_the_oldest_in_the_conversation() {
-        let settings = Settings {
-            model: "claude-test".into(),
-            max_tokens: 1024,
-            effort: None,
-            temperature: None,
-            top_p: None,
-            display: None,
-            budget_thinking: false,
-            extra_body: serde_json::Map::new(),
-        };
+        let settings = settings(true);
         let hinted = |mut m: Message| {
             m.cache_hint = true;
             m
@@ -890,8 +922,12 @@ mod tests {
             hinted(Message::assistant("a2")),
             hinted(Message::user("u3")),
         ];
-        let body =
-            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let body = serde_json::to_value(
+            build(&settings, &GenerateRequest::new(&msgs), Replay::Bound)
+                .unwrap()
+                .0,
+        )
+        .unwrap();
         let marked = |v: &serde_json::Value| v.get("cache_control").is_some();
         assert!(marked(&body["system"][0]));
         let in_messages: Vec<bool> = body["messages"]
@@ -905,16 +941,7 @@ mod tests {
 
     #[test]
     fn a_tool_result_with_no_open_call_is_sent_as_text() {
-        let settings = Settings {
-            model: "claude-test".into(),
-            max_tokens: 1024,
-            effort: None,
-            temperature: None,
-            top_p: None,
-            display: None,
-            budget_thinking: false,
-            extra_body: serde_json::Map::new(),
-        };
+        let settings = settings(true);
         let msgs = [
             Message::user("go"),
             Message::assistant_tool_calls("", vec![ToolCall::new("a", "t", "{}")]),
@@ -923,8 +950,12 @@ mod tests {
             Message::tool_error("stray", "boom"),
             Message::user("next"),
         ];
-        let body =
-            serde_json::to_value(build(&settings, &GenerateRequest::new(&msgs)).unwrap()).unwrap();
+        let body = serde_json::to_value(
+            build(&settings, &GenerateRequest::new(&msgs), Replay::Bound)
+                .unwrap()
+                .0,
+        )
+        .unwrap();
         let turn = &body["messages"][2]["content"];
         assert_eq!(turn[0]["type"], "tool_result");
         assert_eq!(turn[0]["tool_use_id"], "a");
@@ -951,8 +982,12 @@ mod tests {
         assert_eq!(parse_data_uri("https://example.com/a.png"), None);
     }
 
+    fn hasher() -> PrefixHasher {
+        PrefixHasher::new::<()>(&[])
+    }
+
     fn replayed(msg: &Message) -> Option<String> {
-        let blocks = replay(msg)?.unwrap();
+        let blocks = replay(msg, &hasher(), Replay::Always)?.unwrap();
         Some(serde_json::to_string(&blocks).unwrap())
     }
 
@@ -1000,13 +1035,174 @@ mod tests {
         assert!(replayed(&with_state(Message::assistant("x"), "not json")).is_none());
     }
 
+    fn settings(binds_thinking: bool) -> Settings {
+        Settings {
+            model: "claude-test".into(),
+            max_tokens: 1024,
+            effort: None,
+            temperature: None,
+            top_p: None,
+            display: None,
+            budget_thinking: false,
+            binds_thinking,
+            extra_body: serde_json::Map::new(),
+        }
+    }
+
+    /// Asks for a reply to `history` and appends one that thought, signed
+    /// `sig` for what was asked.
+    fn think(settings: &Settings, history: &mut Vec<Message>, sig: &str) {
+        let (_, prefix) = build(
+            settings,
+            &GenerateRequest::new(history),
+            Replay::first(settings),
+        )
+        .unwrap();
+        let mut blocks = vec![state::Recorded::Thinking {
+            thinking: "",
+            signature: sig,
+        }];
+        blocks.push(state::Recorded::Text { text: sig });
+        blocks.push(state::Recorded::Prefix { data: prefix });
+        history.push(Message::assistant(sig).with_provider_state(state::encode(&blocks)));
+    }
+
+    /// The signatures a request for `history` sends back.
+    fn signatures(settings: &Settings, history: &[Message]) -> Vec<String> {
+        let req = GenerateRequest::new(history);
+        let (body, _) = build(settings, &req, Replay::first(settings)).unwrap();
+        let blocks = body.messages.into_iter().flat_map(|m| m.content);
+        blocks
+            .filter_map(|b| match b {
+                Block::Thinking { signature, .. } => Some(signature.into_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thinking_goes_back_only_behind_the_conversation_it_was_written_in() {
+        let model = settings(true);
+        let mut history = vec![Message::system("sys"), Message::user("q0")];
+        think(&model, &mut history, "s0");
+        history.push(Message::user("q1"));
+        think(&model, &mut history, "s1");
+        history.push(Message::user("q2"));
+        assert_eq!(signatures(&model, &history), ["s0", "s1"]);
+
+        // Breakpoints move from request to request; that is no edit.
+        for message in &mut history {
+            message.cache_hint = true;
+        }
+        assert_eq!(signatures(&model, &history), ["s0", "s1"]);
+
+        let edited = |at: usize| {
+            let mut history = history.clone();
+            history[at].content.push('!');
+            signatures(&model, &history)
+        };
+        assert_eq!(edited(0), Vec::<String>::new(), "system prompt");
+        assert_eq!(edited(1), Vec::<String>::new());
+        assert_eq!(edited(3), ["s0"], "what came before the edit stays");
+        assert_eq!(edited(5), ["s0", "s1"]);
+
+        let tool = suada_core::ToolSpec::new(
+            "t",
+            "new",
+            RawValue::from_string(r#"{"type":"object"}"#.into()).unwrap(),
+        );
+        let tools = [tool];
+        let req = GenerateRequest::new(&history).with_tools(&tools);
+        let body = serde_json::to_string(&build(&model, &req, Replay::Bound).unwrap().0).unwrap();
+        assert!(!body.contains("signature"), "{body}");
+    }
+
+    #[test]
+    fn thinking_written_after_a_drop_does_not_mix_with_what_was_dropped() {
+        let model = settings(true);
+        let mut history = vec![Message::system("sys"), Message::user("q0")];
+        think(&model, &mut history, "s0");
+        history.push(Message::user("q1"));
+        // Asked under another prompt, so without s0; then the prompt is
+        // back. s1 follows no block, s0 does not belong before it.
+        history[0].content = "other".into();
+        think(&model, &mut history, "s1");
+        history.push(Message::user("q2"));
+        assert_eq!(signatures(&model, &history), ["s1"]);
+        history[0].content = "sys".into();
+        assert_eq!(signatures(&model, &history), ["s0"]);
+    }
+
+    #[test]
+    fn models_that_do_not_bind_thinking_get_it_back_whatever_changed() {
+        let model = settings(false);
+        let mut history = vec![Message::system("sys"), Message::user("q0")];
+        think(&model, &mut history, "s0");
+        history[0].content = "other".into();
+        assert_eq!(signatures(&model, &history), ["s0"]);
+        // The same session on a model that does.
+        assert_eq!(signatures(&settings(true), &history), Vec::<String>::new());
+        history[0].content = "sys".into();
+        assert_eq!(signatures(&settings(true), &history), ["s0"]);
+    }
+
+    #[test]
+    fn thinking_that_cannot_be_vouched_for_stays_home() {
+        let model = settings(true);
+        for rec in [
+            // Stored before fingerprints were.
+            r#"[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"a"}]"#,
+            // Stored from a reply cut inside its thinking.
+            r#"[{"type":"thinking","thinking":"","signature":""}]"#,
+        ] {
+            let reply = with_state(Message::assistant("a"), rec);
+            let history = [Message::user("q"), reply, Message::user("q1")];
+            assert_eq!(signatures(&model, &history), Vec::<String>::new());
+        }
+        // Stored from a reply cut inside its thinking: no model takes it.
+        let rec =
+            r#"[{"type":"thinking","thinking":"","signature":""},{"type":"text","text":"a"}]"#;
+        let reply = with_state(Message::assistant("a"), rec);
+        let history = [Message::user("q"), reply, Message::user("q1")];
+        assert_eq!(signatures(&settings(false), &history), Vec::<String>::new());
+    }
+
+    /// The fingerprint is stored with every session. A change here (a field
+    /// of `Block` renamed or moved, a note worded otherwise) drops the
+    /// thinking of all of them once, so make it on purpose only.
+    #[test]
+    fn the_fingerprint_of_a_conversation_does_not_change() {
+        let tools = [suada_core::ToolSpec::new(
+            "t",
+            "does",
+            RawValue::from_string(r#"{"type":"object"}"#.into()).unwrap(),
+        )];
+        let mut look = Message::user("look");
+        look.parts = vec![ContentPart::Image(ImagePart::new(
+            "image/png",
+            ImageSource::Data(vec![1, 2, 3].into()),
+        ))];
+        let call = ToolCall::new("t1", "t", r#"{"x":1}"#);
+        let history = [
+            Message::system("sys"),
+            look,
+            Message::assistant_tool_calls("text", vec![call]),
+            Message::tool_result("t1", "done"),
+            Message::system("note"),
+        ];
+        let req = GenerateRequest::new(&history).with_tools(&tools);
+        let model = settings(true);
+        let (_, prefix) = build(&model, &req, Replay::Bound).unwrap();
+        assert_eq!(prefix.to_string(), "7987d2657306bd34f64a828b33135dbd");
+    }
+
     #[test]
     fn cache_hint_skips_a_trailing_thinking_block() {
         let rec =
             r#"[{"type":"text","text":"hi"},{"type":"thinking","thinking":"","signature":"s"}]"#;
         let mut msg = with_state(Message::assistant("hi"), rec);
         msg.cache_hint = true;
-        let mut convert = Converter::new(1);
+        let mut convert = Converter::new(1, hasher(), Replay::Always);
         convert.message(&msg).unwrap();
         assert_eq!(
             serde_json::to_string(&convert.messages).unwrap(),

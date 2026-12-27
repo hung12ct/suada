@@ -345,8 +345,13 @@ async fn thinking_text_streams_as_thoughts() {
     // Rust-only: the signed thinking block is kept for the next turn.
     let state = got.state.expect("thinking leaves provider state");
     assert_eq!(state.provider, "anthropic");
+    let mut recorded: Value = serde_json::from_slice(&state.data).unwrap();
+    // The request's fingerprint closes the record.
+    let prefix = recorded.as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(prefix["type"], "prefix");
+    assert_eq!(prefix["data"].as_str().unwrap().len(), 32);
     assert_eq!(
-        serde_json::from_slice::<Value>(&state.data).unwrap(),
+        recorded,
         json!([
             {"type": "thinking", "thinking": "Let me think.", "signature": "sig_abc"},
             {"type": "text", "text": "Done."}

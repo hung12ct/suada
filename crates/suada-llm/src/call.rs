@@ -50,6 +50,14 @@ pub trait Decode: Send {
 
     /// Whether the response ended.
     fn is_finished(&self) -> bool;
+
+    /// The call was refused with `err` before any response: the body to
+    /// send in its place, if another could do. Asked after the retries, and
+    /// again if that one is refused too, so it must give up in the end.
+    fn on_refused(&mut self, err: &LlmError) -> Option<Vec<u8>> {
+        let _ = err;
+        None
+    }
 }
 
 /// Credentials that expire, such as an OAuth access token: asked for the
@@ -244,14 +252,17 @@ where
         }
     }
 
-    async fn connect(&mut self, body: Bytes, decode: D) -> Phase<D, F> {
+    async fn connect(&mut self, body: Bytes, mut decode: D) -> Phase<D, F> {
         match self.endpoint.post(body).await {
             Ok(response) => Phase::Streaming(Box::new(Streaming {
                 response,
                 sse: SseDecoder::new(),
                 decode,
             })),
-            Err(err) => self.fail(err),
+            Err(err) => match decode.on_refused(&err) {
+                Some(body) => Phase::Connect(body.into(), decode),
+                None => self.fail(err),
+            },
         }
     }
 

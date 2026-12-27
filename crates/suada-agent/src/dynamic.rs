@@ -16,6 +16,11 @@
 /// iterations; a timestamp that changes every second defeats prompt
 /// caching and can confuse the model between tool rounds.
 ///
+/// The text is part of one request only, so on Claude models that bind
+/// their thinking to the conversation, each reply's thinking is left out
+/// of the requests after it (`suada-anthropic` does so by itself). For
+/// facts that hold for the whole session, use the system prompt.
+///
 /// Any `Fn(&str) -> Option<String>` (given the session key) is a
 /// dynamic context:
 ///

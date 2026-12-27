@@ -62,6 +62,20 @@ pub(crate) struct Policy {
     /// The whole history is one turn: a worker's, whose later user messages
     /// are instructions for the task the first one sets.
     pub(crate) one_turn: bool,
+    /// What the run's requests settled on, once it has sent one.
+    pub(crate) settled: Option<Settled>,
+}
+
+/// The history when a run's requests last had to change anyway: at its
+/// first request, and whenever the window or a compaction moved the start.
+/// Up to here depth pruning holds still; past it, it moves in steps (see
+/// [`prune`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// Where the kept conversation started in stored history.
+    pub(crate) start: usize,
+    /// How many messages were stored.
+    pub(crate) len: usize,
 }
 
 /// A message whose content the request replaces.
@@ -86,17 +100,27 @@ pub(crate) struct Derivation {
     pub(crate) changes: Vec<ContextRef>,
     /// Thoughts announcing budget pressure.
     pub(crate) notices: Vec<String>,
+    /// For the next derivation of the run's.
+    pub(crate) settled: Settled,
 }
 
 /// Derives the request for `stored` under `policy`.
 pub(crate) fn derive(stored: &[Message], policy: Policy) -> Derivation {
     let layout = Layout::new(stored, policy.window, policy.one_turn);
+    let settled = policy
+        .settled
+        .filter(|s| s.start == layout.start)
+        .unwrap_or(Settled {
+            start: layout.start,
+            len: stored.len(),
+        });
     let mut derivation = Derivation {
         layout,
         rewrites: Vec::new(),
         policy: ContextPolicy::Default,
         changes: Vec::new(),
         notices: Vec::new(),
+        settled,
     };
     prune::apply_budget(&layout.view(stored), policy.token_budget, &mut derivation);
     derivation
