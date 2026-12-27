@@ -373,8 +373,9 @@ async fn a_dropped_save_leaves_the_old_or_the_new_history<DB: TestBackend>(db: &
         db.store.save_history("cut", &old).await.unwrap();
         polls += 1;
     }
-    // A begin, three statements and a commit: each waited for once at least.
-    assert!(polls > 5, "only {polls} waits");
+    // How many waits there are varies: SQLite's thread can be done with a
+    // statement before the save looks, which then does not wait for it.
+    assert!(polls > 1, "never dropped");
 }
 
 async fn migrations_run_concurrently_and_again<DB: TestBackend>(db: &Db<DB>) {

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>suada cockpit</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>suada</h1>
+    <span id="model" class="tag"></span>
+    <dl id="counters">
+      <div><dt>turns</dt><dd id="turns">0</dd></div>
+      <div><dt>tool calls</dt><dd id="calls">0</dd></div>
+      <div><dt>tokens</dt><dd id="tokens">0</dd></div>
+      <div><dt>last turn</dt><dd id="elapsed">–</dd></div>
+    </dl>
+    <button id="new" type="button">New session</button>
+  </header>
+  <main>
+    <section id="chat" aria-label="Conversation">
+      <div id="log" aria-live="polite">
+        <div id="welcome">
+          <h2>Watch an agent work</h2>
+          <p>Every step it takes shows here, and beside the chat.</p>
+          <div id="suggestions"></div>
+        </div>
+      </div>
+      <div id="questions" aria-live="assertive"></div>
+      <form id="composer">
+        <textarea id="message" rows="2" placeholder="Ask something" aria-label="Message"></textarea>
+        <div class="row">
+          <label><input type="checkbox" id="plan"> Plan first</label>
+          <button id="stop" type="button" hidden>Stop</button>
+          <button id="send" type="submit" class="primary">Send</button>
+        </div>
+      </form>
+    </section>
+    <aside aria-label="Cockpit">
+      <section><h2>Tasks</h2><ul id="tasks"></ul></section>
+      <section><h2>Memory</h2><dl id="memory"></dl></section>
+      <section><h2>Trace of the last run</h2><div id="trace"></div></section>
+      <section><h2>Tools</h2><ul id="tools"></ul></section>
+    </aside>
+  </main>
+</body>
+</html>

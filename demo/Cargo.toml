@@ -1,0 +1,27 @@
+[package]
+name = "suada-demo"
+description = "A web cockpit for a suada agent: chat, approvals, tasks, memory and traces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true, features = ["http1", "json", "macros", "query", "tokio"] }
+futures-util.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+suada = { path = "../crates/suada", features = ["anthropic", "fake", "gemini", "openai", "read-url", "web-search"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

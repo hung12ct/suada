@@ -521,6 +521,27 @@ async fn plan_mode_offers_exit_plan_mode_and_starts_nothing_early() {
 }
 
 #[tokio::test]
+async fn a_plan_names_the_session_it_is_for() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&asked);
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("c1", "exit_plan_mode", r#"{"plan":"- a"}"#)]),
+        Turn::text("Off we go."),
+    ]));
+    let agent = Agent::builder(llm, sessions())
+        .plan_approver(move |p: PlanProposal| {
+            log.lock()
+                .unwrap()
+                .push((p.session_key.to_string(), p.plan));
+            async { Decision::Approve }
+        })
+        .build();
+    agent.set_plan_mode("s", true);
+    agent.answer("s", Message::user("go")).await.unwrap();
+    assert_eq!(*asked.lock().unwrap(), [("s".to_owned(), "- a".to_owned())]);
+}
+
+#[tokio::test]
 async fn a_resumed_decision_does_not_approve_a_later_call_with_its_id() {
     // Some providers number calls per turn, so the next turn can reuse an
     // approved call's ID for other arguments: it must be asked again.
@@ -576,11 +597,7 @@ async fn a_call_gated_by_what_a_reference_brings_in_can_be_resumed() {
     let pending = agent.pending_approvals("s").await.unwrap();
     assert_eq!(
         pending,
-        [ApprovalRequest::new(
-            "c2",
-            "write",
-            r#"{"path":"/etc/passwd"}"#
-        )]
+        [ApprovalRequest::new("c2", "write", r#"{"path":"/etc/passwd"}"#).with_session("s")]
     );
     let decisions = HashMap::from([("c2".to_owned(), Decision::Approve)]);
     let events: Vec<Event> = agent.resume("s", decisions).collect().await;

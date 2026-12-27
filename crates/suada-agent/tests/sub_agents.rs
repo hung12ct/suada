@@ -340,7 +340,10 @@ async fn a_worker_asks_its_own_approver_first_and_names_itself_to_anothers() {
         let asked = Arc::clone(&asked);
         move |request: ApprovalRequest| {
             let source = request.source.as_deref().unwrap_or("-").to_owned();
-            asked.lock().unwrap().push(format!("{who} {source}"));
+            asked
+                .lock()
+                .unwrap()
+                .push(format!("{who} {source} {}", request.session_key));
             std::future::ready(Decision::Approve)
         }
     };
@@ -366,9 +369,9 @@ async fn a_worker_asks_its_own_approver_first_and_names_itself_to_anothers() {
     assert_eq!(
         *asked.lock().unwrap(),
         [
-            "own subagent:own",
-            "caller subagent:lead>subagent:junior",
-            "caller -"
+            "own subagent:own s",
+            "caller subagent:lead>subagent:junior s",
+            "caller - s"
         ]
     );
 }

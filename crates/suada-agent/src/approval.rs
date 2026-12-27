@@ -42,6 +42,9 @@ pub struct ApprovalRequest {
     /// (`async:<name>`) asks, through its own approver or its caller's;
     /// `None` for a call of the agent the user talks to.
     pub source: Option<Arc<str>>,
+    /// The session the user is on, a worker's caller's for a worker: where
+    /// an approver that serves many users sends the question.
+    pub session_key: Arc<str>,
 }
 
 impl ApprovalRequest {
@@ -57,6 +60,7 @@ impl ApprovalRequest {
             tool: tool.into(),
             arguments: arguments.into(),
             source: None,
+            session_key: Arc::default(),
         }
     }
 
@@ -64,6 +68,13 @@ impl ApprovalRequest {
     #[must_use]
     pub fn with_source(mut self, source: impl Into<Arc<str>>) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    /// Sets the [`session_key`](Self::session_key).
+    #[must_use]
+    pub fn with_session(mut self, key: impl Into<Arc<str>>) -> Self {
+        self.session_key = key.into();
         self
     }
 }
@@ -112,6 +123,8 @@ pub struct PlanProposal {
     pub plan: String,
     /// The call's arguments as JSON text, for structured plans.
     pub arguments: String,
+    /// The session whose plan it is.
+    pub session_key: Arc<str>,
 }
 
 impl PlanProposal {
@@ -120,7 +133,15 @@ impl PlanProposal {
         Self {
             plan: plan.into(),
             arguments: arguments.into(),
+            session_key: Arc::default(),
         }
+    }
+
+    /// Sets the [`session_key`](Self::session_key).
+    #[must_use]
+    pub fn with_session(mut self, key: impl Into<Arc<str>>) -> Self {
+        self.session_key = key.into();
+        self
     }
 }
 

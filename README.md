@@ -13,8 +13,8 @@ implementation with recorded fixtures.
 **Status:** early development, not yet published. The agent loop, three
 providers and session stores (memory, files, MySQL, Postgres, SQLite) are
 complete, and so are the MCP client, sub-agents, background tasks, telemetry, the
-audit trail, skills, the tool cache, evaluation and the first built-in tools; a demo and a
-release are next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
+audit trail, skills, the tool cache, evaluation, the first built-in tools and a web demo; a
+release is next. See [PLAN.md](https://github.com/hung12ct/suada/blob/main/PLAN.md) for the roadmap.
 
 ## What it does
 
@@ -104,6 +104,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+```
+
+A web cockpit with approvals, plans, tasks, memory and traces, offline until you name a
+provider (see [`demo/`](https://github.com/hung12ct/suada/tree/main/demo)):
+
+```sh
+cargo run -p suada-demo
 ```
 
 More in [`examples/`](https://github.com/hung12ct/suada/tree/main/examples), each runnable offline:

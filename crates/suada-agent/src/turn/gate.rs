@@ -8,6 +8,7 @@
 //! open at a time, in call order (see [`Turn::run_wave`]).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -57,7 +58,7 @@ pub(super) struct Prompt<'a> {
 /// How the gate left a call.
 pub(super) enum Screened<'a> {
     /// Runs, with this tool.
-    Run(&'a std::sync::Arc<dyn Tool>),
+    Run(&'a Arc<dyn Tool>),
     /// Does not run now.
     Stop(Begun),
 }
@@ -186,7 +187,8 @@ impl<'a, S: Sink> Turn<'a, S> {
                 let message = text::CONFIRMATION_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
                 span = spans::approval(&self.span, self.actor(), self.iteration, &tool, &id);
-                let mut request = ApprovalRequest::new(id, tool, arguments);
+                let mut request = ApprovalRequest::new(id, tool, arguments)
+                    .with_session(Arc::clone(&self.lineage.owner));
                 request.source.clone_from(&self.lineage.source);
                 let pending = span.in_scope(|| approver.approve(request));
                 let timeout = settings.approval_timeout;
@@ -205,7 +207,8 @@ impl<'a, S: Sink> Turn<'a, S> {
                 let message = text::PLAN_PROPOSED_NOTICE.to_owned();
                 self.sink.emit(ThoughtEvent { message }.into()).await;
                 span = spans::approval(&self.span, self.actor(), self.iteration, &tool, &id);
-                let plan = PlanProposal::new(plan_text(&arguments), arguments);
+                let plan = PlanProposal::new(plan_text(&arguments), arguments)
+                    .with_session(Arc::clone(&self.lineage.owner));
                 let pending = span.in_scope(|| approver.review(plan));
                 Box::pin(async move { Some(pending.await) }.instrument(span.clone()))
             }
@@ -355,7 +358,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         let Some(request) = pending_turn(&history) else {
             return Err(AgentError::NothingToResume);
         };
-        let open = awaiting_approval(self.inner, &history);
+        let open = awaiting_approval(self.inner, &self.lineage.owner, &history);
         if let Some(id) = decisions
             .keys()
             .find(|id| !open.iter().any(|a| a.id == **id))
@@ -498,7 +501,11 @@ fn answered(results: &[Message], id: &str) -> bool {
 /// whose references name a call without a result waits on that call, not
 /// on a human. (Go judges the stored text, so a call gated only by what a
 /// reference brings in can never be resumed.)
-pub(crate) fn awaiting_approval(inner: &Inner, history: &[Message]) -> Vec<ApprovalRequest> {
+pub(crate) fn awaiting_approval(
+    inner: &Inner,
+    session: &Arc<str>,
+    history: &[Message],
+) -> Vec<ApprovalRequest> {
     let Some(request) = pending_turn(history) else {
         return Vec::new();
     };
@@ -524,11 +531,10 @@ pub(crate) fn awaiting_approval(inner: &Inner, history: &[Message]) -> Vec<Appro
             continue;
         }
         seen.push(key);
-        out.push(ApprovalRequest::new(
-            call.id.clone(),
-            call.name.clone(),
-            arguments,
-        ));
+        out.push(
+            ApprovalRequest::new(call.id.clone(), call.name.clone(), arguments)
+                .with_session(Arc::clone(session)),
+        );
     }
     out
 }

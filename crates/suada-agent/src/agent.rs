@@ -322,7 +322,11 @@ impl Agent {
             .history(session_key)
             .await
             .map_err(AgentError::LoadHistory)?;
-        Ok(crate::turn::awaiting_approval(&self.inner, &history))
+        Ok(crate::turn::awaiting_approval(
+            &self.inner,
+            &session_key.into(),
+            &history,
+        ))
     }
 
     /// Copies the session up to its last user message into a new session
