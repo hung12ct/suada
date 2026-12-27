@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "conformance/runner", "demo", "examples"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT OR Apache-2.0"
@@ -57,21 +57,21 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std"] }
 url = "2.5.9"
 
-suada-core = { path = "crates/suada-core", version = "0.0.0" }
-suada-builtin-tools = { path = "crates/suada-builtin-tools", version = "0.0.0" }
-suada-tools = { path = "crates/suada-tools", version = "0.0.0" }
-suada-llm = { path = "crates/suada-llm", version = "0.0.0" }
-suada-anthropic = { path = "crates/suada-anthropic", version = "0.0.0" }
-suada-gemini = { path = "crates/suada-gemini", version = "0.0.0" }
-suada-openai = { path = "crates/suada-openai", version = "0.0.0" }
-suada-history = { path = "crates/suada-history", version = "0.0.0" }
-suada-memory = { path = "crates/suada-memory", version = "0.0.0" }
-suada-mcp = { path = "crates/suada-mcp", version = "0.0.0" }
-suada-auditlog = { path = "crates/suada-auditlog", version = "0.0.0" }
-suada-eval = { path = "crates/suada-eval", version = "0.0.0" }
-suada-skills = { path = "crates/suada-skills", version = "0.0.0" }
-suada-telemetry = { path = "crates/suada-telemetry", version = "0.0.0" }
-suada-agent = { path = "crates/suada-agent", version = "0.0.0" }
+suada-core = { path = "crates/suada-core", version = "0.1.0" }
+suada-builtin-tools = { path = "crates/suada-builtin-tools", version = "0.1.0" }
+suada-tools = { path = "crates/suada-tools", version = "0.1.0" }
+suada-llm = { path = "crates/suada-llm", version = "0.1.0" }
+suada-anthropic = { path = "crates/suada-anthropic", version = "0.1.0" }
+suada-gemini = { path = "crates/suada-gemini", version = "0.1.0" }
+suada-openai = { path = "crates/suada-openai", version = "0.1.0" }
+suada-history = { path = "crates/suada-history", version = "0.1.0" }
+suada-memory = { path = "crates/suada-memory", version = "0.1.0" }
+suada-mcp = { path = "crates/suada-mcp", version = "0.1.0" }
+suada-auditlog = { path = "crates/suada-auditlog", version = "0.1.0" }
+suada-eval = { path = "crates/suada-eval", version = "0.1.0" }
+suada-skills = { path = "crates/suada-skills", version = "0.1.0" }
+suada-telemetry = { path = "crates/suada-telemetry", version = "0.1.0" }
+suada-agent = { path = "crates/suada-agent", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

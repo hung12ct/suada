@@ -2783,7 +2783,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "suada"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-executor",
  "futures-util",
@@ -2809,7 +2809,7 @@ dependencies = [
 
 [[package]]
 name = "suada-agent"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "fastrand",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "suada-anthropic"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "futures-executor",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "suada-auditlog"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2882,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "suada-builtin-tools"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "cap-std",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "suada-conformance"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2942,7 +2942,7 @@ dependencies = [
 
 [[package]]
 name = "suada-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2956,7 +2956,7 @@ dependencies = [
 
 [[package]]
 name = "suada-demo"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "suada-eval"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fastrand",
  "futures-util",
@@ -2993,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "suada-examples"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-util",
  "rmcp",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "suada-gemini"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "suada-history"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "fastrand",
@@ -3044,7 +3044,7 @@ dependencies = [
 
 [[package]]
 name = "suada-llm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "divan",
@@ -3063,7 +3063,7 @@ dependencies = [
 
 [[package]]
 name = "suada-mcp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -3079,7 +3079,7 @@ dependencies = [
 
 [[package]]
 name = "suada-memory"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-executor",
  "suada-core",
@@ -3087,7 +3087,7 @@ dependencies = [
 
 [[package]]
 name = "suada-openai"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3105,7 +3105,7 @@ dependencies = [
 
 [[package]]
 name = "suada-skills"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-executor",
@@ -3122,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "suada-telemetry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "futures-executor",
@@ -3147,7 +3147,7 @@ dependencies = [
 
 [[package]]
 name = "suada-tools"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "futures-executor",
