@@ -105,7 +105,7 @@ pub enum AgentError {
     /// Nothing was stored.
     #[error("agent: no pending tool call with this ID: {id:?}")]
     UnknownApproval {
-        /// The call ID the decision named.
+        /// The ID the decision named.
         id: String,
     },
     /// [`Agent::continue_run`](crate::Agent::continue_run) found the

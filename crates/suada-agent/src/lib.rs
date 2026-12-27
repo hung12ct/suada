@@ -45,7 +45,9 @@
 //! [`PermissionRules`]) lets a call run, refuses it or asks first; an
 //! [`Approver`] answers while the run waits (with a timeout), or
 //! [`AgentBuilder::defer_approvals`] ends the run and [`Agent::resume`]
-//! carries it on once a human decides, from any process. In plan mode
+//! carries it on once a human decides, from any process. A human can also
+//! give the call's result in the tool's place ([`Decision::Answer`]), which
+//! is how an agent asks the user something. In plan mode
 //! ([`Agent::set_plan_mode`]) the model must have a plan approved by the
 //! [`PlanApprover`] before any tool runs. [`Agent::continue_run`] carries
 //! on a stopped run, [`Agent::regenerate`] answers the last message again,
@@ -116,10 +118,11 @@
 //!   `degraded` or `error`, before any result hook (arguments that are not
 //!   JSON are an `error`); `error.type` is the
 //!   [`ToolErrorKind`](suada_tools::ToolErrorKind). A call refused, denied,
-//!   deferred or dropped before it starts has none.
+//!   answered by a person, deferred or dropped before it starts has none.
 //! - `agent.approval`, under the run, open while an approver or a plan
 //!   approver decides: `gen_ai.tool.name`, `gen_ai.tool.call.id`,
-//!   `suada.iteration`; outcome `approved`, `denied` or `timed_out`.
+//!   `suada.iteration`; outcome `approved`, `denied`, `answered` or
+//!   `timed_out`.
 //! - `agent.consolidation`, around the [`Consolidator`]'s model calls:
 //!   `suada.memory.scope`, `suada.memory.notes_before`,
 //!   `suada.memory.notes_after`; outcome `ok`, `skipped` or `error`. One

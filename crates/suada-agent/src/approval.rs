@@ -7,13 +7,23 @@ use std::sync::Arc;
 use suada_core::BoxFuture;
 
 /// A human's answer to an approval request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Decision {
     /// Go ahead.
     Approve,
     /// Do not.
     Deny,
+    /// The call's result, in the person's words: the tool does not run. It
+    /// makes a tool that asks the user something: register one that
+    /// [requires confirmation](suada_tools::ToolDescriptor::requires_confirmation)
+    /// and answer its calls with this. The
+    /// [`ToolResultHook`](crate::ToolResultHook)s see the text as they do
+    /// any result.
+    ///
+    /// On a [plan](PlanApprover), the text is what the model reads back;
+    /// the plan is not approved, and plan mode stays on.
+    Answer(String),
 }
 
 impl Decision {
@@ -28,8 +38,10 @@ impl Decision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ApprovalRequest {
-    /// The call's ID, as the model gave it; the key to answer it with in
-    /// [`Agent::resume`](crate::Agent::resume).
+    /// Names the call: from
+    /// [`pending_approvals`](crate::Agent::pending_approvals), the key to
+    /// answer it with in [`Agent::resume`](crate::Agent::resume); handed to
+    /// an [`Approver`], the model's ID for it.
     pub id: String,
     /// The tool's name.
     pub tool: String,

@@ -50,7 +50,7 @@ use crate::spans::{self, Actor, Failure, ModelCall, OpenSpan, RunEnd};
 use crate::text;
 use crate::verdict::{Reporter, VerdictKind};
 pub(crate) use gate::awaiting_approval;
-use wave::Dispatch;
+use wave::{Dispatch, random_id};
 
 /// How a run starts.
 #[derive(Debug)]
@@ -1033,8 +1033,14 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Ok(Delta::ToolCall(called)) if req.tool_choice == ToolChoice::None => {
                     reply.tool_calls.push(called);
                 }
-                Ok(Delta::ToolCall(called)) => {
+                Ok(Delta::ToolCall(mut called)) => {
                     streamed = true;
+                    // Results are matched to calls by ID. Renamed before
+                    // anything hears of the call, so it has one ID.
+                    let id = &called.id;
+                    if id.is_empty() || reply.tool_calls.iter().any(|c| c.id == *id) {
+                        called.id = format!("call_{}", random_id());
+                    }
                     let ready = ToolCallReadyEvent {
                         id: called.id.clone(),
                         name: called.name.clone(),

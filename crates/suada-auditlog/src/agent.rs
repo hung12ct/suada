@@ -70,8 +70,10 @@ impl Actor {
     /// use suada_agent::{Agent, Decision};
     /// use suada_auditlog::Actor;
     ///
-    /// # async fn example(agent: Agent) {
-    /// let approve = HashMap::from([("call_1".to_owned(), Decision::Approve)]);
+    /// # async fn example(agent: Agent) -> Result<(), suada_agent::AgentError> {
+    /// let waiting = agent.pending_approvals("acme/alice/7").await?;
+    /// let approve = waiting.into_iter().map(|a| (a.id, Decision::Approve));
+    /// let approve: HashMap<_, _> = approve.collect();
     /// let manager = Actor::tenant("acme").with_actor("bob");
     /// manager
     ///     .scope(async {
@@ -79,7 +81,7 @@ impl Actor {
     ///         while let Some(event) = run.next().await { /* ... */ }
     ///     })
     ///     .await;
-    /// # }
+    /// # Ok(()) }
     /// ```
     ///
     /// It covers the current task: poll the run's stream inside `work`.
@@ -299,6 +301,7 @@ impl Inner {
     fn approval(&self, call: JudgedCall<'_>, outcome: ApprovalOutcome) -> Action {
         let decision = match outcome {
             ApprovalOutcome::Approved => Approval::Approved,
+            ApprovalOutcome::Answered => Approval::Answered,
             ApprovalOutcome::TimedOut => Approval::TimedOut,
             ApprovalOutcome::Cancelled => Approval::Cancelled,
             ApprovalOutcome::NoApprover => Approval::NoApprover,

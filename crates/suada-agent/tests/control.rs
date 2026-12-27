@@ -23,6 +23,7 @@ use futures_util::StreamExt as _;
 use serde_json::value::RawValue;
 use suada_agent::{
     Agent, AgentError, ApprovalRequest, Decision, Permission, PermissionRules, PlanProposal,
+    ToolCallInfo,
 };
 use suada_core::event::{Event, EventKind};
 use suada_core::{BoxFuture, Message, Role, SessionManager as _, ToolCall};
@@ -61,6 +62,15 @@ fn error_of(events: &[Event]) -> Option<&str> {
         EventKind::Error(e) => Some(e.message.as_str()),
         _ => None,
     })
+}
+
+/// `decision` on the one waiting call of `tool`.
+async fn on(agent: &Agent, tool: &str, decision: Decision) -> HashMap<String, Decision> {
+    let pending = agent.pending_approvals("s").await.unwrap();
+    let mut waiting = pending.into_iter().filter(|a| a.tool == tool);
+    let id = waiting.next().unwrap().id;
+    assert!(waiting.next().is_none(), "more than one {tool} waits");
+    HashMap::from([(id, decision)])
 }
 
 /// Results of the last tool turn, by call ID.
@@ -337,12 +347,10 @@ async fn identical_deferred_calls_wait_on_one_decision() {
         "{err}"
     );
     let pending = agent.pending_approvals("s").await.unwrap();
-    assert_eq!(
-        pending.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-        ["c1"]
-    );
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].arguments, r#"{"p":"a","q":1}"#);
 
-    let decisions = HashMap::from([("c1".to_owned(), Decision::Approve)]);
+    let decisions = on(&agent, "delete", Decision::Approve).await;
     let events: Vec<Event> = agent.resume("s", decisions).collect().await;
     assert_eq!(error_of(&events), None);
     assert_eq!(delete.calls(), 1);
@@ -405,7 +413,7 @@ async fn resume_places_results_a_host_delivered_out_of_order() {
         ]))
         .defer_approvals(true)
         .build();
-    let decisions = HashMap::from([("c2".to_owned(), Decision::Approve)]);
+    let decisions = on(&agent, "delete", Decision::Approve).await;
     let events: Vec<Event> = agent.resume("s", decisions).collect().await;
     assert_eq!(error_of(&events), None);
     let history = store.history("s").await.unwrap();
@@ -543,31 +551,29 @@ async fn a_plan_names_the_session_it_is_for() {
 
 #[tokio::test]
 async fn a_resumed_decision_does_not_approve_a_later_call_with_its_id() {
-    // Some providers number calls per turn, so the next turn can reuse an
-    // approved call's ID for other arguments: it must be asked again.
+    // Neither turn has approval IDs: the first was stored without, and the
+    // agent that resumes it does not defer. Some providers number calls per
+    // turn, so the next turn reuses the approved call's ID.
     let delete = gated("delete");
+    let store = sessions();
+    let calls = vec![ToolCall::new("call_0", "delete", r#"{"p":"a"}"#)];
+    let seed = [
+        Message::user("go"),
+        Message::assistant_tool_calls("", calls),
+    ];
+    store.save_history("s", &seed).await.unwrap();
     let llm = Arc::new(ScriptedProvider::new([
-        Turn::tool_calls([ToolCall::new("call_0", "delete", r#"{"p":"a"}"#)]),
         Turn::tool_calls([ToolCall::new("call_0", "delete", r#"{"p":"everything"}"#)]),
         Turn::text("Done."),
     ]));
-    let agent = Agent::builder(llm, sessions())
+    let agent = Agent::builder(llm, store)
         .tools(registry(&[Arc::clone(&delete)]))
-        .defer_approvals(true)
+        .approver(|_: ApprovalRequest| async { Decision::Deny })
         .build();
-    let _ = agent.answer("s", Message::user("go")).await;
     let decisions = HashMap::from([("call_0".to_owned(), Decision::Approve)]);
     let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+    assert_eq!(error_of(&events), None);
     assert_eq!(delete.all_args(), [r#"{"p":"a"}"#]);
-    assert!(
-        kinds(&events).contains(&"action_required"),
-        "{:?}",
-        kinds(&events)
-    );
-    assert_eq!(
-        error_of(&events),
-        Some("agent: tool calls awaiting approval: 1 call(s)")
-    );
 }
 
 #[tokio::test]
@@ -595,11 +601,10 @@ async fn a_call_gated_by_what_a_reference_brings_in_can_be_resumed() {
         "{err}"
     );
     let pending = agent.pending_approvals("s").await.unwrap();
-    assert_eq!(
-        pending,
-        [ApprovalRequest::new("c2", "write", r#"{"path":"/etc/passwd"}"#).with_session("s")]
-    );
-    let decisions = HashMap::from([("c2".to_owned(), Decision::Approve)]);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].arguments, r#"{"path":"/etc/passwd"}"#);
+    assert_eq!(&*pending[0].session_key, "s");
+    let decisions = on(&agent, "write", Decision::Approve).await;
     let events: Vec<Event> = agent.resume("s", decisions).collect().await;
     assert_eq!(error_of(&events), None);
     assert_eq!(write.all_args(), [r#"{"path":"/etc/passwd"}"#]);
@@ -648,4 +653,397 @@ async fn a_fork_never_overwrites_a_session() {
     let fork = agent.fork_at_last_user("s").await.unwrap();
     assert_ne!(fork, taken);
     assert_eq!(store.history(&taken).await.unwrap()[0].content, "keep me");
+}
+
+/// A tool that asks the user: its result is what they say.
+fn ask_user() -> Arc<FakeTool> {
+    gated("ask_user")
+}
+
+#[tokio::test]
+async fn an_answer_is_the_calls_result_and_the_tool_does_not_run() {
+    // One resume approves a call and answers another (Go takes two).
+    let (ask, delete) = (ask_user(), gated("delete"));
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("c1", "ask_user", r#"{"q":"which file?"}"#),
+            ToolCall::new("c2", "delete", "{}"),
+            ToolCall::new("c3", "lookup", r#"{"q":"<output_of:c1>"}"#),
+        ]),
+        Turn::text("Done."),
+    ]));
+    let lookup = Arc::new(FakeTool::new("lookup").with_result("found"));
+    let store = sessions();
+    let agent = Agent::builder(llm, store.clone())
+        .tools(registry(&[
+            Arc::clone(&ask),
+            Arc::clone(&delete),
+            Arc::clone(&lookup),
+        ]))
+        .on_tool_result(
+            |info: &ToolCallInfo<'_>, out: Result<ToolOutput, ToolError>| {
+                out.map(|o| ToolOutput::text(format!("{}: {}", info.tool, o.text)))
+            },
+        )
+        .defer_approvals(true)
+        .build();
+    let _ = agent.answer("s", Message::user("go")).await;
+    let mut decisions = on(&agent, "ask_user", Decision::Answer("a.txt".into())).await;
+    decisions.extend(on(&agent, "delete", Decision::Approve).await);
+    let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+
+    assert_eq!(error_of(&events), None);
+    assert_eq!(ask.calls(), 0);
+    assert_eq!(delete.calls(), 1);
+    assert_eq!(lookup.all_args(), [r#"{"q":"ask_user: a.txt"}"#]);
+    let history = store.history("s").await.unwrap();
+    let got = results(&history);
+    assert_eq!(got[0], ("c1".to_owned(), "ask_user: a.txt".to_owned()));
+    // The UI can tie the result to an announced call, as for any other.
+    let result = history.iter().find(|m| m.role == Role::Tool).unwrap();
+    assert!(events.iter().any(|e| matches!(&e.kind,
+        EventKind::ToolCall(c) if Some(&c.id) == result.correlation_id.as_ref())));
+}
+
+#[tokio::test]
+async fn an_approver_can_answer_too() {
+    let ask = ask_user();
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("c1", "ask_user", "{}")]),
+        Turn::text("Done."),
+    ]));
+    let store = sessions();
+    let agent = Agent::builder(llm, store.clone())
+        .tools(registry(&[Arc::clone(&ask)]))
+        .approver(|_: ApprovalRequest| async { Decision::Answer("blue".into()) })
+        .build();
+    agent.answer("s", Message::user("go")).await.unwrap();
+    assert_eq!(ask.calls(), 0);
+    let history = store.history("s").await.unwrap();
+    assert_eq!(results(&history), [("c1".to_owned(), "blue".to_owned())]);
+}
+
+#[tokio::test]
+async fn words_on_a_plan_are_read_back_and_do_not_approve_it() {
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("c1", "exit_plan_mode", r#"{"plan":"- a"}"#)]),
+        Turn::text("Revising."),
+    ]));
+    let store = sessions();
+    let agent = Agent::builder(llm, store.clone())
+        .plan_approver(|_: PlanProposal| async { Decision::Answer("do b first".into()) })
+        .build();
+    agent.set_plan_mode("s", true);
+    agent.answer("s", Message::user("go")).await.unwrap();
+    assert!(agent.is_plan_mode("s"));
+    let history = store.history("s").await.unwrap();
+    assert_eq!(
+        results(&history),
+        [("c1".to_owned(), "do b first".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn an_answer_passes_plan_mode_and_an_approval_does_not() {
+    // Plan mode switched on while the question waited: an answer runs
+    // nothing, an approved tool would.
+    for (decision, result) in [
+        (Decision::Answer("blue".into()), "blue"),
+        (Decision::Approve, "plan mode"),
+    ] {
+        let ask = ask_user();
+        let llm = Arc::new(ScriptedProvider::new([
+            Turn::tool_calls([ToolCall::new("c1", "ask_user", "{}")]),
+            Turn::text("Done."),
+        ]));
+        let store = sessions();
+        let agent = Agent::builder(llm, store.clone())
+            .tools(registry(&[Arc::clone(&ask)]))
+            .defer_approvals(true)
+            .build();
+        let _ = agent.answer("s", Message::user("go")).await;
+        agent.set_plan_mode("s", true);
+        let decisions = on(&agent, "ask_user", decision).await;
+        let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+        assert_eq!(error_of(&events), None);
+        assert_eq!(ask.calls(), 0);
+        let history = store.history("s").await.unwrap();
+        let (_, got) = &results(&history)[0];
+        assert!(got.contains(result), "{got}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_sent_twice_does_not_reach_the_next_question() {
+    // The provider numbers calls per turn, so both questions are `call_0`.
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([ToolCall::new("call_0", "ask_user", r#"{"q":"name?"}"#)]),
+        Turn::tool_calls([ToolCall::new(
+            "call_0",
+            "ask_user",
+            r#"{"q":"delete all?"}"#,
+        )]),
+    ]));
+    let store = sessions();
+    let agent = Agent::builder(llm, store.clone())
+        .tools(registry(&[ask_user()]))
+        .defer_approvals(true)
+        .build();
+    let _ = agent.answer("s", Message::user("go")).await;
+    let decisions = on(&agent, "ask_user", Decision::Answer("yes".into())).await;
+    let _: Vec<Event> = agent.resume("s", decisions.clone()).collect().await;
+    let before = store.history("s").await.unwrap();
+
+    let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+    assert!(
+        error_of(&events).is_some_and(|e| e.contains("no pending tool call")),
+        "{events:?}"
+    );
+    assert_eq!(store.history("s").await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_turn_stored_without_approval_ids_resumes_by_the_models() {
+    let store = sessions();
+    let calls = vec![ToolCall::new("c1", "ask_user", "{}")];
+    let seed = [
+        Message::user("go"),
+        Message::assistant_tool_calls("", calls),
+    ];
+    store.save_history("s", &seed).await.unwrap();
+    let llm = Arc::new(ScriptedProvider::new([Turn::text("Done.")]));
+    let agent = Agent::builder(llm, store.clone())
+        .tools(registry(&[ask_user()]))
+        .defer_approvals(true)
+        .build();
+    let decisions = HashMap::from([("c1".to_owned(), Decision::Answer("blue".into()))]);
+    let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+    assert_eq!(error_of(&events), None);
+}
+
+#[tokio::test]
+async fn calls_with_a_shared_or_empty_id_are_each_answered_under_one_of_their_own() {
+    // By ID, one call's result would stand for all three.
+    let delete = gated("delete");
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("x", "lookup", "{}"),
+            ToolCall::new("x", "delete", r#"{"p":"a"}"#),
+            ToolCall::new("", "lookup", r#"{"q":1}"#),
+        ]),
+        Turn::text("Done."),
+    ]));
+    let store = sessions();
+    let agent = Agent::builder(llm, store.clone())
+        .tools(registry(&[
+            Arc::new(FakeTool::new("lookup").with_result("found")),
+            Arc::clone(&delete),
+        ]))
+        .defer_approvals(true)
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("go")).collect().await;
+    let announced: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::ToolCallReady(call) => Some(call.id.clone()),
+            _ => None,
+        })
+        .collect();
+    let decisions = on(&agent, "delete", Decision::Approve).await;
+    let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+    assert_eq!(error_of(&events), None);
+    assert_eq!(delete.calls(), 1);
+    let history = store.history("s").await.unwrap();
+    let ids: Vec<_> = results(&history).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, announced);
+    assert_eq!(ids[0], "x");
+    assert!(ids[1].starts_with("call_") && ids[2].starts_with("call_"));
+    assert_ne!(ids[1], ids[2]);
+}
+
+#[tokio::test]
+async fn the_event_names_a_waiting_call_as_the_pending_list_does() {
+    let llm = Arc::new(ScriptedProvider::new([Turn::tool_calls([ToolCall::new(
+        "c1", "ask_user", "{}",
+    )])]));
+    let agent = Agent::builder(llm, sessions())
+        .tools(registry(&[ask_user()]))
+        .defer_approvals(true)
+        .build();
+    let events: Vec<Event> = agent.run("s", Message::user("go")).collect().await;
+    let asked = events.iter().find_map(|e| match &e.kind {
+        EventKind::ActionRequired(asked) => asked.id.clone(),
+        _ => None,
+    });
+    let pending = agent.pending_approvals("s").await.unwrap();
+    assert_eq!(asked.as_ref(), Some(&pending[0].id));
+    assert_ne!(asked.as_deref(), Some("c1"));
+}
+
+/// Asks `questions` one turn after another, answers each with the matching
+/// one of `answers` over a resume, and returns how the last run ended.
+async fn interview(questions: &[&str], answers: &[&str]) -> (Option<String>, Vec<Message>) {
+    let ask = |q: &&str| Turn::tool_calls([ToolCall::new("c", "ask_user", *q)]);
+    let script = questions.iter().map(ask).chain([Turn::text("Done.")]);
+    let store = sessions();
+    let agent = Agent::builder(Arc::new(ScriptedProvider::new(script)), store.clone())
+        .tools(registry(&[ask_user()]))
+        .defer_approvals(true)
+        .build();
+    let _ = agent.answer("s", Message::user("go")).await;
+    let mut last = None;
+    for answer in answers {
+        let decisions = on(&agent, "ask_user", Decision::Answer((*answer).into())).await;
+        let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+        last = error_of(&events).map(str::to_owned);
+        if last.as_ref().is_some_and(|e| e.contains("loop")) {
+            break;
+        }
+    }
+    (last, store.history("s").await.unwrap())
+}
+
+#[tokio::test]
+async fn a_persons_answers_are_not_a_stuck_model() {
+    let six = [
+        r#"{"q":1}"#,
+        r#"{"q":2}"#,
+        r#"{"q":3}"#,
+        r#"{"q":4}"#,
+        r#"{"q":5}"#,
+        r#"{"q":6}"#,
+    ];
+    // "Yes" to six questions; and "anything else?", answered anew each time.
+    for (questions, answers) in [
+        (six, ["yes"; 6]),
+        (["{}"; 6], ["a", "b", "c", "d", "e", "f"]),
+    ] {
+        let (error, history) = interview(&questions, &answers).await;
+        assert_eq!(error, None);
+        let said: Vec<_> = results(&history).into_iter().map(|(_, r)| r).collect();
+        assert_eq!(said, answers, "no warning is put in a person's mouth");
+    }
+    // The same question with the same answer is one.
+    let (error, _) = interview(&["{}"; 6], &["yes"; 6]).await;
+    assert!(error.is_some_and(|e| e.contains("loop")));
+}
+
+#[tokio::test]
+async fn a_decision_behind_a_call_still_waiting_is_applied() {
+    // c3 waits for c1 only, but in a later wave than the open c2.
+    for (decision, result) in [
+        (Decision::Answer("blue".into()), "blue"),
+        (Decision::Approve, r#"done {"q":"found?"}"#),
+    ] {
+        let llm = Arc::new(ScriptedProvider::new([
+            Turn::tool_calls([
+                ToolCall::new("c1", "lookup", "{}"),
+                ToolCall::new("c2", "delete", "{}"),
+                ToolCall::new("c3", "ask_user", r#"{"q":"<output_of:c1>?"}"#),
+                ToolCall::new("c4", "lookup", r#"{"q":"<output_of:c2>"}"#),
+            ]),
+            Turn::text("Done."),
+        ]));
+        let store = sessions();
+        let agent = Agent::builder(llm, store.clone())
+            .tools(registry(&[
+                Arc::new(FakeTool::new("lookup").with_result("found")),
+                gated("delete"),
+                ask_user(),
+            ]))
+            .defer_approvals(true)
+            .build();
+        // Both are asked about at once: neither needs the other.
+        let err = agent.answer("s", Message::user("go")).await.unwrap_err();
+        assert!(
+            matches!(err, AgentError::ApprovalPending { calls: 2 }),
+            "{err}"
+        );
+        let decisions = on(&agent, "ask_user", decision).await;
+        let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+        assert_eq!(
+            error_of(&events),
+            Some("agent: tool calls awaiting approval: 1 call(s)")
+        );
+        let history = store.history("s").await.unwrap();
+        assert_eq!(
+            results(&history),
+            [
+                ("c1".to_owned(), "found".to_owned()),
+                ("c3".to_owned(), result.to_owned())
+            ]
+        );
+        let decisions = on(&agent, "delete", Decision::Approve).await;
+        let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+        assert_eq!(error_of(&events), None);
+        assert_eq!(results(&store.history("s").await.unwrap()).len(), 4);
+    }
+}
+
+#[tokio::test]
+async fn a_repeat_in_a_later_wave_can_be_resumed() {
+    // c0 turns into c2's call once c1 has run, one wave later: the gate
+    // stops c2, so c2 must be listed.
+    let delete = gated("delete");
+    let llm = Arc::new(ScriptedProvider::new([
+        Turn::tool_calls([
+            ToolCall::new("c0", "delete", r#"{"p":"<output_of:c1>"}"#),
+            ToolCall::new("c1", "lookup", "{}"),
+            ToolCall::new("c2", "delete", r#"{"p":"x"}"#),
+        ]),
+        Turn::text("Done."),
+    ]));
+    let agent = Agent::builder(llm, sessions())
+        .tools(registry(&[
+            Arc::new(FakeTool::new("lookup").with_result("x")),
+            Arc::clone(&delete),
+        ]))
+        .defer_approvals(true)
+        .build();
+    let _ = agent.answer("s", Message::user("go")).await;
+    let pending = agent.pending_approvals("s").await.unwrap();
+    let decisions = pending.into_iter().map(|a| (a.id, Decision::Approve));
+    let events: Vec<Event> = agent.resume("s", decisions.collect()).collect().await;
+    assert_eq!(error_of(&events), None);
+    assert_eq!(delete.calls(), 2);
+}
+
+#[tokio::test]
+async fn a_persons_word_stands_when_the_policy_turns_to_allow() {
+    for (decision, said) in [
+        (Decision::Answer("blue".into()), "blue"),
+        (Decision::Deny, "denied"),
+    ] {
+        let ask = ask_user();
+        let llm = Arc::new(ScriptedProvider::new([
+            Turn::tool_calls([ToolCall::new("c1", "ask_user", "{}")]),
+            Turn::text("Done."),
+        ]));
+        // Resuming, the policy is asked once to find the open calls, once
+        // to fold repeats (not here: one call), and then by the gate.
+        let resumed = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let left = Arc::clone(&resumed);
+        let store = sessions();
+        let agent = Agent::builder(llm, store.clone())
+            .tools(registry(&[Arc::clone(&ask)]))
+            .permissions(move |_: &str, _: &str| {
+                if left.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                    left.store(0, std::sync::atomic::Ordering::Relaxed);
+                    Permission::Allow
+                } else {
+                    Permission::Confirm
+                }
+            })
+            .defer_approvals(true)
+            .build();
+        let _ = agent.answer("s", Message::user("go")).await;
+        let decisions = on(&agent, "ask_user", decision).await;
+        resumed.store(1, std::sync::atomic::Ordering::Relaxed);
+        let events: Vec<Event> = agent.resume("s", decisions).collect().await;
+        assert_eq!(error_of(&events), None);
+        assert_eq!(ask.calls(), 0);
+        let history = store.history("s").await.unwrap();
+        let (_, got) = &results(&history)[0];
+        assert!(got.contains(said), "{got}");
+    }
 }

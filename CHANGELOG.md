@@ -17,7 +17,8 @@ The first release.
 - **Context and cost**: history windows, trimming, compaction into a running summary,
   dynamic context, prompt-cache breakpoints, cost events, and token or dollar budgets.
 - **Human in the loop**: permission rules, approvals (waiting or deferred across
-  processes), plan mode, resume, continue, regenerate and fork.
+  processes), questions a person answers in the tool's place, plan mode, resume,
+  continue, regenerate and fork.
 - **Workers**: sub-agents called as tools, background tasks, and a task list.
 - **Tools** (`suada-tools`): typed tools from closures, parallel waves, references
   between calls, middleware, a result cache, and selection by embeddings.

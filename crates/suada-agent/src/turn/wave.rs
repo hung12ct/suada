@@ -28,6 +28,7 @@
 //! task per result) costs more than it buys.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::iter::Peekable;
 use std::mem;
@@ -273,7 +274,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         {
             return;
         }
-        let correlation_id = new_correlation_id();
+        let correlation_id = random_id();
         let mut cx = self.tool_cx(call, &correlation_id);
         // Nobody has been told about this call yet.
         let hold = self.sink.events().map(Hold::new);
@@ -302,9 +303,14 @@ impl<'a, S: Sink> Turn<'a, S> {
     pub(super) async fn run_tools(
         &mut self,
         history: &mut Vec<Message>,
-        reply: LlmResult,
+        mut reply: LlmResult,
         dispatch: &mut Dispatch<'a>,
     ) -> Result<usize, AgentError> {
+        if self.defers() && self.inner.may_gate {
+            for call in &mut reply.tool_calls {
+                call.approval_id = Some(random_id());
+            }
+        }
         let total = reply.tool_calls.len();
         let per_turn = self.inner.limits.per_turn;
         let scheduled = per_turn.map_or(total, |cap| total.min(cap.get()));
@@ -396,17 +402,19 @@ impl<'a, S: Sink> Turn<'a, S> {
             let wave: Vec<_> = wave
                 .into_iter()
                 .filter(|&i| answers.is_pending(i))
+                // Behind a waiting call, one that needs its output waits
+                // too, for the resume that brings it.
+                .filter(|&i| {
+                    answers.deferred == 0
+                        || call_at(history, request, i)
+                            .is_some_and(|c| resolved(history, request, c).is_ok())
+                })
                 .collect();
             let wave = self.resolve_refs(history, answers, wave, dispatch).await?;
             let wave = self
                 .fold_duplicates(history, answers, wave.iter().copied(), dispatch)
                 .unwrap_or(wave);
             self.run_wave(history, answers, wave, dispatch).await?;
-            // Later waves may need a waiting call's output; a resume runs
-            // them.
-            if answers.deferred > 0 {
-                break;
-            }
         }
         Ok(())
     }
@@ -667,9 +675,9 @@ impl<'a, S: Sink> Turn<'a, S> {
         };
         match prompt.take() {
             Some(asked) => {
-                spans::end_approval(asked.span, decision);
+                spans::end_approval(asked.span, decision.as_ref());
                 if let Some(verdict) = asked.verdict {
-                    verdict.answered(decision);
+                    verdict.answered(decision.as_ref());
                 }
                 Arrival::Decided(asked.index, asked.ask, decision)
             }
@@ -759,6 +767,7 @@ impl<'a, S: Sink> Turn<'a, S> {
                 &call.name,
                 &call.arguments,
                 &result.content,
+                result.answered,
             );
             match self.detector.check() {
                 Verdict::Quiet => {}
@@ -845,7 +854,7 @@ impl<'a, S: Sink> Turn<'a, S> {
         tool: &'a Arc<dyn Tool>,
         dispatch: &mut Dispatch<'a>,
     ) -> Begun {
-        let correlation_id = new_correlation_id();
+        let correlation_id = random_id();
         let arguments = dispatch.arguments(index, call);
         self.announce(call, arguments, &correlation_id, false).await;
         let args = parse_arguments(arguments);
@@ -871,7 +880,7 @@ impl<'a, S: Sink> Turn<'a, S> {
 
     /// Announces `call`, running with `arguments` (its references
     /// resolved; the history keeps the model's text).
-    async fn announce(
+    pub(super) async fn announce(
         &mut self,
         call: &ToolCall,
         arguments: &str,
@@ -891,7 +900,7 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// becomes an error result the model reads; none ends the run. A
     /// half-success says so in the result and is kept for the run's
     /// `DegradedEvent`. Also tells whether the loop detector counts it.
-    async fn conclude(
+    pub(super) async fn conclude(
         &mut self,
         call: &ToolCall,
         arguments: &str,
@@ -996,7 +1005,8 @@ pub(super) enum Begun {
     Running,
     /// Answered without running: unknown tool, refused by the gate.
     Refused(Message),
-    /// A speculation that already finished.
+    /// Has its result: a speculation that already finished, or the words of
+    /// the person asked.
     Finished(Message, Answer),
     /// Waits for a human; asked once no other prompt is open.
     Asking(Ask),
@@ -1197,6 +1207,19 @@ impl Answers {
     }
 }
 
+/// The arguments `call` of the request runs with: its references replaced
+/// by the results so far.
+pub(super) fn resolved<'c>(
+    history: &[Message],
+    request: usize,
+    call: &'c ToolCall,
+) -> Result<Cow<'c, str>, chain::UnknownReference> {
+    if !chain::has_refs(&call.arguments) {
+        return Ok(Cow::Borrowed(&call.arguments));
+    }
+    chain::substitute(&call.arguments, |id| result_of(history, request, id)).map(Cow::Owned)
+}
+
 /// The output of the request's call `id`, if it succeeded.
 pub(super) fn result_of<'h>(history: &'h [Message], request: usize, id: &str) -> Option<&'h str> {
     history
@@ -1251,9 +1274,9 @@ fn parse_arguments(arguments: &str) -> Result<Box<RawValue>, ToolError> {
         .map_err(|err| ToolError::user(format!("arguments are not valid JSON: {err}")))
 }
 
-/// A per-dispatch correlation ID: 16 hex digits, unique even when a
-/// provider reuses call IDs.
-fn new_correlation_id() -> String {
+/// 16 hex digits: a per-dispatch correlation ID or an approval ID, unique
+/// even when a provider reuses call IDs.
+pub(super) fn random_id() -> String {
     format!("{:016x}", fastrand::u64(..))
 }
 
@@ -1274,7 +1297,7 @@ mod tests {
 
     #[test]
     fn correlation_ids_are_sixteen_hex_digits() {
-        let id = new_correlation_id();
+        let id = random_id();
         assert_eq!(id.len(), 16);
         assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
     }

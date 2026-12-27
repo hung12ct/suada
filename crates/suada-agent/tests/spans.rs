@@ -510,6 +510,7 @@ async fn time_waiting_on_a_person_has_its_own_span() {
     for (decision, waits, outcome) in [
         (Decision::Approve, minute, "approved"),
         (Decision::Deny, minute, "denied"),
+        (Decision::Answer("paid".into()), minute, "answered"),
         (Decision::Approve, minute * 10, "timed_out"),
     ] {
         let recorder = Arc::new(Recorder::default());
@@ -524,9 +525,12 @@ async fn time_waiting_on_a_person_has_its_own_span() {
             .unwrap();
         let agent = Agent::builder(llm, Arc::new(InMemorySessions::new()))
             .tools(tools.build().unwrap())
-            .approver(move |_: ApprovalRequest| async move {
-                tokio::time::sleep(waits).await;
-                decision
+            .approver(move |_: ApprovalRequest| {
+                let decision = decision.clone();
+                async move {
+                    tokio::time::sleep(waits).await;
+                    decision
+                }
             })
             .approval_timeout(minute * 2)
             .build();

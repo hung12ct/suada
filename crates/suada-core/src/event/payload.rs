@@ -26,7 +26,7 @@ pub struct ThoughtEvent {
     pub message: String,
 }
 
-/// The agent is about to run a tool.
+/// The agent is about to run a tool, or has a person's answer in its place.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallEvent {
     /// Agent-generated correlation ID, unique per dispatch. Tool results,
@@ -57,7 +57,7 @@ pub struct ToolProgressEvent {
 /// A tool call needs human approval before it runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionRequiredEvent {
-    /// The tool call's ID; the key to answer a deferred approval with.
+    /// Names the call: the key to answer a deferred approval with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Tool name.

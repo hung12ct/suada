@@ -37,7 +37,8 @@ pub struct Transcript {
     /// that replaced it. What the model said before calling tools is left
     /// out.
     pub final_answer: String,
-    /// The tool calls that ran, in order, those of sub-agents included.
+    /// The tool calls that ran, in order, those of sub-agents included, and
+    /// those a person answered in the tool's place.
     /// One that was refused is not here: see [`approvals`](Self::approvals)
     /// for those a person did not allow.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -426,6 +426,8 @@ pub enum Approval {
     Approved,
     /// Refused.
     Denied,
+    /// Given its result by the person asked; the tool did not run.
+    Answered,
     /// Nobody answered in time.
     TimedOut,
     /// The run ended first.

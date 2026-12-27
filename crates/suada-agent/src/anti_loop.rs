@@ -9,7 +9,9 @@
 //! Three of either earn a warning appended to the newest result; five of
 //! the same arguments, or five same results besides the newest call's own,
 //! end the run (Go's thresholds and wording, adjustable with
-//! [`LoopPolicy`]).
+//! [`LoopPolicy`]). A person's answers ([`Message::answered`]) say nothing
+//! about a model flailing: "yes" to several questions is no streak, nor is
+//! one question answered anew each time.
 //!
 //! A streak counts model decisions, not calls: the calls of one assistant
 //! message (a parallel fan-out over six items that each answer "ok") are
@@ -97,6 +99,8 @@ struct Entry {
     args: u64,
     result: u64,
     step: usize,
+    /// A person gave the result.
+    answered: bool,
 }
 
 impl Entry {
@@ -105,14 +109,16 @@ impl Entry {
         args: 0,
         result: 0,
         step: usize::MAX,
+        answered: false,
     };
 
-    fn new(step: usize, tool: &str, args: &str, result: &str) -> Self {
+    fn new(step: usize, tool: &str, args: &str, result: &str, answered: bool) -> Self {
         Self {
             tool: hash(tool),
             args: hash(args),
             result: hash(result),
             step,
+            answered,
         }
     }
 }
@@ -196,9 +202,9 @@ impl LoopDetector {
                 if result.is_error && result.correlation_id.is_none() {
                     continue;
                 }
-                let result = text::strip_loop_warning(&result.content);
+                let text = text::strip_loop_warning(&result.content);
                 if let Some(slot) = detector.ring.get_mut(held) {
-                    *slot = Entry::new(at, &call.name, &call.arguments, result);
+                    *slot = Entry::new(at, &call.name, &call.arguments, text, result.answered);
                 }
                 held += 1;
                 if held == RING {
@@ -215,10 +221,18 @@ impl LoopDetector {
     }
 
     /// Records a finished call of the decision stored at `step`: `args` as
-    /// the model wrote them, `result` as the model will read it.
-    pub(crate) fn record(&mut self, step: usize, tool: &str, args: &str, result: &str) {
+    /// the model wrote them, `result` as the model will read it, `answered`
+    /// if a person gave it.
+    pub(crate) fn record(
+        &mut self,
+        step: usize,
+        tool: &str,
+        args: &str,
+        result: &str,
+        answered: bool,
+    ) {
         if self.policy.thresholds.is_some() {
-            self.push(Entry::new(step, tool, args, result));
+            self.push(Entry::new(step, tool, args, result, answered));
         }
     }
 
@@ -258,12 +272,19 @@ impl LoopDetector {
         // The decision each count last took a match from.
         let (mut args_step, mut result_step) = (last.step, last.step);
         for prev in calls.take_while(|prev| prev.tool == last.tool) {
+            let answered = prev.answered && last.answered;
             if prev.args == last.args {
+                if answered && prev.result != last.result {
+                    continue;
+                }
                 if prev.step != args_step {
                     same_args += 1;
                     args_step = prev.step;
                 }
-            } else if prev.result == last.result && prev.step != result_step {
+            } else if prev.result == last.result
+                && !(prev.answered || last.answered)
+                && prev.step != result_step
+            {
                 same_result += 1;
                 result_step = prev.step;
             }
@@ -305,7 +326,7 @@ mod tests {
             .iter()
             .map(|(tool, args, result)| {
                 let step = detector.len + 1000;
-                detector.record(step, tool, args, result);
+                detector.record(step, tool, args, result, false);
                 detector.check()
             })
             .collect()
@@ -394,16 +415,16 @@ mod tests {
     fn the_ring_keeps_the_newest_calls() {
         let mut d = detector();
         for i in 0..RING + 7 {
-            d.record(i, "t", &i.to_string(), &i.to_string());
+            d.record(i, "t", &i.to_string(), &i.to_string(), false);
         }
         assert_eq!(d.len, RING);
         let newest: Vec<_> = d.newest_first().collect();
         assert_eq!(newest.len(), RING);
-        assert_eq!(newest[0], Entry::new(36, "t", "36", "36"));
-        assert_eq!(newest[RING - 1], Entry::new(7, "t", "7", "7"));
+        assert_eq!(newest[0], Entry::new(36, "t", "36", "36", false));
+        assert_eq!(newest[RING - 1], Entry::new(7, "t", "7", "7", false));
         // The streak is still judged across the wrap.
         for step in 100..103 {
-            d.record(step, "t", "same", "r");
+            d.record(step, "t", "same", "r", false);
         }
         assert!(matches!(d.check(), Verdict::Warn { count: 3, .. }));
     }
@@ -424,7 +445,7 @@ mod tests {
         history.extend(round_trip("h3", "c", "r"));
         history.extend(round_trip("h4", "d", &warned));
         let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
-        d.record(100, "search", "e", "r");
+        d.record(100, "search", "e", "r", false);
         assert_eq!(
             d.check(),
             Verdict::Warn {
@@ -473,7 +494,7 @@ mod tests {
             Message::tool_error("c3", "dropped"),
         ];
         let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
-        d.record(100, "search", "x", "r");
+        d.record(100, "search", "x", "r", false);
         assert_eq!(
             d.check(),
             Verdict::Warn {
@@ -488,13 +509,13 @@ mod tests {
         // Six writes in one assistant message, each answering "ok".
         let mut d = detector();
         for i in 0..6 {
-            d.record(7, "mark_done", &i.to_string(), "ok");
+            d.record(7, "mark_done", &i.to_string(), "ok", false);
             assert_eq!(d.check(), Verdict::Quiet, "call {i}");
         }
         // The same fan-out repeated over decisions still counts once each.
         for step in [9, 11, 13] {
             for i in 0..3 {
-                d.record(step, "mark_done", &format!("{step}-{i}"), "ok");
+                d.record(step, "mark_done", &format!("{step}-{i}"), "ok", false);
             }
         }
         assert_eq!(
@@ -517,7 +538,7 @@ mod tests {
         }
         history.push(Message::user("and now?"));
         let mut d = LoopDetector::from_history(LoopPolicy::new(), &history);
-        d.record(100, "search", "{}", "building");
+        d.record(100, "search", "{}", "building", false);
         assert_eq!(d.check(), Verdict::Quiet);
     }
 
@@ -552,8 +573,8 @@ mod tests {
         assert_eq!(
             newest,
             [
-                Entry::new(0, "search", "b", "rb"),
-                Entry::new(0, "search", "a", "ra")
+                Entry::new(0, "search", "b", "rb", false),
+                Entry::new(0, "search", "a", "ra", false)
             ]
         );
     }

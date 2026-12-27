@@ -28,6 +28,10 @@ name = "tool_loop"
 path = "tool_loop.rs"
 
 [[example]]
+name = "ask_user"
+path = "ask_user.rs"
+
+[[example]]
 name = "hooks_memory"
 path = "hooks_memory.rs"
 

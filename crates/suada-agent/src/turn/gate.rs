@@ -17,12 +17,12 @@ use suada_core::event::{
     ThoughtEvent,
 };
 use suada_core::{BoxFuture, Message, Role, ToolCall, patch_dangling_tool_calls, safe_prefix_len};
-use suada_tools::Tool;
+use suada_tools::{Tool, ToolOutput};
 use tracing::Instrument as _;
 
 use super::Turn;
 use super::chain;
-use super::wave::{Answers, Begun, Dispatch, call_at, result_of};
+use super::wave::{Answers, Begun, Dispatch, call_at, random_id, resolved};
 use crate::agent::Inner;
 use crate::anti_loop::LoopDetector;
 use crate::approval::{ApprovalRequest, Decision, PlanProposal};
@@ -68,7 +68,10 @@ impl<'a, S: Sink> Turn<'a, S> {
     /// permission policy and approval, announcing each verdict.
     pub(super) async fn screen(&mut self, call: &ToolCall, arguments: &str) -> Screened<'a> {
         let inner = self.inner;
-        if inner.plan_modes.is_on(self.key) {
+        let decided = self.decisions.get(approval_key(call)).cloned();
+        // An answered call runs nothing, so plan mode lets it pass.
+        let answered = matches!(decided, Some(Decision::Answer(_)));
+        if inner.plan_modes.is_on(self.key) && !answered {
             return Screened::Stop(self.plan_gate(call, arguments).await);
         }
         let Some(tool) = inner.tools.get(&call.name) else {
@@ -88,6 +91,9 @@ impl<'a, S: Sink> Turn<'a, S> {
                     Message::tool_error(call.id.clone(), text::permission_denied(&call.name));
                 return Screened::Stop(Begun::Refused(result));
             }
+            // A person's refusal or answer stands, even if the policy has
+            // changed its mind since the call was put to them.
+            Permission::Allow if matches!(decided, Some(Decision::Deny | Decision::Answer(_))) => {}
             Permission::Allow => {
                 if confirm {
                     let message = text::permission_allowed_notice(&call.name);
@@ -99,8 +105,7 @@ impl<'a, S: Sink> Turn<'a, S> {
             Permission::Prompt if confirm => {}
             Permission::Prompt => return Screened::Run(tool),
         }
-        let decided = self.decisions.get(&call.id).copied();
-        if let Some(decision) = decided {
+        if let Some(decision) = &decided {
             self.verdicts().report(VerdictKind::Approval {
                 call: judged(call, arguments),
                 outcome: decision.into(),
@@ -113,9 +118,11 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Screened::Run(tool)
             }
             Some(Decision::Deny) => Screened::Stop(self.denied(call, arguments).await),
-            // Nobody could resume a worker: its history ends with its run.
-            None if inner.gate.defer && !self.lineage.is_worker() => {
-                self.require_action(Some(&call.id), &call.name, arguments)
+            Some(Decision::Answer(text)) => {
+                Screened::Stop(self.answered(call, arguments, text).await)
+            }
+            None if self.defers() => {
+                self.require_action(Some(approval_key(call)), &call.name, arguments)
                     .await;
                 Screened::Stop(Begun::Deferred)
             }
@@ -126,6 +133,12 @@ impl<'a, S: Sink> Turn<'a, S> {
                 self.refuse_unconfirmed(call, arguments).await,
             )),
         }
+    }
+
+    /// Whether calls that need approval are left for a resume. A worker's
+    /// are not: nobody could resume it, its history ends with its run.
+    pub(super) fn defers(&self) -> bool {
+        self.inner.gate.defer && !self.lineage.is_worker()
     }
 
     /// Reports the policy's ruling on `call`, if it made one.
@@ -244,6 +257,9 @@ impl<'a, S: Sink> Turn<'a, S> {
                 Begun::Approved
             }
             (Ask::Tool, Some(Decision::Deny)) => self.denied(call, &arguments).await,
+            (Ask::Tool, Some(Decision::Answer(text))) => {
+                self.answered(call, &arguments, text).await
+            }
             (Ask::Tool, None) => {
                 let timeout = self.lineage.settings.approval_timeout.unwrap_or_default();
                 let event = HitlTimedOutEvent {
@@ -261,7 +277,10 @@ impl<'a, S: Sink> Turn<'a, S> {
                 self.sink.emit(ThoughtEvent { message }.into()).await;
                 Begun::Refused(Message::tool_result(call.id.clone(), text::PLAN_APPROVED))
             }
-            (Ask::Plan, _) => {
+            (Ask::Plan, Some(Decision::Answer(text))) => {
+                Begun::Refused(Message::tool_result(call.id.clone(), text))
+            }
+            (Ask::Plan, Some(Decision::Deny) | None) => {
                 Begun::Refused(Message::tool_error(call.id.clone(), text::PLAN_DENIED))
             }
         }
@@ -276,6 +295,18 @@ impl<'a, S: Sink> Turn<'a, S> {
         self.sink.emit(event.into()).await;
         let result = text::approval_denied(&call.name);
         Begun::Refused(Message::tool_error(call.id.clone(), result))
+    }
+
+    /// A human gave the call's result, `text`, in place of the tool.
+    async fn answered(&mut self, call: &ToolCall, arguments: &str, text: String) -> Begun {
+        let correlation_id = random_id();
+        self.announce(call, arguments, &correlation_id, false).await;
+        let outcome = Ok(ToolOutput::text(text));
+        let (mut result, answer) = self
+            .conclude(call, arguments, correlation_id, outcome)
+            .await;
+        result.answered = true;
+        Begun::Finished(result, answer)
     }
 
     async fn require_action(&mut self, id: Option<&str>, tool: &str, args: &str) {
@@ -496,7 +527,8 @@ fn answered(results: &[Message], id: &str) -> bool {
 }
 
 /// The calls of the session's last tool turn that wait on an approval:
-/// unanswered, stopped by the gate, one per distinct call. Each is judged,
+/// unanswered, stopped by the gate, one per distinct call of a wave. Each is
+/// judged,
 /// and reported, with its references resolved, as the gate saw it; a call
 /// whose references name a call without a result waits on that call, not
 /// on a human. (Go judges the stored text, so a call gated only by what a
@@ -512,31 +544,39 @@ pub(crate) fn awaiting_approval(
     let (Some(turn), Some(results)) = (history.get(request), history.get(request + 1..)) else {
         return Vec::new();
     };
-    let mut seen: Vec<CallKey<'_>> = Vec::new();
+    // In the waves the calls run in, folding repeats within each, so that
+    // the calls listed are the ones the gate stops.
+    let waves = chain::schedule(&turn.tool_calls)
+        .unwrap_or_else(|_| vec![(0..turn.tool_calls.len()).collect()]);
     let mut out = Vec::new();
-    for call in turn.tool_calls.iter().filter(|c| !answered(results, &c.id)) {
-        let arguments = if chain::has_refs(&call.arguments) {
-            match chain::substitute(&call.arguments, |id| result_of(history, request, id)) {
-                Ok(resolved) => resolved,
-                Err(_) => continue,
+    for wave in waves {
+        let mut seen: Vec<CallKey<'_>> = Vec::new();
+        let calls = wave.into_iter().filter_map(|i| turn.tool_calls.get(i));
+        for call in calls.filter(|c| !answered(results, &c.id)) {
+            let Ok(arguments) = resolved(history, request, call) else {
+                continue;
+            };
+            if !asks(inner, &call.name, &arguments) {
+                continue;
             }
-        } else {
-            call.arguments.clone()
-        };
-        if !asks(inner, &call.name, &arguments) {
-            continue;
+            let key = CallKey::new(&call.name, &arguments);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            out.push(
+                ApprovalRequest::new(approval_key(call), call.name.clone(), arguments)
+                    .with_session(Arc::clone(session)),
+            );
         }
-        let key = CallKey::new(&call.name, &arguments);
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        out.push(
-            ApprovalRequest::new(call.id.clone(), call.name.clone(), arguments)
-                .with_session(Arc::clone(session)),
-        );
     }
     out
+}
+
+/// What a resume answers `call` by. A turn stored without approval IDs has
+/// only the model's.
+fn approval_key(call: &ToolCall) -> &str {
+    call.approval_id.as_deref().unwrap_or(&call.id)
 }
 
 fn judged<'c>(call: &'c ToolCall, arguments: &'c str) -> JudgedCall<'c> {

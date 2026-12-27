@@ -509,12 +509,13 @@ pub(crate) fn approval(
 }
 
 /// Records the answer to a prompt; `None` when it timed out.
-pub(crate) fn end_approval(span: OpenSpan, decision: Option<Decision>) {
+pub(crate) fn end_approval(span: OpenSpan, decision: Option<&Decision>) {
     span.record(
         "suada.outcome",
         match decision {
             Some(Decision::Approve) => "approved",
             Some(Decision::Deny) => "denied",
+            Some(Decision::Answer(_)) => "answered",
             None => "timed_out",
         },
     );

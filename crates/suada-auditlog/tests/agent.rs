@@ -294,6 +294,28 @@ async fn a_worker_is_audited_as_the_user_it_works_for_and_once() {
 }
 
 #[tokio::test]
+async fn an_answered_call_is_on_record_as_answered_and_not_run() {
+    let kept = Kept::new();
+    let log = log(&kept);
+    let ask = vec![ToolCall::new("q1", "ask_user", "{}")];
+    let agent = Audit::builder(log.clone(), actors)
+        .build()
+        .instrument(agent(ask, tools([FakeTool::new("ask_user")])))
+        .permissions(PermissionRules::new().confirm(["ask_user"]).unwrap())
+        .approver(|_: ApprovalRequest| async { Decision::Answer("blue".into()) })
+        .build();
+    agent
+        .answer("acme/alice", Message::user("go"))
+        .await
+        .unwrap();
+    log.close().await.unwrap();
+    let ruled = of_kind(&kept, "ApprovalDecision");
+    assert_eq!(ruled.len(), 1);
+    assert_eq!(ruled[0]["decision"], "answered");
+    assert_eq!(of_kind(&kept, "ToolInvocation").len(), 0);
+}
+
+#[tokio::test]
 async fn a_rejected_run_is_a_security_violation() {
     let kept = Kept::new();
     let log = log(&kept);

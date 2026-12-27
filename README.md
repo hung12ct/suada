@@ -38,7 +38,7 @@ cargo run -p suada-demo   # http://localhost:8888
 - 🧰 **Tools from plain closures.** Argument schemas come from your types, and calls run in
   parallel.
 - ✋ **People stay in charge.** Approvals, permission rules and plan mode. A run can stop to
-  ask, and resume in another process.
+  ask a question, and resume with the answer hours later, in another process.
 - 🌊 **Every step is a typed event.** Drop the stream and the run stops.
 - 🧠 **Long conversations fit.** Trimming, history windows, running summaries and prompt
   caching, with token or dollar budgets.
@@ -100,6 +100,7 @@ add `.with_confirmation(true)` to it and an `approver` to the agent.
 |---|---|
 | stream events, hook into a run, keep memory | [`tool_loop`](https://github.com/hung12ct/suada/blob/main/examples/tool_loop.rs), [`hooks_memory`](https://github.com/hung12ct/suada/blob/main/examples/hooks_memory.rs) |
 | save and branch conversations | [`sessions`](https://github.com/hung12ct/suada/blob/main/examples/sessions.rs) |
+| ask the user, and wait as long as it takes | [`ask_user`](https://github.com/hung12ct/suada/blob/main/examples/ask_user.rs) |
 | hand work to other agents | [`subagents`](https://github.com/hung12ct/suada/blob/main/examples/subagents.rs) |
 | use MCP servers, skills or the built-in tools | [`mcp`](https://github.com/hung12ct/suada/blob/main/examples/mcp.rs), [`skills`](https://github.com/hung12ct/suada/blob/main/examples/skills.rs), [`builtin_tools`](https://github.com/hung12ct/suada/blob/main/examples/builtin_tools.rs) |
 | trace, audit or evaluate an agent | [`telemetry`](https://github.com/hung12ct/suada/blob/main/examples/telemetry.rs), [`auditlog`](https://github.com/hung12ct/suada/blob/main/examples/auditlog.rs), [`eval`](https://github.com/hung12ct/suada/blob/main/examples/eval.rs) |

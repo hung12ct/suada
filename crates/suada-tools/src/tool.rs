@@ -297,8 +297,9 @@ pub struct ToolCx {
     /// provider reuses call IDs. Live events and the persisted tool message
     /// carry the same ID.
     pub call_id: Arc<str>,
-    /// The ID the model gave the call, by which approvals, verdicts and
-    /// traces know it. A provider may give one twice; empty outside a loop.
+    /// The ID the model gave the call, by which verdicts and traces know it
+    /// (a deferred approval has an ID of its own). A provider may give one
+    /// twice; empty outside a loop.
     pub model_call_id: Arc<str>,
     /// The name the tool was called by.
     pub tool: Arc<str>,

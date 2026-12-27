@@ -79,6 +79,9 @@ pub enum ApprovalOutcome {
     Approved,
     /// Refused.
     Denied,
+    /// Answered with the result itself
+    /// ([`Decision::Answer`]): the tool did not run.
+    Answered,
     /// Nobody answered within the
     /// [`approval_timeout`](crate::AgentBuilder::approval_timeout).
     TimedOut,
@@ -89,11 +92,12 @@ pub enum ApprovalOutcome {
     NoApprover,
 }
 
-impl From<Decision> for ApprovalOutcome {
-    fn from(decision: Decision) -> Self {
+impl From<&Decision> for ApprovalOutcome {
+    fn from(decision: &Decision) -> Self {
         match decision {
             Decision::Approve => Self::Approved,
             Decision::Deny => Self::Denied,
+            Decision::Answer(_) => Self::Answered,
         }
     }
 }
@@ -218,7 +222,7 @@ pub(crate) struct Asking<'a> {
 
 impl Asking<'_> {
     /// Reports how it ended: `None` when nobody answered in time.
-    pub(crate) fn answered(mut self, decision: Option<Decision>) {
+    pub(crate) fn answered(mut self, decision: Option<&Decision>) {
         self.outcome = decision.map_or(ApprovalOutcome::TimedOut, Into::into);
     }
 }

@@ -226,14 +226,17 @@ impl Agent {
 
     /// Decides the tool calls a run left waiting on deferred approvals (see
     /// [`AgentBuilder::defer_approvals`]) and carries that run on: approved
-    /// calls run, denied ones get the denial result, calls of the turn
-    /// that waited behind an approval run now, and a waiting call with no
-    /// decision is asked again (deferred again). Once every call of the
-    /// turn has a result, the loop goes on as in a run, and later calls
-    /// are gated afresh: the decisions answer that turn only, even when a
-    /// later call reuses an ID. `decisions` maps a call's ID (from the
-    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent), or
-    /// [`pending_approvals`](Self::pending_approvals)) to the decision.
+    /// calls run, denied ones get the denial result, a call given an
+    /// [`Answer`](Decision::Answer) has that text for its result and does not
+    /// run, calls of the turn that waited behind an approval run now, and a
+    /// waiting call with no decision is asked again (deferred again). Once
+    /// every call of the turn has a result, the loop goes on as in a run,
+    /// and later calls are gated afresh. `decisions` maps the ID of a
+    /// waiting call, from the
+    /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent) or
+    /// [`pending_approvals`](Self::pending_approvals), to the decision. No
+    /// later call has that ID, so a decision that comes late, or twice, is
+    /// refused.
     ///
     /// The waiting calls are read from the stored history, so this works
     /// from any process sharing the store, after a restart too. The stream
@@ -854,7 +857,7 @@ impl AgentBuilder {
     /// Makes approvals durable: a call that needs approval does not wait.
     /// The run reports it with an
     /// [`ActionRequiredEvent`](suada_core::event::ActionRequiredEvent)
-    /// carrying the call's ID, finishes the turn's other calls (calls that
+    /// naming the call, finishes the turn's other calls (calls that
     /// depend on a waiting one's output wait too), saves the turn with the
     /// waiting calls unanswered, and ends with
     /// [`AgentError::ApprovalPending`]. Answer later, from any process

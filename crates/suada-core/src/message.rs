@@ -64,6 +64,10 @@ impl fmt::Display for Role {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the stored JSON"
+)]
 pub struct Message {
     /// Author of the message.
     pub role: Role,
@@ -101,6 +105,9 @@ pub struct Message {
     /// IDs across parallel calls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<String>,
+    /// For [`Role::Tool`]: a person gave this result in the tool's place.
+    #[serde(default, skip_serializing_if = "wire::is_false")]
+    pub answered: bool,
     /// Ask providers with a prompt-cache API to place a cache breakpoint
     /// after this message. Providers without one ignore it.
     #[serde(default, skip_serializing_if = "wire::is_false")]
@@ -130,6 +137,7 @@ impl Message {
             is_error: false,
             is_inline_result: false,
             correlation_id: None,
+            answered: false,
             cache_hint: false,
             compaction: None,
             provider_state: None,
@@ -443,6 +451,11 @@ pub struct ToolCall {
         with = "wire::base64_bytes::option"
     )]
     pub provider_meta: Option<Bytes>,
+    /// What a deferred approval of this call is answered with, set by an
+    /// agent that defers them. Never reused, unlike [`id`](Self::id), which
+    /// some providers repeat in later turns; never sent to the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
 }
 
 impl ToolCall {
@@ -457,6 +470,7 @@ impl ToolCall {
             name: name.into(),
             arguments: arguments.into(),
             provider_meta: None,
+            approval_id: None,
         }
     }
 

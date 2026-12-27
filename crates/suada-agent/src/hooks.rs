@@ -251,8 +251,10 @@ pub struct ToolCallInfo<'a> {
 /// (the model reads the tool-error hint), or an `Ok` to recover a
 /// failure. When the outcome kept is a success, the tool's degradation is
 /// reported even if the hook dropped it (what half-landed did land); a
-/// hook can replace it by returning its own. Calls that never ran (unknown tool, refused, not
-/// approved) do not pass it.
+/// hook can replace it by returning its own. A result a person gave in the
+/// tool's place ([`Decision::Answer`](crate::Decision::Answer)) passes it
+/// too; calls that never ran for another reason (unknown tool, refused, not
+/// approved) do not.
 ///
 /// It runs on the loop's task, synchronously: keep it quick and never
 /// block. Hooks added more than once chain, each given the last one's

@@ -798,9 +798,14 @@ impl SessionManager for FailingSaves {
 
 /// Labels each correlation ID after the call it answered,
 /// `corr-<tool_call_id>`, as the harness does; an ID that never reached
-/// history becomes `corr-unrecorded`.
+/// history becomes `corr-unrecorded`. Also maps approval IDs, which the
+/// pinned Go does not have, back to the calls' own.
 #[derive(Default)]
-struct Correlation(HashMap<String, String>);
+struct Correlation {
+    labels: HashMap<String, String>,
+    /// Call ID by approval ID.
+    approvals: HashMap<String, String>,
+}
 
 impl Correlation {
     fn learn(&mut self, history: &[Value]) {
@@ -808,15 +813,40 @@ impl Correlation {
             if let (Some(corr), Some(call)) =
                 (msg["correlation_id"].as_str(), msg["tool_call_id"].as_str())
             {
-                self.0.insert(corr.to_owned(), format!("corr-{call}"));
+                self.labels.insert(corr.to_owned(), format!("corr-{call}"));
+            }
+            for call in msg["tool_calls"].as_array().into_iter().flatten() {
+                if let Some(key) = call["approval_id"].as_str() {
+                    let id = call["id"].as_str().unwrap().to_owned();
+                    self.approvals.insert(key.to_owned(), id);
+                }
             }
         }
+    }
+
+    /// The call `key` approves; `key` itself for a call without one.
+    fn call_of(&self, key: &str) -> String {
+        self.approvals.get(key).map_or(key, |id| id).to_owned()
+    }
+
+    /// `action`, its decisions keyed by approval ID.
+    fn keyed(&self, action: &ActionSpec) -> ActionSpec {
+        let mut action = action.clone();
+        action.decisions = action
+            .decisions
+            .into_iter()
+            .map(|(id, ok)| {
+                let key = self.approvals.iter().find(|(_, call)| **call == id);
+                (key.map_or(id, |(key, _)| key.clone()), ok)
+            })
+            .collect();
+        action
     }
 
     fn label(&self, id: &mut Value) {
         let Some(raw) = id.as_str() else { return };
         let label = self
-            .0
+            .labels
             .get(raw)
             .cloned()
             .unwrap_or_else(|| "corr-unrecorded".to_owned());
@@ -827,6 +857,15 @@ impl Correlation {
         let key = match ev["type"].as_str() {
             Some("tool_call") => "id",
             Some("tool_progress") => "tool_call_id",
+            Some("action_required") => {
+                if let Some(key) = ev["payload"]["id"].as_str() {
+                    // A call of this process waits under its approval ID.
+                    let own = self.approvals.values().any(|call| call == key);
+                    assert!(!own, "a waiting call is named by the model's ID: {key}");
+                    ev["payload"]["id"] = self.call_of(key).into();
+                }
+                return;
+            }
             Some("context_trace") => {
                 let changes = ev["payload"]["changes"].as_array_mut();
                 for change in changes.into_iter().flatten() {
@@ -845,6 +884,10 @@ impl Correlation {
         for msg in msgs {
             if let Some(id) = msg.get_mut("correlation_id") {
                 self.label(id);
+            }
+            let calls = msg.get_mut("tool_calls").and_then(Value::as_array_mut);
+            for call in calls.into_iter().flatten() {
+                call.as_object_mut().unwrap().remove("approval_id");
             }
         }
     }
@@ -1144,7 +1187,7 @@ async fn replay_via(case: &Case, via: Via) {
             .and_then(|s| s.get(played + want.requests.len()));
         let want = &loop_kill(&closing_call(want, next_turn), case);
         played += want.requests.len();
-        let events: Vec<_> = start(&agent, action).collect().await;
+        let events: Vec<_> = start(&agent, &ids.keyed(action)).collect().await;
         // Consolidations run in the background, like Go's goroutine.
         agent.shutdown().await;
         let mut history = values(&sessions.history(SESSION).await.unwrap());
@@ -1161,7 +1204,7 @@ async fn replay_via(case: &Case, via: Via) {
         let mut want_events = normalized(want.events.clone());
         let mut got_events = normalized(got_events);
         control_departures(action, want, &mut want_events, &mut got_events, &label);
-        check_control(&agent, case, want, &approvals, &label).await;
+        check_control(&agent, case, want, &approvals, &ids, &label).await;
         extras.check(case, want, &llm, &label).await;
         if case.unordered_waves {
             sort_wave_events(&mut want_events);
@@ -1229,7 +1272,14 @@ async fn store(case: &Case) -> Arc<dyn SessionManager> {
 
 /// Compares what a run left behind in the Phase 4g state: the approval
 /// prompts it raised, the approvals still pending, and plan mode.
-async fn check_control(agent: &Agent, case: &Case, want: &Run, approvals: &Approvals, label: &str) {
+async fn check_control(
+    agent: &Agent,
+    case: &Case,
+    want: &Run,
+    approvals: &Approvals,
+    ids: &Correlation,
+    label: &str,
+) {
     let asked = std::mem::take(&mut *approvals.asked.lock().unwrap());
     assert_eq!(asked, want.asked, "{label}: approval prompts");
     if case.control.defer_approvals {
@@ -1238,7 +1288,7 @@ async fn check_control(agent: &Agent, case: &Case, want: &Run, approvals: &Appro
             .await
             .unwrap()
             .into_iter()
-            .map(|a| a.id)
+            .map(|a| ids.call_of(&a.id))
             .collect();
         assert_eq!(
             pending,

@@ -190,13 +190,27 @@ async fn decisions_handed_to_a_resume_are_reported() {
         .build();
     agent.answer("s", Message::user("go")).await.unwrap_err();
     log.lock().unwrap().clear();
-    let decisions = HashMap::from([("c0".to_owned(), Decision::Approve)]);
+    let waiting = agent.pending_approvals("s").await.unwrap().remove(0);
+    let decisions = HashMap::from([(waiting.id, Decision::Approve)]);
     let mut run = agent.resume("s", decisions);
     while futures_util::StreamExt::next(&mut run).await.is_some() {}
+    // The call by the model's ID, as in every other verdict on it.
     assert_eq!(
         *log.lock().unwrap(),
         ["s/-: c0 send policy Confirm", "s/-: c0 send Approved"]
     );
+}
+
+#[tokio::test]
+async fn an_answer_is_reported_as_one() {
+    let (hook, log) = recorder();
+    let agent = agent(vec![calls(["send"]), Turn::text("ok")], tools(&["send"]))
+        .permissions(PermissionRules::new().confirm(["send"]).unwrap())
+        .approver(|_: ApprovalRequest| async { Decision::Answer("sent by hand".into()) })
+        .on_verdict(hook)
+        .build();
+    agent.answer("s", Message::user("go")).await.unwrap();
+    assert_eq!(log.lock().unwrap()[1..], ["s/-: c0 send Answered"]);
 }
 
 #[tokio::test]

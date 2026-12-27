@@ -197,7 +197,7 @@ async fn an_agent_calls_a_child_process_server_once_approved() {
     let session = over_stdio().await;
     let info = session.server_info().unwrap();
     assert_eq!(info.instructions.as_deref(), Some("Use add for sums."));
-    for decision in [Decision::Approve, Decision::Deny] {
+    for approved in [true, false] {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&asked);
         let llm = Arc::new(ScriptedProvider::new([
@@ -209,15 +209,15 @@ async fn an_agent_calls_a_child_process_server_once_approved() {
             .tools(registry(&session).await)
             .approver(move |request: ApprovalRequest| {
                 log.lock().unwrap().push(request.tool);
-                async move { decision }
+                async move { Decision::from_approved(approved) }
             })
             .build();
         agent.answer("s", Message::user("2 + 40?")).await.unwrap();
         assert_eq!(*asked.lock().unwrap(), ["calc_add"]);
         let history = sessions.history("s").await.unwrap();
         let result = history.iter().find(|m| m.role == Role::Tool).unwrap();
-        assert_eq!(result.content == "42", decision == Decision::Approve);
-        assert_eq!(result.is_error, decision == Decision::Deny);
+        assert_eq!(result.content == "42", approved);
+        assert_eq!(result.is_error, !approved);
     }
     session.close().await.unwrap();
 }
